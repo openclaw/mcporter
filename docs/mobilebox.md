@@ -6,7 +6,7 @@ read_when:
 
 # Mobilebox cloud phones
 
-[Mobilebox](https://mobilebox.dev/docs) runs cloud Android phones and iOS simulators that an agent drives over Streamable HTTP: create a phone, read its screen as a numbered element list, tap, type and install apps, then delete it. Unlike the keyless examples, it needs an API key: sign up at [mobilebox.dev/signup](https://mobilebox.dev/signup) (new accounts get $2 of credit, no card) and export it as `MOBILESANDBOX_API_KEY`. A running phone costs $0.01 a minute, billed per second, so delete it when you're done.
+[Mobilebox](https://mobilebox.dev/docs) runs cloud Android phones and iOS simulators that an agent drives over Streamable HTTP: create a phone, read its screen as a numbered element list, tap, type and install apps, then delete it. Unlike the keyless examples, it needs an API key: sign up at [mobilebox.dev/signup](https://mobilebox.dev/signup) (new workspaces get free credit, no card) and export it as `MOBILESANDBOX_API_KEY`. A running phone costs $0.01 a minute, billed per second, so delete it when you're done.
 
 The [example configuration](https://github.com/openclaw/mcporter/blob/main/examples/mobilebox/mcporter.json) registers a `mobilebox` server that reads the key from the environment and disables editor imports. Passing it explicitly with `--config` keeps these commands separate from your project and user configuration. If the variable is unset, `list` shows the tools as unavailable.
 
