@@ -7,6 +7,7 @@
 - Keep the protected-resource identifier verbatim during silent OAuth refresh so origin-only resources match their authorization grant. Thanks @zm2231 (#511).
 - Name missing or non-executable generated artifacts without internal spawn stacks, and list config doctor and daemon migrate in top-level help. Thanks @KrasimirKralev (#517, #509).
 - Document numeric precision limits and the exact string-ID workaround for JSON output (#515).
+- Stop legacy per-config daemon metadata from blocking every client after its PID is reused by an unrelated, later-started process. When the old daemon's socket was abandoned, as after a crash or reboot, the record is ignored in place, like one whose PID has exited, and `daemon migrate` names it on stderr. Records whose ownership stays ambiguous still block. Thanks @vitalijssilins.
 
 ## [0.17.1] - 2026-11-15
 
