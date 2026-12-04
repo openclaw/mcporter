@@ -67,9 +67,11 @@ Windows directory verification reads ownership and access rules without requirin
 
 Older per-config daemons are an incompatible live ownership contract. The candidate scans known daemon directories for legacy metadata and probes live owners. A live or unverified legacy process blocks startup. The candidate does not silently kill a process, fall back to the legacy protocol, or claim to transfer a stdio/CDP connection.
 
+A running PID can belong to an unrelated process that reused it after a legacy host died. The scan ignores such a record, leaving it in place as it does a record whose PID has exited, only when the legacy endpoint was abandoned and the process now holding the PID started more than one minute after the record's `startedAt`, which legacy hosts write after they start. On POSIX, abandoned means the path still holds the current user's socket file, which refuses connections, as after a crash or reboot; on Windows, the pipe is gone. A missing POSIX socket file, any listener, an unobservable start time or a missing `startedAt` keeps the record blocking, because an orderly legacy shutdown removes its socket before it has retired its transports. The comparison uses wall-clock timestamps, so the drain steps below still apply.
+
 1. Upgrade **all** invoking clients and generated bundles. Old binaries cannot honor the new ownership lock.
 2. Stop admitting old work and wait for legacy calls to complete.
-3. Inspect `mcporter daemon migrate`; output reports live legacy PIDs and whether their socket identity was verified. Inspection does not change directory permissions or create missing directories. An empty result means no live legacy owners were found; directory migration may still be required.
+3. Inspect `mcporter daemon migrate`; output reports live legacy PIDs and whether their socket identity was verified. Records ignored because their PID was reused are named on stderr; stdout stays the JSON list. Inspection does not change directory permissions or create missing directories. An empty result means no live legacy owners were found; directory migration may still be required.
 4. After independently confirming the drain, run:
 
    ```sh

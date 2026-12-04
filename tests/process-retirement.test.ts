@@ -243,3 +243,22 @@ it('resolves the POSIX inventory command through PATH on hosts without /bin/ps',
     processes: [{ pid: 101, parent: 50, owner: '123', born: 'Fri Sep 4 12:00:00 2026' }],
   });
 });
+
+it('reads start times of the processes now holding PIDs from the inventory', async () => {
+  execute.mockResolvedValue({ stdout: envelope([root, { ...child, born: null }]) });
+  const { processStartTimes } = await import('../src/daemon/process-retirement.js');
+  await expect(processStartTimes([root.pid, child.pid])).resolves.toEqual(
+    new Map([[root.pid, Date.UTC(2026, 8, 4, 12)]])
+  );
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { label: 'absent', stdout: () => envelope([]) },
+  { label: 'not requested', stdout: () => envelope([{ ...root, pid: 999 }]) },
+  { label: 'unobservable', stdout: () => '' },
+])('reports no start time when the process is $label', async ({ stdout }) => {
+  execute.mockResolvedValue({ stdout: stdout() });
+  const { processStartTimes } = await import('../src/daemon/process-retirement.js');
+  await expect(processStartTimes([root.pid])).resolves.toEqual(new Map());
+});

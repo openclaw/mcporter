@@ -214,6 +214,59 @@ export async function processInventory(pids: readonly number[], tree = false): P
     });
   return { owner: String(process.getuid?.()), processes };
 }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const LSTART = /^\s*\d+\s+[A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d{1,2}) (\d\d:\d\d:\d\d) (\d{4})\s*$/;
+
+/** Parses one `pid lstart` row printed in the C locale and UTC; anything that is not a real instant is rejected. */
+function parseStartRow(line: string): number | undefined {
+  const [, month, day, time, year] = LSTART.exec(line) ?? [];
+  const index = MONTHS.indexOf(month ?? '');
+  if (index < 0) return undefined;
+  const iso = `${year}-${String(index + 1).padStart(2, '0')}-${day!.padStart(2, '0')}T${time}.000Z`;
+  const started = Date.parse(iso);
+  // Round-tripping rejects normalised impossibilities such as Apr 31 or 99:00:00.
+  return Number.isFinite(started) && new Date(started).toISOString() === iso ? started : undefined;
+}
+
+/**
+ * When the processes now holding these PIDs started (epoch ms). A PID whose start cannot be observed is
+ * absent from the result. POSIX reads lstart in the C locale and UTC so it can be parsed; processInventory
+ * keeps the caller's environment because retirement markers compare its start strings verbatim.
+ */
+export async function processStartTimes(pids: readonly number[]): Promise<Map<number, number>> {
+  const started = new Map<number, number>();
+  const unique = [...new Set(pids)];
+  try {
+    for (let offset = 0; offset < unique.length; offset += MAX_TARGETS) {
+      const batch = unique.slice(offset, offset + MAX_TARGETS);
+      if (process.platform === 'win32') {
+        for (const item of (await processInventory(batch)).processes) {
+          const born = item.born ? Date.parse(item.born) : Number.NaN;
+          if (batch.includes(item.pid) && Number.isFinite(born)) started.set(item.pid, born);
+        }
+        continue;
+      }
+      const { stdout } = await exec('ps', ['-o', 'pid=', '-o', 'lstart=', '-p', batch.join(',')], {
+        timeout: 5000,
+        maxBuffer: 1024 * 1024,
+        env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' },
+      });
+      const rows = new Map<number, number | undefined>();
+      const repeated = new Set<number>();
+      for (const line of stdout.split('\n')) {
+        const pid = Number(/^\s*(\d+)(?:\s|$)/.exec(line)?.[1]);
+        if (!batch.includes(pid)) continue;
+        if (rows.has(pid)) repeated.add(pid);
+        rows.set(pid, parseStartRow(line));
+      }
+      // A repeated PID is ambiguous whatever its rows say; leave it unobserved rather than pick one.
+      for (const [pid, ms] of rows) if (ms !== undefined && !repeated.has(pid)) started.set(pid, ms);
+    }
+  } catch {
+    // Unobservable start times leave callers on their conservative path.
+  }
+  return started;
+}
 export async function ownedProcessTree(pid: number): Promise<ProcessIdentity[]> {
   const inventory = await processInventory([pid], true);
   const root = inventory.processes.find((p) => p.pid === pid);

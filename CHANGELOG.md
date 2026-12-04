@@ -2,6 +2,12 @@
 
 ## [0.17.2] - Unreleased
 
+- Preserve separator semantics in single-token `key: value` arguments without trimming explicit string values. Thanks @JYunth (#520).
+- Reuse cached OAuth tokens issued without an expiry until the server rejects them, avoiding repeated browser authorization. Thanks @JYunth (#521).
+- Align call and resource help descriptions, and send opt-in hang diagnostics to stderr at the default log level. Thanks @KrasimirKralev (#523, #524).
+- Preserve fenced code, nested content, and explicit line breaks inside documentation lists. Thanks @uc4w6c (#527).
+- Ignore abandoned legacy daemon records only when process start and unchanged endpoint evidence establish PID reuse, without deleting files or signalling processes. Thanks @vitalijssilins (#529, #528).
+- Patch the development Glob and minimatch denial-of-service advisories and refresh compatible runtime, bundler, type, and test dependencies while retaining Node 24 support and the 48-hour cooldown.
 - Preserve schema-allowed argument types across composed schemas and string/numeric literal alternatives. Thanks @HengYangDS (#508).
 - Reconnect a daemon transport on the next call after an HTTP rejection without replaying the failed request, and include its HTTP status. Thanks @zm2231 (#510).
 - Keep the protected-resource identifier verbatim during silent OAuth refresh so origin-only resources match their authorization grant. Thanks @zm2231 (#511).
