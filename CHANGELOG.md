@@ -1,19 +1,20 @@
 # mcporter Changelog
 
-## [0.17.2] - Unreleased
+## [0.17.2] - 2026-12-05
 
-- Patch cross-spawn command and argument injection vulnerabilities on Windows, including the bundled MCP client runtime.
+**Highlights:** Preserve MCP argument types and reuse OAuth credentials, recover rejected daemon transports, and patch Windows command injection and development dependency denial-of-service vulnerabilities.
 
-- Preserve separator semantics in single-token `key: value` arguments without trimming explicit string values. Thanks @JYunth (#520).
+- Preserve schema-allowed argument types across composed schemas and string/numeric literal alternatives. Thanks @HengYangDS (#508).
 - Reuse cached OAuth tokens issued without an expiry until the server rejects them, avoiding repeated browser authorization. Thanks @JYunth (#521).
-- Align call and resource help descriptions, and send opt-in hang diagnostics to stderr at the default log level. Thanks @KrasimirKralev (#523, #524).
-- Preserve fenced code, nested content, and explicit line breaks inside documentation lists. Thanks @uc4w6c (#527).
+- Reconnect a daemon transport on the next call after an HTTP rejection without replaying the failed request, and include its HTTP status. Thanks @zm2231 (#510).
+- Patch cross-spawn command and argument injection vulnerabilities on Windows, including the bundled MCP client runtime.
 - Ignore abandoned legacy daemon records only when process start and unchanged endpoint evidence establish PID reuse, without deleting files or signalling processes. Thanks @vitalijssilins (#529, #528).
 - Patch the development Glob and minimatch denial-of-service advisories and refresh compatible runtime, bundler, type, and test dependencies while retaining Node 24 support and the 48-hour cooldown.
-- Preserve schema-allowed argument types across composed schemas and string/numeric literal alternatives. Thanks @HengYangDS (#508).
-- Reconnect a daemon transport on the next call after an HTTP rejection without replaying the failed request, and include its HTTP status. Thanks @zm2231 (#510).
+- Preserve separator semantics in single-token `key: value` arguments without trimming explicit string values. Thanks @JYunth (#520).
 - Keep the protected-resource identifier verbatim during silent OAuth refresh so origin-only resources match their authorization grant. Thanks @zm2231 (#511).
 - Name missing or non-executable generated artifacts without internal spawn stacks, and list config doctor and daemon migrate in top-level help. Thanks @KrasimirKralev (#517, #509).
+- Align call and resource help descriptions, and send opt-in hang diagnostics to stderr at the default log level. Thanks @KrasimirKralev (#523, #524).
+- Preserve fenced code, nested content, and explicit line breaks inside documentation lists. Thanks @uc4w6c (#527).
 - Document numeric precision limits and the exact string-ID workaround for JSON output (#515).
 
 ## [0.17.1] - 2026-11-15
