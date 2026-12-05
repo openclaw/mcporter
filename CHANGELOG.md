@@ -2,6 +2,8 @@
 
 ## [0.17.2] - Unreleased
 
+- Patch cross-spawn command and argument injection vulnerabilities on Windows, including the bundled MCP client runtime.
+
 - Preserve separator semantics in single-token `key: value` arguments without trimming explicit string values. Thanks @JYunth (#520).
 - Reuse cached OAuth tokens issued without an expiry until the server rejects them, avoiding repeated browser authorization. Thanks @JYunth (#521).
 - Align call and resource help descriptions, and send opt-in hang diagnostics to stderr at the default log level. Thanks @KrasimirKralev (#523, #524).
