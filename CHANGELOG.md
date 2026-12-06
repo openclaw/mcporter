@@ -2,6 +2,9 @@
 
 ## [0.17.3] - Unreleased
 
+- Allow OAuth callbacks to listen on an independent local address with `oauthCallbackListen`, preserving the exact forwarded redirect URI and existing state/PKCE checks. Thanks @simonepri (#502).
+- Add a Mobilebox example: start a cloud Android phone, act on its screen and delete it over hosted HTTP MCP with an API key. Thanks @Musti7even (#526).
+
 ## [0.17.2] - 2026-12-05
 
 **Highlights:** Preserve MCP argument types and reuse OAuth credentials, recover rejected daemon transports, and patch Windows command injection and development dependency denial-of-service vulnerabilities.
