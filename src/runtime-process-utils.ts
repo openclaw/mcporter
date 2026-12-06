@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Transport } from '@modelcontextprotocol/client';
 import type { Logger } from './logging.js';
+import { isProcessRunning as isProcessAlive } from './process-utils.js';
 
 export interface CloseTransportAndWaitOptions {
   readonly throwOnCloseError?: boolean;
@@ -71,15 +72,6 @@ function getTransportPid(transport: Transport & { pid?: number | null }): number
   return null;
 }
 
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function ensureProcessTreeTerminated(
   logger: Logger,
   rootPid: number,
@@ -143,6 +135,14 @@ function sendSignal(pid: number, signal: NodeJS.Signals): void {
   } catch (error) {
     if (typeof error === 'object' && error && 'code' in error && (error as { code?: string }).code === 'ESRCH') {
       return;
+    }
+    if (process.platform === 'win32' && (error as NodeJS.ErrnoException)?.code === 'EPERM') {
+      // Windows can deny termination while the process is already exiting.
+      try {
+        process.kill(pid, 0);
+      } catch (probeError) {
+        if ((probeError as NodeJS.ErrnoException)?.code === 'ESRCH') return;
+      }
     }
     throw error;
   }
