@@ -18,6 +18,7 @@
 - Align call and resource help descriptions, and send opt-in hang diagnostics to stderr at the default log level. Thanks @KrasimirKralev (#523, #524).
 - Preserve fenced code, nested content, and explicit line breaks inside documentation lists. Thanks @uc4w6c (#527).
 - Document numeric precision limits and the exact string-ID workaround for JSON output (#515).
+- Add a Mobilebox example: start a cloud Android phone, act on its screen and delete it over hosted HTTP MCP with an API key. Thanks @Musti7even (#526).
 
 **Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.17.2), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.17.2.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/47564052550), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/47562477411), and [native assets](https://github.com/openclaw/mcporter/actions/runs/47563456733). npm integrity: `sha512-/WJX5bKyvrW1PEdy58dUyBBCkG7zISUdiUWBEclBxavC34R88G8omtTPLPCxSmm40mccnIvHdUKWITd1HYCtJA==`.
 
