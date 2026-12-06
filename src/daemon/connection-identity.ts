@@ -26,6 +26,22 @@ const BROKER_ENV = new Set([
   'MCPORTER_NO_FORCE_EXIT',
 ]);
 
+// Caller shell location, nesting, invocation path, and terminal-session identifiers
+// describe the invoking terminal or shell rather than the configured stdio child.
+const CALLER_SHELL_ENV = new Set([
+  'SHLVL',
+  'OLDPWD',
+  '_',
+  'TERM_SESSION_ID',
+  'ITERM_SESSION_ID',
+  'TMUX_PANE',
+  'WEZTERM_PANE',
+  'KITTY_WINDOW_ID',
+  'WINDOWID',
+  'WT_SESSION',
+  'VSCODE_IPC_HOOK_CLI',
+]);
+
 export interface ResolvedServerDefinition extends ServerDefinition {
   /** Resolved explicit overrides, before adding inherited launch environment. */
   readonly configuredEnv?: Record<string, string>;
@@ -66,10 +82,12 @@ export async function effectiveDefinition(
           cwd: await fs.realpath(definition.command.cwd),
         }
       : { ...definition.command, url: new URL(definition.command.url) };
-  // Shell location and nesting describe the caller, not the configured child.
+  // Shell location, nesting, and terminal-session metadata describe the caller, not the configured child.
   if (command.kind === 'stdio') {
     if (!Object.hasOwn(configuredEnv, 'PWD')) env.PWD = command.cwd;
-    if (!Object.hasOwn(configuredEnv, 'SHLVL')) delete env.SHLVL;
+    for (const key of CALLER_SHELL_ENV) {
+      if (!Object.hasOwn(configuredEnv, key)) delete env[key];
+    }
   }
   return { ...definition, command, env, configuredEnv, ...(chrome ? { launchCommand } : {}) };
 }

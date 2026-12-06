@@ -134,6 +134,58 @@ describe('single-user connection and owner contracts', () => {
     expect(explicit.env?.SHLVL).toBe('2');
     expect(connectionIdentity(explicit)).not.toBe(connectionIdentity(direct));
   });
+  it('ignores inherited caller shell history and terminal session ids while preserving explicit overrides', async () => {
+    const direct = await effectiveDefinition(generic(), {});
+    const callerA = await effectiveDefinition(generic(), {
+      PWD: '/caller/a',
+      OLDPWD: '/caller/prev-a',
+      _: '/usr/local/bin/mcporter',
+      TERM_SESSION_ID: 'term-a',
+      ITERM_SESSION_ID: 'iterm-a',
+      TMUX_PANE: '%1',
+      WEZTERM_PANE: '10',
+      KITTY_WINDOW_ID: '20',
+      WINDOWID: '30',
+      WT_SESSION: 'wt-a',
+      VSCODE_IPC_HOOK_CLI: '/tmp/vscode-ipc-a.sock',
+    });
+    const callerB = await effectiveDefinition(generic(), {
+      PWD: '/caller/b',
+      OLDPWD: '/caller/prev-b',
+      _: '/opt/homebrew/bin/node',
+      TERM_SESSION_ID: 'term-b',
+      ITERM_SESSION_ID: 'iterm-b',
+      TMUX_PANE: '%2',
+      WEZTERM_PANE: '11',
+      KITTY_WINDOW_ID: '21',
+      WINDOWID: '31',
+      WT_SESSION: 'wt-b',
+      VSCODE_IPC_HOOK_CLI: '/tmp/vscode-ipc-b.sock',
+    });
+    expect(connectionIdentity(callerA)).toBe(connectionIdentity(direct));
+    expect(connectionIdentity(callerB)).toBe(connectionIdentity(direct));
+    for (const key of [
+      'OLDPWD',
+      '_',
+      'TERM_SESSION_ID',
+      'ITERM_SESSION_ID',
+      'TMUX_PANE',
+      'WEZTERM_PANE',
+      'KITTY_WINDOW_ID',
+      'WINDOWID',
+      'WT_SESSION',
+      'VSCODE_IPC_HOOK_CLI',
+    ]) {
+      expect(callerA.env).not.toHaveProperty(key);
+    }
+    const explicit = await effectiveDefinition(
+      { ...generic(), env: { VALUE: 'one', OLDPWD: '/explicit/old', TERM_SESSION_ID: 'pinned' } },
+      { OLDPWD: '/caller/prev-a', TERM_SESSION_ID: 'term-a' }
+    );
+    expect(explicit.env?.OLDPWD).toBe('/explicit/old');
+    expect(explicit.env?.TERM_SESSION_ID).toBe('pinned');
+    expect(connectionIdentity(explicit)).not.toBe(connectionIdentity(direct));
+  });
   it('does not let plain Chrome launches reserve or disturb an existing-browser owner', () => {
     const saved = process.env.MCPORTER_DAEMON_DIR;
     process.env.MCPORTER_DAEMON_DIR = path.join(os.userInfo().homedir, '.mcporter');
