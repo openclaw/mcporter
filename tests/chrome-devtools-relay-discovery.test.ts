@@ -746,7 +746,7 @@ async function writeFakeOpenClaw(directory: string, source: string): Promise<voi
   await fs.writeFile(executable, `#!${process.execPath}\n${source}\n`, { mode: 0o700 });
 }
 
-function modernMetadata(port = 20110): Buffer {
+function modernMetadata(port = 20110, minimumAuthVersion: 2 | 3 = 3): Buffer {
   const base = `http://127.0.0.1:${port}`;
   return metadata({
     browserUrl: base,
@@ -757,7 +757,7 @@ function modernMetadata(port = 20110): Buffer {
       challengeUrl: `${base}/_openclaw/relay/auth/v3/challenge`,
       completeUrl: `${base}/_openclaw/relay/auth/v3/complete`,
     },
-    extra: { schemaVersion: 1, owner: '1'.repeat(64), profile: 'chrome', minimumAuthVersion: 3 },
+    extra: { schemaVersion: 1, owner: '1'.repeat(64), profile: 'chrome', minimumAuthVersion },
   });
 }
 
@@ -810,16 +810,28 @@ it('never downgrades after a malformed or unavailable v3 discovery result', asyn
   await expect(discoverCommand({ kind: 'success', stdout: metadata() })).resolves.toEqual({ reason: 'incompatible' });
 });
 
-it('selects the exact schema1 requirement and rejects partial/unknown descriptors', async () => {
-  await expect(discover(modernMetadata())).resolves.toMatchObject({
-    reason: 'success',
-    descriptor: { protocol: { version: 3, audience: 'relay:20110' }, owner: '1'.repeat(64), profile: 'chrome' },
-  });
-  for (const patch of [{ schemaVersion: 2 }, { minimumAuthVersion: 2 }, { owner: '' }]) {
-    const value = { ...JSON.parse(modernMetadata().toString()), ...patch };
-    await expect(discover(Buffer.from(JSON.stringify(value)))).resolves.toEqual({ reason: 'incompatible' });
+it.each([2, 3] as const)(
+  'selects v3 for schema1 host minimum %s and rejects partial/unknown descriptors',
+  async (minimum) => {
+    const encoded = modernMetadata(20110, minimum);
+    await expect(discover(encoded)).resolves.toMatchObject({
+      reason: 'success',
+      descriptor: { protocol: { version: 3, audience: 'relay:20110' }, owner: '1'.repeat(64), profile: 'chrome' },
+    });
+    const descriptor = JSON.parse(encoded.toString());
+    for (const patch of [
+      { schemaVersion: 2 },
+      { minimumAuthVersion: 1 },
+      { minimumAuthVersion: 4 },
+      { minimumAuthVersion: '2' },
+      { owner: '' },
+      { auth: { ...descriptor.auth, version: 2 } },
+    ]) {
+      const value = { ...descriptor, ...patch };
+      await expect(discover(Buffer.from(JSON.stringify(value)))).resolves.toEqual({ reason: 'incompatible' });
+    }
   }
-});
+);
 
 it('does not connect through a bare different-target URL or use failed v3 as downgrade authority', async () => {
   const connect = vi.fn<NonNullable<ChromeDevtoolsRelayProbeOptions['connect']>>(async () => ({
@@ -836,7 +848,7 @@ it('does not connect through a bare different-target URL or use failed v3 as dow
   expect(connect).not.toHaveBeenCalled();
   const env = {
     OPENCLAW_STATE_DIR: '/test/pinned-host',
-    MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: modernMetadata(20112).toString(),
+    MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: modernMetadata(20112, 2).toString(),
   };
   await rewriteChromeDevtoolsArgsForRelay('npx', AUTO_ARGS, env, relayOptions({ connect }));
   expect(connect).toHaveBeenCalledTimes(1);

@@ -546,7 +546,7 @@ export function validateDiscoveryCommandResult(
     return { reason: 'incompatible' };
   if (
     modern &&
-    (metadata.minimumAuthVersion !== 3 ||
+    ((metadata.minimumAuthVersion !== 2 && metadata.minimumAuthVersion !== 3) ||
       typeof metadata.owner !== 'string' ||
       !/^[0-9a-f]{64}$/u.test(metadata.owner) ||
       typeof metadata.profile !== 'string' ||
