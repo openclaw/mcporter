@@ -10,7 +10,7 @@ import { Client as LegacyClient } from '@modelcontextprotocol/sdk/client/index.j
 import { StreamableHTTPClientTransport as LegacyHttpTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { describe, expect, it } from 'vitest';
 import { waitForChildExit } from '../../src/process-utils.js';
-import { makeShortTempDir } from '../fixtures/test-helpers.js';
+import { makeShortTempDir, removeShortTempDir } from '../fixtures/test-helpers.js';
 
 const LIVE_FLAG = process.env.MCP_LIVE_TESTS === '1';
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -89,7 +89,7 @@ describe.skipIf(!LIVE_FLAG)('live multi-process workflows', () => {
       await Promise.allSettled([modernClient?.close(), legacyClient?.close()]);
       await stopChild(bridge?.child);
       await runCli(['daemon', 'stop'], configPath, env).catch(() => undefined);
-      await fs.rm(tempDir, { recursive: true, force: true });
+      await removeShortTempDir(tempDir);
     }
   }, 90_000);
 
@@ -147,7 +147,7 @@ describe.skipIf(!LIVE_FLAG)('live multi-process workflows', () => {
         stderr: recorded.stderr,
       });
     } finally {
-      await fs.rm(tempDir, { recursive: true, force: true });
+      await removeShortTempDir(tempDir);
     }
   }, 90_000);
 });

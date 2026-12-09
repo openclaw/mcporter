@@ -1,7 +1,6 @@
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterAll } from 'vitest';
+import { privateFixtureDirectorySync, removePrivateFixtureDirectorySync } from '../helpers/private-directory.js';
 
 // Every mcporter path resolves through mcporterDir(), which falls back to
 // ~/.mcporter when no XDG root is set. Without this, any suite that runs the CLI
@@ -14,17 +13,7 @@ import { afterAll } from 'vitest';
 // sun_path caps at ~104 bytes on macOS — long enough to overflow with the
 // default $TMPDIR (/var/folders/…), which fails with EINVAL rather than a
 // legible error. `/tmp` is sticky and short on POSIX; Windows has no such cap.
-function shortTempBase(): string {
-  if (process.platform === 'win32') return os.tmpdir();
-  try {
-    fs.accessSync('/tmp', fs.constants.W_OK);
-    return '/tmp';
-  } catch {
-    return os.tmpdir();
-  }
-}
-
-const root = fs.mkdtempSync(path.join(shortTempBase(), 'mcp-home-'));
+const root = privateFixtureDirectorySync('mcp-home-');
 
 process.env.HOME = root;
 process.env.MCPORTER_DAEMON_DIR = path.join(root, 'broker');
@@ -39,7 +28,7 @@ process.env.XDG_CACHE_HOME = path.join(root, '.cache');
 process.env.TSX_DISABLE_CACHE = '1';
 
 afterAll(() => {
-  fs.rmSync(root, { recursive: true, force: true });
+  removePrivateFixtureDirectorySync(root);
 });
 
 // Vault encryption reads these from the environment. An operator's shell must

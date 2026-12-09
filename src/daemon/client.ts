@@ -4,10 +4,17 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { loadServerDefinitions, type ServerDefinition } from '../config.js';
 import { isKeepAliveServer } from '../lifecycle.js';
-import { effectiveDefinition, type ResolvedServerDefinition } from './connection-identity.js';
+import {
+  effectiveDefinition,
+  isExistingChromeDefinition,
+  type ResolvedServerDefinition,
+} from './connection-identity.js';
 import { secureDaemonDirectory } from './paths.js';
 import { assertLegacyDrained } from './migration.js';
-import type { ChromeDevtoolsRelayIdentityOptions } from '../chrome-devtools-relay.js';
+import {
+  CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION,
+  type ChromeDevtoolsRelayIdentityOptions,
+} from '../chrome-devtools-relay.js';
 import { isProcessRunning } from '../process-utils.js';
 import { getDaemonMetadataPath, getDaemonSocketPath } from './paths.js';
 import { DAEMON_PROTOCOL_VERSION, resolveProgressTiming } from './protocol.js';
@@ -74,6 +81,7 @@ interface ViewEpoch {
   registrationParams?: Promise<{
     definitions: ResolvedServerDefinition[];
     clientInfo?: { name: string; version: string };
+    relayGeneration?: string;
   }>;
   registration?: Promise<{ view: string; generation: string }>;
   active: number;
@@ -84,7 +92,7 @@ interface ViewEpoch {
 export class DaemonClient {
   private readonly socketPath: string;
   private readonly metadataPath: string;
-  private startingPromise: Promise<void> | null = null;
+  private startingPromise: Promise<StatusResult> | null = null;
 
   constructor(private readonly options: DaemonClientOptions) {
     const paths = resolveDaemonPaths(options.configPath);
@@ -184,7 +192,7 @@ export class DaemonClient {
     epoch.active++;
     try {
       epoch.registrationParams ??= (async () => {
-        await this.ensureDaemon(timeoutMs);
+        const daemon = await this.ensureDaemonStatus(timeoutMs);
         const definitions =
           epoch.definitions ??
           (await loadServerDefinitions({
@@ -196,12 +204,34 @@ export class DaemonClient {
             .filter(isKeepAliveServer)
             .map((definition) => effectiveDefinition(definition, process.env, 'view'))
         );
-        return { definitions: effective, clientInfo: epoch.clientInfo };
+        const needsRelayOwner = effective.some((definition) => isExistingChromeDefinition(definition));
+        if (needsRelayOwner && daemon.relayRuntimeIdentityVersion !== CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION)
+          throw new Error(
+            "The running MCPorter daemon does not support listener-bound relay authentication. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client."
+          );
+        return {
+          definitions: effective,
+          clientInfo: epoch.clientInfo,
+          relayGeneration: needsRelayOwner ? daemon.generation : undefined,
+        };
       })();
       const register = () =>
-        epoch.registrationParams!.then((registrationParams) =>
-          this.sendRequest<{ view: string; generation: string }>('registerView', registrationParams)
-        );
+        epoch.registrationParams!.then(async ({ relayGeneration, ...registrationParams }) => {
+          const handle = await this.sendRequest<{ view: string; generation: string }>(
+            'registerView',
+            registrationParams
+          );
+          if (relayGeneration && handle.generation !== relayGeneration) {
+            await this.sendRequest('releaseView', {}, undefined, handle);
+            throw Object.assign(
+              new Error('Daemon generation changed before Chrome registration; request not replayed.'),
+              {
+                code: 'daemon_generation_changed',
+              }
+            );
+          }
+          return handle;
+        });
       const registration = (epoch.registration ??= register());
       let handle: { view: string; generation: string };
       try {
@@ -247,9 +277,14 @@ export class DaemonClient {
   }
 
   async ensureDaemon(timeoutMs?: number): Promise<void> {
+    await this.ensureDaemonStatus(timeoutMs);
+  }
+
+  private async ensureDaemonStatus(timeoutMs?: number): Promise<StatusResult> {
     await secureDaemonDirectory();
     await assertLegacyDrained();
-    if (await this.readVerifiedStatus(timeoutMs)) return;
+    const current = await this.readVerifiedStatus(timeoutMs);
+    if (current) return current;
     const previous = await readDaemonMetadata(this.metadataPath);
     if (previous && !isProcessRunning(previous.pid))
       throw new Error(
@@ -262,11 +297,11 @@ export class DaemonClient {
         metadataPath: this.metadataPath,
         socketPath: this.socketPath,
       });
-      await waitForDaemonReady((timeout) => this.readVerifiedStatus(timeout));
+      return await waitForDaemonReady((timeout) => this.readVerifiedStatus(timeout));
     })().finally(() => {
       this.startingPromise = null;
     });
-    await this.startingPromise;
+    return await this.startingPromise;
   }
 
   private async readVerifiedStatus(timeoutMs?: number): Promise<StatusResult | null> {

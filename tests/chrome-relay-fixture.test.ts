@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { makeShortTempDir } from './fixtures/test-helpers.js';
+import { makeShortTempDir, removeShortTempDir } from './fixtures/test-helpers.js';
 import {
   assertSyntheticRelayCredentialPath,
   isolateChromeRelayTestEnvironment,
@@ -72,12 +72,12 @@ describe('Chrome relay fixture isolation', () => {
       Object.defineProperty(process, 'platform', { value: 'win32' });
       directory = await makeShortTempDir('relay-fixture');
       expect(path.isAbsolute(directory)).toBe(true);
-      expect(path.dirname(directory)).toBe(home);
+      expect(path.dirname(directory)).toBe(process.env.MCPORTER_TEST_TEMP_ROOT ?? home);
       expect((await fs.stat(directory)).isDirectory()).toBe(true);
     } finally {
       Object.defineProperty(process, 'platform', platform);
       restore();
-      if (directory) await fs.rm(directory, { recursive: true, force: true });
+      if (directory) await removeShortTempDir(directory);
     }
   });
 

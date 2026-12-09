@@ -1,5 +1,8 @@
 import { SdkHttpError } from '@modelcontextprotocol/client';
-import { ChromeDevtoolsRelayDiscoveryError } from '../chrome-devtools-relay.js';
+import {
+  CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION,
+  ChromeDevtoolsRelayDiscoveryError,
+} from '../chrome-devtools-relay.js';
 import { idleTimerDelay } from './idle-timer.js';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -45,6 +48,7 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
   const status = (): StatusResult => ({
     pid: process.pid,
     protocolVersion: DAEMON_PROTOCOL_VERSION,
+    relayRuntimeIdentityVersion: CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION,
     startedAt,
     configPath: '',
     socketPath: options.socketPath,

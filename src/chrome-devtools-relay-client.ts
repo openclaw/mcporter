@@ -6,7 +6,10 @@ import { parseTree, type Node as JsonNode, type ParseError } from 'jsonc-parser'
 import {
   BROWSER_RELAY_AUTH_CHALLENGE_PATH,
   BROWSER_RELAY_AUTH_COMPLETE_PATH,
-  BROWSER_RELAY_AUTH_VERSION,
+  BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH,
+  BROWSER_RELAY_AUTH_V3_COMPLETE_PATH,
+  isBrowserRelayAudience,
+  type BrowserRelayAuthProtocol,
   BROWSER_RELAY_CHALLENGE_MAX_LIFETIME_MS,
   BROWSER_RELAY_CLOCK_SKEW_MS,
   BROWSER_RELAY_CDP_FLOW,
@@ -72,14 +75,33 @@ interface HttpResponse {
   readonly body: Buffer;
 }
 
-export async function connectChromeDevtoolsRelayV2(options: {
+export interface ChromeDevtoolsRelayConnectOptions {
   readonly baseUrl: URL;
   readonly credential: ChromeDevtoolsRelayCredential;
   readonly timeoutMs: number;
   readonly now?: () => number;
   readonly resolve?: typeof lookup;
   readonly flow?: 'cdp' | 'json-list';
-}): Promise<ChromeDevtoolsRelayV2Result> {
+}
+
+/** The released v2 entry retains its exact authenticated wire contract. */
+export function connectChromeDevtoolsRelayV2(
+  options: ChromeDevtoolsRelayConnectOptions
+): Promise<ChromeDevtoolsRelayV2Result> {
+  return connectChromeDevtoolsRelay({ ...options, protocol: { version: 2 } });
+}
+
+/** Protocol is selected by trusted discovery/configuration before opening a socket. */
+export async function connectChromeDevtoolsRelay(
+  options: ChromeDevtoolsRelayConnectOptions & { readonly protocol: BrowserRelayAuthProtocol }
+): Promise<ChromeDevtoolsRelayV2Result> {
+  const protocol = options.protocol;
+  if (
+    protocol.version === 3 &&
+    (!isBrowserRelayAudience(protocol.audience) || !protocol.audience.startsWith('relay:'))
+  ) {
+    return { reason: 'protocol', durationMs: 0 };
+  }
   const startedAt = performance.now();
   const durationMs = (): number => Math.max(0, Math.round(performance.now() - startedAt));
   let socket: net.Socket | undefined;
@@ -121,42 +143,54 @@ export async function connectChromeDevtoolsRelayV2(options: {
     const flow = options.flow ?? 'cdp';
     const clientNonce = randomBytes(32).toString('base64url');
     const hello = {
-      v: BROWSER_RELAY_AUTH_VERSION,
+      v: protocol.version,
       keyId: options.credential.keyId,
       clientNonce,
+      ...(protocol.version === 3 ? { audience: protocol.audience } : {}),
       role: BROWSER_RELAY_CDP_ROLE,
       transport: BROWSER_RELAY_CDP_TRANSPORT,
       method: flow === BROWSER_RELAY_CDP_FLOW ? BROWSER_RELAY_CDP_METHOD : 'GET',
       resource: flow === BROWSER_RELAY_CDP_FLOW ? BROWSER_RELAY_CDP_RESOURCE : '/json/list',
       flow,
     } as const;
-    await writeJsonRequest(socket, options.baseUrl.host, BROWSER_RELAY_AUTH_CHALLENGE_PATH, hello);
+    await writeJsonRequest(
+      socket,
+      options.baseUrl.host,
+      protocol.version === 3 ? BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH : BROWSER_RELAY_AUTH_CHALLENGE_PATH,
+      hello
+    );
     const challengeResponse = await reader.readHttpResponse(MAX_JSON_BYTES);
     ensureAuthStatus(challengeResponse, 'challenge');
     const challenge = parseStrictJsonObject(challengeResponse.body);
-    const fields = validateChallenge(challenge, hello, options.now?.() ?? Date.now());
+    const fields = validateChallenge(challenge, hello, options.now?.() ?? Date.now(), protocol);
     const serverProof = requireString(challenge, 'serverProof');
-    if (!verifyBrowserRelayProof(options.credential.key, 'server', fields, serverProof)) {
+    if (!verifyBrowserRelayProof(options.credential.key, 'server', fields, serverProof, undefined, protocol)) {
       throw new RelayV2Error('bad-server-proof');
     }
 
-    const clientProof = createBrowserRelayProof(options.credential.key, 'client', fields);
-    await writeJsonRequest(socket, options.baseUrl.host, BROWSER_RELAY_AUTH_COMPLETE_PATH, {
-      v: BROWSER_RELAY_AUTH_VERSION,
-      sessionId: fields.sessionId,
-      clientProof,
-    });
+    const clientProof = createBrowserRelayProof(options.credential.key, 'client', fields, undefined, protocol);
+    await writeJsonRequest(
+      socket,
+      options.baseUrl.host,
+      protocol.version === 3 ? BROWSER_RELAY_AUTH_V3_COMPLETE_PATH : BROWSER_RELAY_AUTH_COMPLETE_PATH,
+      {
+        v: protocol.version,
+        sessionId: fields.sessionId,
+        clientProof,
+      }
+    );
     const completeResponse = await reader.readHttpResponse(MAX_JSON_BYTES);
     ensureAuthStatus(completeResponse, 'complete');
     const accepted = parseStrictJsonObject(completeResponse.body);
-    validateAccept(accepted, fields.sessionId);
+    validateAccept(accepted, fields.sessionId, protocol.version);
     if (
       !verifyBrowserRelayProof(
         options.credential.key,
         'accept',
         fields,
         requireString(accepted, 'acceptProof'),
-        clientProof
+        clientProof,
+        protocol
       )
     ) {
       throw new RelayV2Error('bad-server-proof');
@@ -462,7 +496,8 @@ function validateChallenge(
     readonly resource: string;
     readonly flow: string;
   },
-  nowMs: number
+  nowMs: number,
+  protocol: BrowserRelayAuthProtocol
 ): BrowserRelayProofFields {
   assertExactKeys(value, [
     'type',
@@ -474,6 +509,7 @@ function validateChallenge(
     'serverNonce',
     'issuedAtMs',
     'expiresAtMs',
+    ...(protocol.version === 3 ? ['audience'] : []),
     'role',
     'transport',
     'method',
@@ -482,7 +518,8 @@ function validateChallenge(
     'serverProof',
   ]);
   if (value.type !== 'auth.challenge') throw new RelayV2Error('protocol');
-  if (value.v !== BROWSER_RELAY_AUTH_VERSION) throw new RelayV2Error('protocol');
+  if (value.v !== protocol.version || (protocol.version === 3 && value.audience !== protocol.audience))
+    throw new RelayV2Error('protocol');
   for (const key of ['keyId', 'clientNonce', 'role', 'transport', 'method', 'resource', 'flow'] as const) {
     if (value[key] !== hello[key]) throw new RelayV2Error('protocol');
   }
@@ -513,10 +550,10 @@ function validateChallenge(
   return fields;
 }
 
-function validateAccept(value: Record<string, unknown>, sessionId: string): void {
+function validateAccept(value: Record<string, unknown>, sessionId: string, version: 2 | 3): void {
   assertExactKeys(value, ['type', 'v', 'sessionId', 'acceptProof']);
   if (value.type !== 'auth.ok') throw new RelayV2Error('protocol');
-  if (value.v !== BROWSER_RELAY_AUTH_VERSION || value.sessionId !== sessionId) throw new RelayV2Error('protocol');
+  if (value.v !== version || value.sessionId !== sessionId) throw new RelayV2Error('protocol');
   requireEncoded(value, 'acceptProof', 43);
 }
 

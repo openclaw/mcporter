@@ -9,6 +9,10 @@ import {
   BROWSER_RELAY_AUTH_COMPLETE_PATH,
   BROWSER_RELAY_AUTH_LABEL,
   BROWSER_RELAY_AUTH_VERSION,
+  BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH,
+  BROWSER_RELAY_AUTH_V3_COMPLETE_PATH,
+  isBrowserRelayAudience,
+  type BrowserRelayAuthProtocol,
   BROWSER_RELAY_CDP_FLOW,
   BROWSER_RELAY_CDP_METHOD,
   BROWSER_RELAY_CDP_PATH,
@@ -127,7 +131,17 @@ export type OpenClawRelayDiscoveryReason =
   | 'key-id-mismatch'
   | 'success';
 
+export interface OpenClawRelayDescriptor {
+  readonly url: URL;
+  readonly protocol: BrowserRelayAuthProtocol;
+  readonly keyId: string;
+  readonly owner?: string;
+  readonly profile?: string;
+  readonly listener: string;
+}
+
 export interface OpenClawRelayDiscoveryResult {
+  readonly descriptor?: OpenClawRelayDescriptor;
   readonly url?: URL;
   readonly reason: OpenClawRelayDiscoveryReason;
 }
@@ -475,7 +489,7 @@ function classifyCommandError(error: unknown): OpenClawRelayDiscoveryCommandFail
   return 'nonzero';
 }
 
-function validateDiscoveryCommandResult(
+export function validateDiscoveryCommandResult(
   result: OpenClawRelayDiscoveryCommandResult,
   expectedKeyId: string
 ): OpenClawRelayDiscoveryResult {
@@ -491,9 +505,27 @@ function validateDiscoveryCommandResult(
   } catch {
     return { reason: 'malformed' };
   }
-  if (!isPlainObject(metadata) || !hasExactKeys(metadata, ['auth', 'browserUrl', 'wsEndpoint'])) {
+  if (!isPlainObject(metadata)) return { reason: 'incompatible' };
+  const modern = metadata.schemaVersion === 1;
+  if (
+    !hasExactKeys(
+      metadata,
+      modern
+        ? ['schemaVersion', 'owner', 'profile', 'minimumAuthVersion', 'auth', 'browserUrl', 'wsEndpoint']
+        : ['auth', 'browserUrl', 'wsEndpoint']
+    )
+  )
     return { reason: 'incompatible' };
-  }
+  if (
+    modern &&
+    (metadata.minimumAuthVersion !== 3 ||
+      typeof metadata.owner !== 'string' ||
+      !/^[0-9a-f]{64}$/u.test(metadata.owner) ||
+      typeof metadata.profile !== 'string' ||
+      !metadata.profile ||
+      metadata.profile.length > 128)
+  )
+    return { reason: 'incompatible' };
   if (
     !isPlainObject(metadata.auth) ||
     !hasExactKeys(metadata.auth, [
@@ -507,10 +539,10 @@ function validateDiscoveryCommandResult(
       'role',
       'transport',
       'version',
+      ...(modern ? ['audience'] : []),
     ])
-  ) {
+  )
     return { reason: 'incompatible' };
-  }
   const browserUrl = parseBrowserUrl(metadata.browserUrl);
   if (!browserUrl) return { reason: 'unsafe' };
   const wsEndpoint = parseWebSocketUrl(metadata.wsEndpoint);
@@ -518,19 +550,37 @@ function validateDiscoveryCommandResult(
   const auth = metadata.auth;
   if (
     auth.label !== BROWSER_RELAY_AUTH_LABEL ||
-    auth.version !== BROWSER_RELAY_AUTH_VERSION ||
+    auth.version !== (modern ? 3 : BROWSER_RELAY_AUTH_VERSION) ||
+    (modern && (!isBrowserRelayAudience(auth.audience) || !auth.audience.startsWith('relay:'))) ||
     auth.role !== BROWSER_RELAY_CDP_ROLE ||
     auth.transport !== BROWSER_RELAY_CDP_TRANSPORT ||
     auth.method !== BROWSER_RELAY_CDP_METHOD ||
     auth.resource !== BROWSER_RELAY_CDP_RESOURCE ||
     auth.flow !== BROWSER_RELAY_CDP_FLOW ||
-    auth.challengeUrl !== new URL(BROWSER_RELAY_AUTH_CHALLENGE_PATH, browserUrl).toString() ||
-    auth.completeUrl !== new URL(BROWSER_RELAY_AUTH_COMPLETE_PATH, browserUrl).toString()
+    auth.challengeUrl !==
+      new URL(
+        modern ? BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH : BROWSER_RELAY_AUTH_CHALLENGE_PATH,
+        browserUrl
+      ).toString() ||
+    auth.completeUrl !==
+      new URL(modern ? BROWSER_RELAY_AUTH_V3_COMPLETE_PATH : BROWSER_RELAY_AUTH_COMPLETE_PATH, browserUrl).toString()
   ) {
     return { reason: 'incompatible' };
   }
   if (auth.keyId !== expectedKeyId) return { reason: 'key-id-mismatch' };
-  return { reason: 'success', url: browserUrl };
+  const listener = modern ? String(auth.audience) : `relay:${browserUrl.port || 80}`;
+  const protocol: BrowserRelayAuthProtocol = modern ? { version: 3, audience: listener } : { version: 2 };
+  return {
+    reason: 'success',
+    url: browserUrl,
+    descriptor: {
+      url: browserUrl,
+      protocol,
+      keyId: expectedKeyId,
+      listener,
+      ...(modern ? { owner: String(metadata.owner), profile: String(metadata.profile) } : {}),
+    },
+  };
 }
 
 function parseBrowserUrl(value: unknown): URL | undefined {
@@ -599,7 +649,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).toSorted();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+  const sortedExpected = expected.toSorted();
+  return actual.length === sortedExpected.length && actual.every((key, index) => key === sortedExpected[index]);
 }
 
 function hasDuplicateObjectKeys(node: JsonNode): boolean {
