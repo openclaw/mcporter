@@ -1,11 +1,12 @@
 # mcporter Changelog
 
-## [0.17.3] - Unreleased
+## [0.18.0] - 2026-12-09
 
-- Reject unsupported numeric precision before MCP response/schema decoding and JSON output instead of silently rounding identifiers; preserve exact string IDs and opaque text. Thanks @pawpawya (#515).
+**Highlights:** Support forwarded OAuth callbacks with an independent local listener, reject unsupported numeric precision before it can silently round identifiers, and fix a Windows process-cleanup race.
 
-- Recheck Windows process exit after a termination `EPERM` race and retain live-process permission failures during transport cleanup.
 - Allow OAuth callbacks to listen on an independent local address with `oauthCallbackListen`, preserving the exact forwarded redirect URI and existing state/PKCE checks. Thanks @simonepri (#502).
+- Reject unsupported numeric precision before MCP response/schema decoding and JSON output instead of silently rounding identifiers; preserve exact string IDs and opaque text. Thanks @pawpawya (#515).
+- Recheck Windows process exit after a termination `EPERM` race and retain live-process permission failures during transport cleanup.
 - Add a Mobilebox example: start a cloud Android phone, act on its screen and delete it over hosted HTTP MCP with an API key. Thanks @Musti7even (#526).
 
 ## [0.17.2] - 2026-12-05
