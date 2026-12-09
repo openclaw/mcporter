@@ -26,18 +26,41 @@ This file tracks limitations that users regularly run into. Most of these requir
 
 ## Large numeric identifiers in JSON results
 
-MCPorter's JSON decoding uses JavaScript numbers. Integer identifiers outside
-`Number.MAX_SAFE_INTEGER` (`9007199254740991`) can lose digits before output is
-formatted. This affects `structuredContent` in both `--output json` and
-`--output raw`, and JSON text interpreted by `--output json`. `--output raw`
-preserves the original text in `content[].text`, but it cannot restore a number
-already decoded from `structuredContent`.
+MCPorter reports `Unsupported numeric precision` instead of returning rounded
+JSON numbers. Integers must be within the JavaScript safe-integer range
+(`-9007199254740991` through `9007199254740991`). Other numbers must be finite
+and preserve their decimal value when converted to a JavaScript number and
+serialized again. Equivalent spellings such as `1.2300` and `1.23` are accepted;
+excess fractional precision, overflow and underflow are rejected.
+
+Keep-alive calls require a daemon that advertises these precision checks. After
+an upgrade, drain active calls and run `mcporter daemon stop` before retrying if
+the running daemon predates this capability. MCPorter refuses to route tool
+calls through that older daemon and does not automatically replace it.
+
+The same decoder runs before MCP schema validation over stdio, Streamable HTTP
+(JSON and SSE), and legacy SSE, including schema numbers. It also applies to
+explicit JSON CLI arguments, generated CLI numeric/JSON flags, replay files and
+the result wrapper's `.json()` helper. It never changes a numeric token into a
+string to satisfy an output schema. Already-constructed JavaScript API arguments
+are rejected when they contain nonfinite or unsafe-integer numbers; digits lost
+before the API call cannot be recovered.
+
+The `.json()` helper still decodes legacy string-valued structured content that
+contains an encoded object or array. Scalar strings, including numeric IDs,
+remain strings.
+
+Opaque text stays text: `--output raw` and `.text()` preserve JSON-looking strings
+in `content[].text`; interpreting those strings as JSON enforces the same numeric
+contract. Structured numeric responses outside the range fail even in raw mode.
 
 Servers should return identifiers as JSON strings, and callers should keep those
 strings intact. For example, return `"730027840032501799"`, not the numeric token
-`730027840032501799`. A lossless-output option is not currently available; see
-[#515](https://github.com/openclaw/mcporter/issues/515). Changing the final output
-formatter alone cannot recover digits lost while parsing the MCP response.
+`730027840032501799`. Unsafe numeric CLI literals retain their original text only
+when the declared parameter permits strings; numeric and JSON parameters reject
+them instead of wrapping or rounding them. Use `--raw-strings` or explicit quoted
+JSON for identifier parameters. See
+[#515](https://github.com/openclaw/mcporter/issues/515).
 
 ## Next Steps
 
