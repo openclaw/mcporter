@@ -83,6 +83,35 @@ function retainedIdentity(db: DatabaseSync, state: BrowserProtocolRelationship):
   return resolved;
 }
 
+/** Schema1 hashed known owner/key identities with a finite relay-listener port. */
+function associateSchema1Minimum(db: DatabaseSync, state: BrowserProtocolRelationship): boolean {
+  const history = db
+    .prepare('SELECT alias FROM minimum WHERE version = 3 ORDER BY alias')
+    .all()
+    .map((row) => String(row.alias));
+  if (history.length === 0) return false;
+  const digest = browserProtocolAlias(history);
+  const scope = browserProtocolAlias([state.owner, state.keyId, state.hostOwner ?? '', state.browserProfile ?? '']);
+  if (db.prepare('SELECT digest FROM minimum_scan WHERE scope = ?').get(scope)?.digest === digest) return false;
+  const retained = new Set(history);
+  const prefixes = [
+    ['owner', state.owner],
+    ['key', state.keyId],
+    ...(state.hostOwner && state.browserProfile ? [['host', state.hostOwner, state.browserProfile]] : []),
+  ];
+  for (let port = 1; port <= 65535; port++) {
+    for (const prefix of prefixes) {
+      const alias = browserProtocolAlias([...prefix, `relay:${port}`]);
+      if (retained.has(alias)) return true;
+    }
+  }
+  db.prepare('DELETE FROM minimum_scan WHERE digest != ?').run(digest);
+  db.prepare(
+    'INSERT INTO minimum_scan(scope, digest) VALUES (?, ?) ON CONFLICT(scope) DO UPDATE SET digest = excluded.digest'
+  ).run(scope, digest);
+  return false;
+}
+
 /** Commit the trusted requirement before any connection or browser action is exposed. */
 export async function retainBrowserProtocolMinimum(
   aliases: readonly string[],
@@ -94,19 +123,8 @@ export async function retainBrowserProtocolMinimum(
   await withProtocolState((db) => {
     if (state) state = retainedIdentity(db, state);
     const read = db.prepare('SELECT version FROM minimum WHERE alias = ?');
-    const unknownPinned =
-      state &&
-      version === 2 &&
-      db
-        .prepare(
-          'SELECT 1 FROM minimum LEFT JOIN minimum_binding USING(alias) WHERE minimum.version = 3 AND minimum_binding.alias IS NULL LIMIT 1'
-        )
-        .get();
-    const required = Math.max(
-      version,
-      unknownPinned ? 3 : 2,
-      ...aliases.map((alias) => Number(read.get(alias)?.version ?? 2))
-    );
+    const known = Math.max(version, ...aliases.map((alias) => Number(read.get(alias)?.version ?? 2)));
+    const required = known < 3 && state && associateSchema1Minimum(db, state) ? 3 : known;
     if (version === 3 || !state?.olderHost) removeRelated(db, aliases);
     if (required > version) {
       rejected = true;
@@ -140,12 +158,8 @@ export async function retainBrowserProtocolMinimum(
     const write = db.prepare(
       'INSERT INTO minimum(alias, version) VALUES (?, ?) ON CONFLICT(alias) DO UPDATE SET version = max(minimum.version, excluded.version)'
     );
-    const bind = db.prepare(
-      'INSERT INTO minimum_binding(alias, key_id) VALUES (?, ?) ON CONFLICT(alias) DO UPDATE SET key_id = excluded.key_id'
-    );
     for (const alias of new Set(aliases)) {
       write.run(alias, required);
-      if (state && required === 3) bind.run(alias, state.keyId);
     }
   });
   if (rejected) throw new BrowserProtocolMinimumError(rollback);
@@ -261,7 +275,7 @@ async function withProtocolState(operation: (db: DatabaseSync) => void): Promise
     db.exec(
       'CREATE TABLE IF NOT EXISTS relay_identity (alias TEXT PRIMARY KEY, host_owner TEXT NOT NULL, browser_profile TEXT NOT NULL) STRICT'
     );
-    db.exec('CREATE TABLE IF NOT EXISTS minimum_binding (alias TEXT PRIMARY KEY, key_id TEXT NOT NULL) STRICT');
+    db.exec('CREATE TABLE IF NOT EXISTS minimum_scan (scope TEXT PRIMARY KEY, digest TEXT NOT NULL) STRICT');
     db.prepare(
       'DELETE FROM rollback WHERE relationship NOT IN (SELECT relationship FROM rollback_state WHERE expires_at > ?)'
     ).run(Date.now());
