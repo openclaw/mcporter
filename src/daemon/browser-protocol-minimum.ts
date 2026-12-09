@@ -87,7 +87,7 @@ async function withProtocolState(operation: (db: DatabaseSync) => void): Promise
     db.exec('PRAGMA busy_timeout = 5000');
     db.exec('BEGIN IMMEDIATE');
     const schema = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (schema !== 0 && schema !== 1 && schema !== 2) throw new Error('Unsupported browser protocol state schema.');
+    if (schema !== 0 && schema !== 1) throw new Error('Unsupported browser protocol state schema.');
     if (schema === 0) {
       if (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().length !== 0)
         throw new Error('Unrecognized browser protocol state.');
@@ -95,10 +95,9 @@ async function withProtocolState(operation: (db: DatabaseSync) => void): Promise
         'CREATE TABLE minimum (alias TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK(version IN (2, 3))) STRICT; PRAGMA user_version = 1'
       );
     }
-    if (schema !== 2)
-      db.exec(
-        'CREATE TABLE rollback (relationship TEXT PRIMARY KEY, allowed INTEGER NOT NULL CHECK(allowed IN (0, 1))) STRICT; CREATE TABLE rollback_alias (relationship TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY(relationship, alias)) STRICT; PRAGMA user_version = 2'
-      );
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS rollback (relationship TEXT PRIMARY KEY, allowed INTEGER NOT NULL CHECK(allowed IN (0, 1))) STRICT; CREATE TABLE IF NOT EXISTS rollback_alias (relationship TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY(relationship, alias)) STRICT'
+    );
     operation(db);
     db.exec('COMMIT');
   } catch (error) {

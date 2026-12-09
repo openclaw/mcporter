@@ -10,6 +10,7 @@ import {
   retainBrowserProtocolMinimum as retain,
 } from '../src/daemon/browser-protocol-minimum.js';
 import { handleDaemonCli } from '../src/cli/daemon-command.js';
+import { secureDaemonDirectory } from '../src/daemon/paths.js';
 
 let directory: string;
 beforeEach(async () => {
@@ -47,6 +48,40 @@ it('does not recreate a corrupt, future, or unsafe database as empty history', a
     await fs.chmod(file, 0o644);
     await expect(retain([alias(['owner', 'host-b'])], 2)).rejects.toThrow('Unsafe');
   }
+});
+
+it('adds rollback state without changing the schema1 minimum contract', async () => {
+  const owner = alias(['owner', 'existing-schema1-host']);
+  const key = alias(['key', 'existing-schema1-key']);
+  const aliases = [owner, key];
+  await secureDaemonDirectory();
+  const filename = path.join(directory, 'daemon', 'browser-protocol.sqlite');
+  await fs.writeFile(filename, '', { mode: 0o600 });
+  const previous = new DatabaseSync(filename);
+  try {
+    previous.exec(
+      'CREATE TABLE minimum (alias TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK(version IN (2, 3))) STRICT; PRAGMA user_version = 1'
+    );
+    const insert = previous.prepare('INSERT INTO minimum(alias, version) VALUES (?, 3)');
+    for (const value of aliases) insert.run(value);
+  } finally {
+    previous.close();
+  }
+  await expect(retain(aliases, 2)).rejects.toMatchObject({ code: 'browser_protocol_minimum' });
+  await allowRollback(alias(aliases.toSorted()));
+  await retain(aliases, 2);
+  const reopened = new DatabaseSync(filename);
+  try {
+    expect(reopened.prepare('PRAGMA user_version').get()?.user_version).toBe(1);
+    expect(reopened.prepare('SELECT version FROM minimum ORDER BY alias').all()).toEqual([
+      { version: 3 },
+      { version: 3 },
+    ]);
+  } finally {
+    reopened.close();
+  }
+  await completeV3(aliases);
+  await expect(retain(aliases, 2)).rejects.toMatchObject({ code: 'browser_protocol_minimum' });
 });
 
 it('allows only a refused exact relationship and clears it on successful v3 without erasing history', async () => {
