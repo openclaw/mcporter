@@ -7,10 +7,7 @@ import path from 'node:path';
 import type { ServerDefinition } from '../../src/config.js';
 import { createBrowserRelayProof, deriveBrowserRelayKeyId } from '../../src/browser-relay-auth-v2.js';
 const STABLE_RELAY_TOKEN = 'a'.repeat(64);
-export async function createRelayFixture(
-  version: 2 | 3 = 2,
-  keyHex = STABLE_RELAY_TOKEN
-): Promise<{
+export async function createRelayFixture(version: 2 | 3 = 2): Promise<{
   directory: string;
   definition: ServerDefinition;
   readonly activeConnections: number;
@@ -18,8 +15,8 @@ export async function createRelayFixture(
   close(): Promise<void>;
 }> {
   const directory = await privateFixtureDirectory('mcporter-runtime-relay-');
-  await fs.writeFile(path.join(directory, 'browser-extension-relay.secret'), keyHex, { mode: 0o600 });
-  const key = Buffer.from(keyHex, 'hex');
+  await fs.writeFile(path.join(directory, 'browser-extension-relay.secret'), STABLE_RELAY_TOKEN, { mode: 0o600 });
+  const key = Buffer.from(STABLE_RELAY_TOKEN, 'hex');
   let relayPort = 0;
   const protocol = () =>
     version === 3 ? { version: 3 as const, audience: `relay:${relayPort}` } : { version: 2 as const };

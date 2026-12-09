@@ -2,7 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { DaemonBroker } from '../src/daemon/broker.js';
-import { BrowserProtocolMinimumError, retainBrowserProtocolMinimum } from '../src/daemon/browser-protocol-minimum.js';
+import {
+  BrowserProtocolMinimumError,
+  BrowserProtocolStateError,
+  retainBrowserProtocolMinimum,
+} from '../src/daemon/browser-protocol-minimum.js';
 import { UnsupportedNumericPrecisionError } from '../src/json-precision.js';
 import { singletonFixture, fixtureResult } from './helpers/singleton.js';
 it('preserves protocol-minimum recovery guidance over daemon IPC while redacting unrelated errors', async () => {
@@ -24,6 +28,18 @@ it('preserves protocol-minimum recovery guidance over daemon IPC while redacting
     await expect(client.listTools({ server: 'fixture' })).rejects.toMatchObject({
       code: 'browser_protocol_minimum',
       message: 'MCP operation failed (browser_protocol_minimum); the request was not replayed.',
+    });
+    invoke.mockRejectedValueOnce(new BrowserProtocolStateError(1));
+    await expect(client.listTools({ server: 'fixture' })).rejects.toMatchObject({
+      code: 'browser_protocol_state_unsupported',
+      message: new BrowserProtocolStateError(1).message,
+    });
+    invoke.mockRejectedValueOnce(
+      Object.assign(new Error('synthetic-secret'), { code: 'browser_protocol_state_unsupported' })
+    );
+    await expect(client.listTools({ server: 'fixture' })).rejects.toMatchObject({
+      code: 'browser_protocol_state_unsupported',
+      message: 'MCP operation failed (browser_protocol_state_unsupported); the request was not replayed.',
     });
   } finally {
     invoke.mockRestore();

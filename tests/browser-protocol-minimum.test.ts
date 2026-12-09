@@ -62,6 +62,12 @@ it('retains a relationship through closed handles, key rotation and separate old
   await expect(retain([oldKey], 2)).rejects.toMatchObject({ code: 'browser_protocol_minimum' });
   await retain([alias(['owner', 'host-b', 'relay:18797'])], 2);
   await retain([alias(['owner', 'host-a', 'relay:19000'])], 2);
+  const db = new DatabaseSync(path.join(directory, 'daemon', 'browser-protocol.sqlite'));
+  try {
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
+  } finally {
+    db.close();
+  }
 });
 
 it('does not recreate a corrupt, future, or unsafe database as empty history', async () => {
@@ -79,36 +85,55 @@ it('does not recreate a corrupt, future, or unsafe database as empty history', a
   }
 });
 
-it('adds rollback state without changing the schema1 minimum contract', async () => {
-  const aliases = [alias(['owner', state.owner, state.listener]), alias(['key', state.keyId, state.listener])];
+it.each([0, 1, 2])('leaves unpublished protocol store schema%s unchanged', async (schema) => {
+  const owner = alias(['owner', 'unpublished-host', 'relay:18797']);
   await secureDaemonDirectory();
   const filename = path.join(directory, 'daemon', 'browser-protocol.sqlite');
   await fs.writeFile(filename, '', { mode: 0o600 });
   const previous = new DatabaseSync(filename);
   try {
     previous.exec(
-      'CREATE TABLE minimum (alias TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK(version IN (2, 3))) STRICT; PRAGMA user_version = 1'
+      'CREATE TABLE minimum (alias TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK(version IN (2, 3))) STRICT'
     );
-    const insert = previous.prepare('INSERT INTO minimum(alias, version) VALUES (?, 3)');
-    for (const value of aliases) insert.run(value);
+    previous.exec(`PRAGMA user_version = ${schema}`);
+    previous.prepare('INSERT INTO minimum(alias, version) VALUES (?, 3)').run(owner);
   } finally {
     previous.close();
   }
-  const pending = await refused(aliases);
-  await allowRollback(pending.confirmation, verify(aliases));
-  await retain(aliases, 2, state);
+  const before = await fs.readFile(filename);
+  await expect(retain([owner], 2, state)).rejects.toMatchObject({ code: 'browser_protocol_state_unsupported' });
+  expect(await fs.readFile(filename)).toEqual(before);
   const reopened = new DatabaseSync(filename);
   try {
-    expect(reopened.prepare('PRAGMA user_version').get()?.user_version).toBe(1);
-    expect(reopened.prepare('SELECT version FROM minimum ORDER BY alias').all()).toEqual([
-      { version: 3 },
-      { version: 3 },
+    expect(reopened.prepare('PRAGMA user_version').get()?.user_version).toBe(schema);
+    expect(reopened.prepare('SELECT version FROM minimum WHERE alias = ?').get(owner)?.version).toBe(3);
+    expect(reopened.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).toEqual([
+      { name: 'minimum' },
     ]);
   } finally {
     reopened.close();
   }
-  await completeV3(aliases);
-  await expect(retain(aliases, 2)).rejects.toMatchObject({ code: 'browser_protocol_minimum' });
+});
+
+it('leaves a view-only schema0 database unchanged', async () => {
+  await secureDaemonDirectory();
+  const filename = path.join(directory, 'daemon', 'browser-protocol.sqlite');
+  await fs.writeFile(filename, '', { mode: 0o600 });
+  const previous = new DatabaseSync(filename);
+  previous.exec('CREATE VIEW retained AS SELECT 1 AS value');
+  previous.close();
+  const before = await fs.readFile(filename);
+  await expect(retain([alias(['unrelated'])], 2, state)).rejects.toMatchObject({
+    code: 'browser_protocol_state_unsupported',
+  });
+  expect(await fs.readFile(filename)).toEqual(before);
+  const reopened = new DatabaseSync(filename);
+  try {
+    expect(reopened.prepare('PRAGMA user_version').get()?.user_version).toBe(0);
+    expect(reopened.prepare('SELECT value FROM retained').get()?.value).toBe(1);
+  } finally {
+    reopened.close();
+  }
 });
 
 it('binds consent to the displayed transport, host identity and exact refused state', async () => {
@@ -170,11 +195,15 @@ it('expires and revokes approvals without losing minima or leaving stale records
   await revokeBrowserProtocolRollback(pending.confirmation);
   await expect(readBrowserProtocolRollback(pending.confirmation)).rejects.toThrow('unknown or expired');
   pending = await refused(aliases);
+  await allowRollback(pending.confirmation, verify(aliases));
+  await completeV3(aliases);
+  await expect(readBrowserProtocolRollback(pending.confirmation)).rejects.toThrow('unknown or expired');
+  pending = await refused(aliases);
   await retain(aliases, 3, { ...state, olderHost: false });
   await expect(allowRollback(pending.confirmation, verify(aliases))).rejects.toThrow('unknown or expired');
   const db = new DatabaseSync(path.join(directory, 'daemon', 'browser-protocol.sqlite'));
   try {
-    for (const table of ['rollback', 'rollback_alias', 'rollback_state'])
+    for (const table of ['rollback', 'rollback_alias'])
       expect(db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count).toBe(0);
     expect(db.prepare('SELECT version FROM minimum ORDER BY alias').all()).toEqual([{ version: 3 }, { version: 3 }]);
   } finally {

@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { daemonRunDir, secureDaemonDirectory } from './paths.js';
 
 const ROLLBACK_LIFETIME_MS = 60 * 60 * 1000;
+const BROWSER_PROTOCOL_STATE_SCHEMA = 3;
 
 export interface BrowserProtocolRelationship {
   readonly transportUrl: string;
@@ -22,6 +23,15 @@ export interface BrowserProtocolRollback extends BrowserProtocolRelationship {
   readonly aliases: readonly string[];
   readonly confirmation: string;
   readonly expiresAt: number;
+}
+
+export class BrowserProtocolStateError extends Error {
+  readonly code = 'browser_protocol_state_unsupported';
+  constructor(schema: number) {
+    super(
+      `Browser relay protocol state schema ${schema} is unsupported. The database was left unchanged and no request was dispatched. Preserve browser-protocol.sqlite for deliberate recovery with its creating build.`
+    );
+  }
 }
 
 export class BrowserProtocolMinimumError extends Error {
@@ -83,35 +93,6 @@ function retainedIdentity(db: DatabaseSync, state: BrowserProtocolRelationship):
   return resolved;
 }
 
-/** Schema1 hashed known owner/key identities with a finite relay-listener port. */
-function associateSchema1Minimum(db: DatabaseSync, state: BrowserProtocolRelationship): boolean {
-  const history = db
-    .prepare('SELECT alias FROM minimum WHERE version = 3 ORDER BY alias')
-    .all()
-    .map((row) => String(row.alias));
-  if (history.length === 0) return false;
-  const digest = browserProtocolAlias(history);
-  const scope = browserProtocolAlias([state.owner, state.keyId, state.hostOwner ?? '', state.browserProfile ?? '']);
-  if (db.prepare('SELECT digest FROM minimum_scan WHERE scope = ?').get(scope)?.digest === digest) return false;
-  const retained = new Set(history);
-  const prefixes = [
-    ['owner', state.owner],
-    ['key', state.keyId],
-    ...(state.hostOwner && state.browserProfile ? [['host', state.hostOwner, state.browserProfile]] : []),
-  ];
-  for (let port = 1; port <= 65535; port++) {
-    for (const prefix of prefixes) {
-      const alias = browserProtocolAlias([...prefix, `relay:${port}`]);
-      if (retained.has(alias)) return true;
-    }
-  }
-  db.prepare('DELETE FROM minimum_scan WHERE digest != ?').run(digest);
-  db.prepare(
-    'INSERT INTO minimum_scan(scope, digest) VALUES (?, ?) ON CONFLICT(scope) DO UPDATE SET digest = excluded.digest'
-  ).run(scope, digest);
-  return false;
-}
-
 /** Commit the trusted requirement before any connection or browser action is exposed. */
 export async function retainBrowserProtocolMinimum(
   aliases: readonly string[],
@@ -123,8 +104,7 @@ export async function retainBrowserProtocolMinimum(
   await withProtocolState((db) => {
     if (state) state = retainedIdentity(db, state);
     const read = db.prepare('SELECT version FROM minimum WHERE alias = ?');
-    const known = Math.max(version, ...aliases.map((alias) => Number(read.get(alias)?.version ?? 2)));
-    const required = known < 3 && state && associateSchema1Minimum(db, state) ? 3 : known;
+    const required = Math.max(version, ...aliases.map((alias) => Number(read.get(alias)?.version ?? 2)));
     if (version === 3 || !state?.olderHost) removeRelated(db, aliases);
     if (required > version) {
       rejected = true;
@@ -133,19 +113,18 @@ export async function retainBrowserProtocolMinimum(
       const relationship = stateKey(aliases, state);
       removeRelated(db, aliases, relationship);
       let existing = db
-        .prepare('SELECT confirmation, expires_at FROM rollback_state WHERE relationship = ?')
+        .prepare('SELECT confirmation, expires_at, allowed FROM rollback WHERE relationship = ?')
         .get(relationship);
       if (!existing) {
         const confirmation = randomBytes(32).toString('hex');
         const expiresAt = Date.now() + ROLLBACK_LIFETIME_MS;
         const context = JSON.stringify({ ...state, aliases: [...new Set(aliases)].toSorted() });
-        db.prepare('INSERT INTO rollback(relationship, allowed) VALUES (?, 0)').run(relationship);
         db.prepare(
-          'INSERT INTO rollback_state(relationship, confirmation, context, expires_at) VALUES (?, ?, ?, ?)'
+          'INSERT INTO rollback(relationship, allowed, confirmation, context, expires_at) VALUES (?, 0, ?, ?, ?)'
         ).run(relationship, confirmation, context, expiresAt);
         const remember = db.prepare('INSERT INTO rollback_alias(relationship, alias) VALUES (?, ?)');
         for (const alias of new Set(aliases)) remember.run(relationship, alias);
-        existing = { confirmation, expires_at: expiresAt };
+        existing = { confirmation, expires_at: expiresAt, allowed: 0 };
       }
       rollback = {
         ...state,
@@ -153,7 +132,7 @@ export async function retainBrowserProtocolMinimum(
         confirmation: String(existing.confirmation),
         expiresAt: Number(existing.expires_at),
       };
-      rejected = db.prepare('SELECT allowed FROM rollback WHERE relationship = ?').get(relationship)?.allowed !== 1;
+      rejected = existing.allowed !== 1;
     }
     const write = db.prepare(
       'INSERT INTO minimum(alias, version) VALUES (?, ?) ON CONFLICT(alias) DO UPDATE SET version = max(minimum.version, excluded.version)'
@@ -169,7 +148,7 @@ export async function readBrowserProtocolRollback(confirmation: string): Promise
   if (!/^[0-9a-f]{64}$/u.test(confirmation)) throw new Error('Invalid relay rollback confirmation.');
   let result: BrowserProtocolRollback | undefined;
   await withProtocolState((db) => {
-    const row = db.prepare('SELECT context, expires_at FROM rollback_state WHERE confirmation = ?').get(confirmation);
+    const row = db.prepare('SELECT context, expires_at FROM rollback WHERE confirmation = ?').get(confirmation);
     if (row)
       result = {
         ...JSON.parse(String(row.context)),
@@ -194,12 +173,10 @@ export async function allowBrowserProtocolRollback(
     );
   }
   await withProtocolState((db) => {
-    const row = db
-      .prepare('SELECT relationship FROM rollback_state WHERE confirmation = ? AND expires_at = ?')
-      .get(confirmation, state.expiresAt);
     if (
-      !row ||
-      db.prepare('UPDATE rollback SET allowed = 1 WHERE relationship = ?').run(String(row.relationship)).changes !== 1
+      db
+        .prepare('UPDATE rollback SET allowed = 1 WHERE confirmation = ? AND expires_at = ?')
+        .run(confirmation, state.expiresAt).changes !== 1
     )
       throw new Error('Relay rollback changed or expired during confirmation. Retry the intended host.');
   });
@@ -207,9 +184,7 @@ export async function allowBrowserProtocolRollback(
 
 export async function revokeBrowserProtocolRollback(confirmation: string): Promise<void> {
   await withProtocolState((db) => {
-    db.prepare(
-      'DELETE FROM rollback WHERE relationship IN (SELECT relationship FROM rollback_state WHERE confirmation = ?)'
-    ).run(confirmation);
+    db.prepare('DELETE FROM rollback WHERE confirmation = ?').run(confirmation);
   });
 }
 
@@ -257,35 +232,24 @@ async function withProtocolState(operation: (db: DatabaseSync) => void): Promise
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     db.exec('BEGIN IMMEDIATE');
-    const schema = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (schema !== 0 && schema !== 1) throw new Error('Unsupported browser protocol state schema.');
+    const schema = Number(db.prepare('PRAGMA user_version').get()?.user_version);
+    if (schema !== 0 && schema !== BROWSER_PROTOCOL_STATE_SCHEMA) throw new BrowserProtocolStateError(schema);
     if (schema === 0) {
-      if (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().length !== 0)
-        throw new Error('Unrecognized browser protocol state.');
+      if (db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()) throw new BrowserProtocolStateError(schema);
       db.exec(
-        'CREATE TABLE minimum (alias TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK(version IN (2, 3))) STRICT; PRAGMA user_version = 1'
+        [
+          'CREATE TABLE minimum (alias TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK(version IN (2, 3))) STRICT',
+          'CREATE TABLE rollback (relationship TEXT PRIMARY KEY, allowed INTEGER NOT NULL CHECK(allowed IN (0, 1)), confirmation TEXT NOT NULL UNIQUE, context TEXT NOT NULL, expires_at INTEGER NOT NULL) STRICT',
+          'CREATE TABLE rollback_alias (relationship TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY(relationship, alias)) STRICT',
+          'CREATE TABLE relay_identity (alias TEXT PRIMARY KEY, host_owner TEXT NOT NULL, browser_profile TEXT NOT NULL) STRICT',
+          `PRAGMA user_version = ${BROWSER_PROTOCOL_STATE_SCHEMA}`,
+        ].join('; ')
       );
     }
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS rollback (relationship TEXT PRIMARY KEY, allowed INTEGER NOT NULL CHECK(allowed IN (0, 1))) STRICT; CREATE TABLE IF NOT EXISTS rollback_alias (relationship TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY(relationship, alias)) STRICT'
-    );
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS rollback_state (relationship TEXT PRIMARY KEY, confirmation TEXT NOT NULL UNIQUE, context TEXT NOT NULL, expires_at INTEGER NOT NULL) STRICT'
-    );
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS relay_identity (alias TEXT PRIMARY KEY, host_owner TEXT NOT NULL, browser_profile TEXT NOT NULL) STRICT'
-    );
-    db.exec('CREATE TABLE IF NOT EXISTS minimum_scan (scope TEXT PRIMARY KEY, digest TEXT NOT NULL) STRICT');
-    db.prepare(
-      'DELETE FROM rollback WHERE relationship NOT IN (SELECT relationship FROM rollback_state WHERE expires_at > ?)'
-    ).run(Date.now());
-    db.exec(
-      'DELETE FROM rollback_alias WHERE relationship NOT IN (SELECT relationship FROM rollback); DELETE FROM rollback_state WHERE relationship NOT IN (SELECT relationship FROM rollback)'
-    );
+    db.prepare('DELETE FROM rollback WHERE expires_at <= ?').run(Date.now());
+    db.exec('DELETE FROM rollback_alias WHERE relationship NOT IN (SELECT relationship FROM rollback)');
     operation(db);
-    db.exec(
-      'DELETE FROM rollback_alias WHERE relationship NOT IN (SELECT relationship FROM rollback); DELETE FROM rollback_state WHERE relationship NOT IN (SELECT relationship FROM rollback)'
-    );
+    db.exec('DELETE FROM rollback_alias WHERE relationship NOT IN (SELECT relationship FROM rollback)');
     db.exec('COMMIT');
   } catch (error) {
     if (db.isTransaction) db.exec('ROLLBACK');
