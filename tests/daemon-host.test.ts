@@ -2,7 +2,34 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { DaemonBroker } from '../src/daemon/broker.js';
+import { BrowserProtocolMinimumError, retainBrowserProtocolMinimum } from '../src/daemon/browser-protocol-minimum.js';
 import { singletonFixture, fixtureResult } from './helpers/singleton.js';
+it('preserves protocol-minimum recovery guidance over daemon IPC while redacting unrelated errors', async () => {
+  const f = await singletonFixture();
+  const client = f.client();
+  const alias = 'a'.repeat(64);
+  await retainBrowserProtocolMinimum([alias], 3);
+  const invoke = vi.spyOn(DaemonBroker.prototype, 'invokeWithNotices');
+  try {
+    invoke.mockImplementationOnce(async () => {
+      await retainBrowserProtocolMinimum([alias], 2);
+      throw new Error('expected protocol minimum rejection');
+    });
+    await expect(client.listTools({ server: 'fixture' })).rejects.toMatchObject({
+      code: 'browser_protocol_minimum',
+      message: new BrowserProtocolMinimumError().message,
+    });
+    invoke.mockRejectedValueOnce(Object.assign(new Error('synthetic-secret'), { code: 'browser_protocol_minimum' }));
+    await expect(client.listTools({ server: 'fixture' })).rejects.toMatchObject({
+      code: 'browser_protocol_minimum',
+      message: 'MCP operation failed (browser_protocol_minimum); the request was not replayed.',
+    });
+  } finally {
+    invoke.mockRestore();
+    await client.release();
+    await f.close();
+  }
+});
 it('starts an empty global host and enforces per-view filters on advertisements and direct calls', async () => {
   const f = await singletonFixture();
   try {

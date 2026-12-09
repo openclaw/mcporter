@@ -20,7 +20,26 @@ it('reports a live compatible host and restores missing metadata through mutual 
   }
 });
 
-it.each([undefined, 2])('requires deliberate Chrome cutover from relay identity version %s', async (version) => {
+it('rechecks the daemon after failed registration preparation', async () => {
+  const f = await singletonFixture();
+  const client = f.client();
+  const metadata = await fs.readFile(f.paths.metadataPath, 'utf8');
+  try {
+    await fs.writeFile(f.paths.metadataPath, JSON.stringify({ ...JSON.parse(metadata), protocolVersion: -1 }));
+    await expect(client.listTools({ server: 'fixture' })).rejects.toThrow('deliberate daemon cutover');
+    expect(f.host.status().views).toBe(0);
+    await fs.writeFile(f.paths.metadataPath, metadata);
+    await expect(client.listTools({ server: 'fixture' })).resolves.toBeDefined();
+    await client.release();
+    expect(f.host.status().views).toBe(0);
+  } finally {
+    await fs.writeFile(f.paths.metadataPath, metadata);
+    await client.release();
+    await f.close();
+  }
+});
+
+it.each([undefined, 2])('keeps generic operations usable in a mixed view on relay version %s', async (version) => {
   const f = await singletonFixture();
   const actual = rpc.requestDaemon;
   const spy = vi.spyOn(rpc, 'requestDaemon').mockImplementation(async (...args) => {
@@ -29,19 +48,69 @@ it.each([undefined, 2])('requires deliberate Chrome cutover from relay identity 
       return { ...response, result: { ...response.result, relayRuntimeIdentityVersion: version } };
     return response;
   });
-  try {
-    const client = f.client({
+  const client = f.client();
+  client.setDefinitions([
+    f.definition,
+    {
       ...f.definition,
       name: 'chrome-devtools',
       command: { kind: 'stdio', command: 'npx', args: ['chrome-devtools-mcp', '--autoConnect'], cwd: f.root },
-    });
+    },
+  ]);
+  try {
     await expect(client.listTools({ server: 'chrome-devtools' })).rejects.toThrow('mcporter daemon stop');
     expect(spy.mock.calls.filter(([, request]) => request.method === 'registerView')).toHaveLength(0);
     expect(f.host.status().servers).toEqual([]);
-    await client.release();
-    // An older relay implementation does not invalidate unrelated generic transports.
-    await expect(f.client().listTools({ server: 'fixture' })).resolves.toBeDefined();
+    await expect(client.listTools({ server: 'fixture' })).resolves.toBeDefined();
+    await expect(client.listTools({ server: 'chrome-devtools' })).rejects.toThrow('mcporter daemon stop');
+    await expect(client.callTool({ server: 'fixture', tool: 'identity' })).resolves.toBeDefined();
+    expect(spy.mock.calls.filter(([, request]) => request.method === 'registerView')).toHaveLength(2);
+    expect(
+      spy.mock.calls.some(
+        ([, request]) =>
+          request.method === 'listTools' && (request.params as { server?: string })?.server === 'chrome-devtools'
+      )
+    ).toBe(false);
+    expect(f.host.status().servers).toHaveLength(1);
   } finally {
+    await client.release();
+    spy.mockRestore();
+    await f.close();
+  }
+});
+
+it('rechecks relay capabilities after the instructed daemon cutover', async () => {
+  const f = await singletonFixture();
+  const actual = rpc.requestDaemon;
+  let compatible = false;
+  const spy = vi.spyOn(rpc, 'requestDaemon').mockImplementation(async (...args) => {
+    const response = await actual(...args);
+    if (
+      !compatible &&
+      args[1].method === 'status' &&
+      response.ok &&
+      response.result &&
+      typeof response.result === 'object'
+    )
+      return { ...response, result: { ...response.result, relayRuntimeIdentityVersion: 2 } };
+    return response;
+  });
+  const client = f.client({
+    ...f.definition,
+    name: 'chrome-devtools',
+    command: { kind: 'stdio', command: 'npx', args: ['chrome-devtools-mcp', '--autoConnect'], cwd: f.root },
+  });
+  try {
+    await expect(client.closeServer({ server: 'chrome-devtools' })).rejects.toThrow('mcporter daemon stop');
+    expect(f.host.status().views).toBe(0);
+    compatible = true;
+    await expect(client.closeServer({ server: 'chrome-devtools' })).resolves.toBeUndefined();
+    expect(spy.mock.calls.filter(([, request]) => request.method === 'status')).toHaveLength(2);
+    expect(spy.mock.calls.filter(([, request]) => request.method === 'closeServer')).toHaveLength(1);
+    await client.release();
+    expect(f.host.status().views).toBe(0);
+  } finally {
+    await client.release();
     spy.mockRestore();
     await f.close();
   }
@@ -66,9 +135,45 @@ it('does not dispatch Chrome when the verified daemon changes before registratio
       code: 'daemon_generation_changed',
     });
     expect(spy.mock.calls.filter(([, request]) => request.method === 'listTools')).toHaveLength(0);
+    await client.release();
     expect(f.host.status().views).toBe(0);
     expect(f.host.status().servers).toEqual([]);
+  } finally {
+    spy.mockRestore();
+    await f.close();
+  }
+});
+it('checks Chrome generation when a generic operation already registered the mixed view', async () => {
+  const f = await singletonFixture();
+  const actual = rpc.requestDaemon;
+  const spy = vi.spyOn(rpc, 'requestDaemon').mockImplementation(async (...args) => {
+    const response = await actual(...args);
+    if (args[1].method === 'status' && response.ok && response.result && typeof response.result === 'object')
+      return { ...response, result: { ...response.result, generation: 'retired-generation' } };
+    return response;
+  });
+  const client = f.client();
+  client.setDefinitions([
+    f.definition,
+    {
+      ...f.definition,
+      name: 'chrome-devtools',
+      command: { kind: 'stdio', command: 'npx', args: ['chrome-devtools-mcp', '--autoConnect'], cwd: f.root },
+    },
+  ]);
+  try {
+    await client.listTools({ server: 'fixture' });
+    await expect(client.listTools({ server: 'chrome-devtools' })).rejects.toMatchObject({
+      code: 'daemon_generation_changed',
+    });
+    expect(
+      spy.mock.calls.some(
+        ([, request]) =>
+          request.method === 'listTools' && (request.params as { server?: string })?.server === 'chrome-devtools'
+      )
+    ).toBe(false);
     await client.release();
+    expect(f.host.status().views).toBe(0);
   } finally {
     spy.mockRestore();
     await f.close();

@@ -81,6 +81,7 @@ interface ViewEpoch {
   registrationParams?: Promise<{
     definitions: ResolvedServerDefinition[];
     clientInfo?: { name: string; version: string };
+    relayIdentityVersion?: number;
     relayGeneration?: string;
   }>;
   registration?: Promise<{ view: string; generation: string }>;
@@ -186,7 +187,11 @@ export class DaemonClient {
     return this.invoke('getServerMetadata', params, params.timeoutMs);
   }
 
-  private async invoke<T = unknown>(method: DaemonRequestMethod, params: unknown, timeoutMs?: number): Promise<T> {
+  private async invoke<T = unknown>(
+    method: DaemonRequestMethod,
+    params: { readonly server: string },
+    timeoutMs?: number
+  ): Promise<T> {
     const epoch = (this.epoch ??= { definitions: this.definitions, clientInfo: this.clientInfo, active: 0 });
     // Retain before registration or authenticated RPC establishment can yield to a replacement/close.
     epoch.active++;
@@ -204,34 +209,27 @@ export class DaemonClient {
             .filter(isKeepAliveServer)
             .map((definition) => effectiveDefinition(definition, process.env, 'view'))
         );
-        const needsRelayOwner = effective.some((definition) => isExistingChromeDefinition(definition));
-        if (needsRelayOwner && daemon.relayRuntimeIdentityVersion !== CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION)
-          throw new Error(
-            "The running MCPorter daemon does not support listener-bound relay authentication. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client."
-          );
         return {
           definitions: effective,
           clientInfo: epoch.clientInfo,
-          relayGeneration: needsRelayOwner ? daemon.generation : undefined,
+          relayIdentityVersion: daemon.relayRuntimeIdentityVersion,
+          relayGeneration: daemon.generation,
         };
-      })();
-      const register = () =>
-        epoch.registrationParams!.then(async ({ relayGeneration, ...registrationParams }) => {
-          const handle = await this.sendRequest<{ view: string; generation: string }>(
-            'registerView',
-            registrationParams
-          );
-          if (relayGeneration && handle.generation !== relayGeneration) {
-            await this.sendRequest('releaseView', {}, undefined, handle);
-            throw Object.assign(
-              new Error('Daemon generation changed before Chrome registration; request not replayed.'),
-              {
-                code: 'daemon_generation_changed',
-              }
-            );
-          }
-          return handle;
-        });
+      })().catch((error) => {
+        void this.retire(epoch).catch(() => {});
+        throw error;
+      });
+      const { relayIdentityVersion, relayGeneration, ...registrationParams } = await epoch.registrationParams;
+      const needsRelayOwner = registrationParams.definitions.some(
+        (definition) => definition.name === params.server && isExistingChromeDefinition(definition)
+      );
+      if (needsRelayOwner && relayIdentityVersion !== CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION) {
+        void this.retire(epoch).catch(() => {});
+        throw new Error(
+          "The running MCPorter daemon does not support listener-bound relay authentication. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client."
+        );
+      }
+      const register = () => this.sendRequest<{ view: string; generation: string }>('registerView', registrationParams);
       const registration = (epoch.registration ??= register());
       let handle: { view: string; generation: string };
       try {
@@ -240,6 +238,10 @@ export class DaemonClient {
         void this.retire(epoch).catch(() => {});
         throw error;
       }
+      if (needsRelayOwner && handle.generation !== relayGeneration)
+        throw Object.assign(new Error('Daemon generation changed before Chrome registration; request not replayed.'), {
+          code: 'daemon_generation_changed',
+        });
       try {
         return await this.sendRequest<T>(method, params, timeoutMs, handle);
       } catch (error) {

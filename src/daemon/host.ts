@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { withFileLock, writeJsonFile } from '../fs-json.js';
 import { DaemonBroker, BrokerError, ExpiredViewError } from './broker.js';
 import { canonicalUserConfiguration } from './browser-owner.js';
+import { BrowserProtocolMinimumError } from './browser-protocol-minimum.js';
 import { assertLegacyDrained } from './migration.js';
 import { ProcessObservationError } from './process-retirement.js';
 import { secureDaemonDirectory } from './paths.js';
@@ -156,6 +157,7 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
           error instanceof BrokerError ||
           error instanceof ProcessObservationError ||
           error instanceof ChromeDevtoolsRelayDiscoveryError ||
+          error instanceof BrowserProtocolMinimumError ||
           code === 'browser_owner_conflict'
             ? (error as Error).message
             : `MCP operation failed (${code}${httpStatusSuffix(error)}); the request was not replayed.`;
