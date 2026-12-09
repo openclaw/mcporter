@@ -1,4 +1,5 @@
 import { requestDaemon } from './socket-rpc.js';
+import { normalizeSupportedJson } from '../json-precision.js';
 import { writeJsonFile } from '../fs-json.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -93,7 +94,8 @@ export class DaemonClient {
   }
 
   async callTool(params: CallToolParams): Promise<unknown> {
-    return this.invoke('callTool', params, params.timeoutMs);
+    const args = normalizeSupportedJson(params.args, 'args');
+    return this.invoke('callTool', { ...params, args }, params.timeoutMs);
   }
 
   async listTools(params: ListToolsParams): Promise<unknown> {
@@ -249,7 +251,11 @@ export class DaemonClient {
   async ensureDaemon(timeoutMs?: number): Promise<void> {
     await secureDaemonDirectory();
     await assertLegacyDrained();
-    if (await this.readVerifiedStatus(timeoutMs)) return;
+    const running = await this.readVerifiedStatus(timeoutMs);
+    if (running) {
+      this.requirePrecisionCapability(running);
+      return;
+    }
     const previous = await readDaemonMetadata(this.metadataPath);
     if (previous && !isProcessRunning(previous.pid))
       throw new Error(
@@ -262,7 +268,11 @@ export class DaemonClient {
         metadataPath: this.metadataPath,
         socketPath: this.socketPath,
       });
-      await waitForDaemonReady((timeout) => this.readVerifiedStatus(timeout));
+      await waitForDaemonReady(async (timeout) => {
+        const ready = await this.readVerifiedStatus(timeout);
+        if (ready) this.requirePrecisionCapability(ready);
+        return ready;
+      });
     })().finally(() => {
       this.startingPromise = null;
     });
@@ -289,6 +299,13 @@ export class DaemonClient {
       throw new Error('Incompatible or unverified daemon; no restart attempted.');
     if (!metadata || metadata.pid !== result.pid) await writeJsonFile(this.metadataPath, result);
     return result;
+  }
+
+  private requirePrecisionCapability(result: StatusResult): void {
+    if (result.numericPrecision !== 'reject-unsupported')
+      throw new Error(
+        'Daemon predates numeric precision checks. Drain active calls, run "mcporter daemon stop", and retry. No tool call was sent.'
+      );
   }
 
   private async sendRequest<T>(

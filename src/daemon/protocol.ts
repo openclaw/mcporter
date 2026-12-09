@@ -165,6 +165,7 @@ export interface CloseServerParams {
 }
 
 export interface StatusResult {
+  readonly numericPrecision?: 'reject-unsupported';
   readonly generation?: string;
   readonly views?: number;
   readonly browserOwner?: { readonly connectionId: string; readonly state: string };

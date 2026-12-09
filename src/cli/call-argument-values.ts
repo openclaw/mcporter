@@ -1,4 +1,20 @@
+import {
+  parseJsonWithPrecision,
+  parseNumberWithPrecision,
+  UnsupportedNumericPrecisionError,
+} from '../json-precision.js';
+
 export type CoercionMode = 'default' | 'raw-strings' | 'none';
+
+export class DeferredNumericLiteral {
+  constructor(
+    readonly raw: string,
+    readonly wasLiteralString = false
+  ) {}
+  toJSON(): never {
+    throw new UnsupportedNumericPrecisionError();
+  }
+}
 
 export interface ParsedKeyValueToken {
   key: string;
@@ -56,13 +72,27 @@ export function coerceValue(value: string, coercionMode: CoercionMode = 'default
     return null;
   }
   if (coercionMode === 'default' && Number.isFinite(Number(trimmed)) && trimmed === `${Number(trimmed)}`) {
-    return Number(trimmed);
+    try {
+      return parseNumberWithPrecision(trimmed);
+    } catch (error) {
+      if (!(error instanceof UnsupportedNumericPrecisionError)) throw error;
+      return new DeferredNumericLiteral(value);
+    }
   }
   if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
     try {
-      return JSON.parse(trimmed);
-    } catch {
+      return parseJsonWithPrecision(trimmed);
+    } catch (error) {
+      if (error instanceof UnsupportedNumericPrecisionError) return new DeferredNumericLiteral(value);
       return value;
+    }
+  }
+  if (coercionMode === 'default' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed)) {
+    try {
+      parseNumberWithPrecision(trimmed);
+    } catch (error) {
+      if (error instanceof UnsupportedNumericPrecisionError) return new DeferredNumericLiteral(value, true);
+      throw error;
     }
   }
   return value;

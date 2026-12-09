@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
+import ts from 'typescript';
 import { generateCli } from '../src/generate-cli.js';
 import { budget } from './helpers/timing.js';
 const run = promisify(execFile);
@@ -31,6 +32,43 @@ it(
         runtime: 'node',
         outputPath: artifact,
       });
+      const program = ts.createProgram([artifact], {
+        target: ts.ScriptTarget.ESNext,
+        module: ts.ModuleKind.NodeNext,
+        moduleResolution: ts.ModuleResolutionKind.NodeNext,
+        skipLibCheck: true,
+        noEmit: true,
+        types: ['node'],
+        typeRoots: [path.join(process.cwd(), 'node_modules', '@types')],
+        strict: false,
+      });
+      const source = program.getSourceFile(artifact)!;
+      const actions: ts.Node[] = [];
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'action'
+        ) {
+          const callback = node.arguments[0];
+          if (callback && ts.isArrowFunction(callback)) actions.push(callback.body);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      expect(actions.length).toBeGreaterThan(0);
+      // Check command handlers without broadening this regression into existing metadata-template diagnostics.
+      expect(
+        ts
+          .getPreEmitDiagnostics(program)
+          .filter(
+            (item) =>
+              item.file === source &&
+              item.start !== undefined &&
+              actions.some((action) => item.start! >= action.getStart() && item.start! < action.end)
+          )
+          .map((item) => ts.flattenDiagnosticMessageText(item.messageText, '\n'))
+      ).toEqual([]);
       const { stdout } = await run(
         process.execPath,
         [tsx, artifact, 'defaults', '--needed', 'provided', '--output', 'json'],
