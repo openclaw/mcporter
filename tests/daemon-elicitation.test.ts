@@ -7,7 +7,7 @@ import { DaemonBroker } from '../src/daemon/broker.js';
 import { loadServerDefinitions } from '../src/config.js';
 import { effectiveDefinition } from '../src/daemon/connection-identity.js';
 import { NON_INTERACTIVE_ELICITATION_HINT } from '../src/runtime/elicitation.js';
-import { makeShortTempDir, removeShortTempDir } from './fixtures/test-helpers.js';
+import { makeShortTempDir } from './fixtures/test-helpers.js';
 import { budget } from './helpers/timing.js';
 
 // Exercise the real MCP exchange without coupling elicitation to WMI availability.
@@ -66,7 +66,7 @@ describe('daemon elicitation', () => {
         try {
           await broker.close();
         } finally {
-          await removeShortTempDir(tempDir);
+          await fs.rm(tempDir, { recursive: true, force: true });
         }
       }
     },

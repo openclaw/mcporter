@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { makeShortTempDir, removeShortTempDir } from './fixtures/test-helpers.js';
+import { makeShortTempDir } from './fixtures/test-helpers.js';
 import { closeFixtureResources, stopFixtureChild } from './helpers/fixture-lifecycle.js';
 
 const execFileAsync = promisify(execFile);
@@ -55,7 +55,7 @@ describe('fixture lifecycle', () => {
       });
       expect(entries).toEqual([]);
     } finally {
-      await removeShortTempDir(directory);
+      await fs.rm(directory, { recursive: true, force: true });
     }
   });
 });

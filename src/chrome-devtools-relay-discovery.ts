@@ -139,6 +139,7 @@ export type OpenClawRelayDiscoveryReason =
   | 'success';
 
 export interface OpenClawRelayDescriptor {
+  readonly olderHost?: boolean;
   readonly url: URL;
   readonly protocol: BrowserRelayAuthProtocol;
   readonly keyId: string;
@@ -185,11 +186,19 @@ export async function discoverOpenClawRelayUrl(options: {
     ...commandOptions,
     args:
       platform === 'win32'
-        ? command.args.map((arg) => arg.replace('cdp --json --auth-version 3', 'cdp --json'))
+        ? command.args.map((arg, index) =>
+            index === 3 && arg.endsWith(` ${OPENCLAW_WINDOWS_COMMAND_SUFFIX}"`)
+              ? `${arg.slice(0, -' --auth-version 3"'.length)}"`
+              : arg
+          )
         : command.args.slice(0, -2),
   });
   const validated = validateDiscoveryCommandResult(legacy, options.keyId);
-  return validated.descriptor?.protocol.version === 3 ? { reason: 'incompatible' } : validated;
+  return validated.descriptor?.protocol.version === 3
+    ? { reason: 'incompatible' }
+    : validated.descriptor
+      ? { ...validated, descriptor: { ...validated.descriptor, olderHost: true } }
+      : validated;
 }
 
 export function runOpenClawRelayDiscovery(

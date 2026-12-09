@@ -1,8 +1,8 @@
-import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -24,7 +24,7 @@ describe('chrome-devtools relay preload handoff', () => {
     const rendered = await runNode([TSX_CLI, SOURCE_RENDERER], { ...process.env } as Record<string, string>);
     expect(rendered.code, rendered.stderr).toBe(0);
 
-    const directory = await privateFixtureDirectory('mcporter-rendered-handoff-');
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-rendered-handoff-'));
     const handoffPath = path.join(directory, 'headers.json');
     const preloadPath = path.join(directory, 'preload.mjs');
     const authorization = `Bearer ${'k'.repeat(43)}`;
@@ -54,7 +54,7 @@ describe('chrome-devtools relay preload handoff', () => {
       expect(second.stderr).not.toContain(handoffPath);
       expect(second.stderr).not.toContain(authorization);
     } finally {
-      await removePrivateFixtureDirectory(directory);
+      await fs.rm(directory, { recursive: true, force: true });
     }
   });
 

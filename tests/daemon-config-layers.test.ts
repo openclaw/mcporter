@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { collectConfigLayers, normalizeConfigLayers } from '../src/daemon/config-layers.js';
-import { makeShortTempDir, removeShortTempDir } from './fixtures/test-helpers.js';
+import { makeShortTempDir } from './fixtures/test-helpers.js';
 
 describe('daemon config layers', () => {
   it('normalizes paths, missing mtimes, and ordering', () => {
@@ -20,12 +20,6 @@ describe('daemon config layers', () => {
     const rootDir = await makeShortTempDir('daemon-config-layers');
     const configPath = path.join(rootDir, 'missing.json');
 
-    try {
-      await expect(collectConfigLayers({ configPath, rootDir })).resolves.toEqual([
-        { path: configPath, mtimeMs: null },
-      ]);
-    } finally {
-      await removeShortTempDir(rootDir);
-    }
+    await expect(collectConfigLayers({ configPath, rootDir })).resolves.toEqual([{ path: configPath, mtimeMs: null }]);
   });
 });

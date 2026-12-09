@@ -1,4 +1,3 @@
-import { removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import { createRelayFixture } from './helpers/chrome-relay.js';
 import { authorizeBrokerDefinition } from '../src/daemon/transport-authority.js';
 import { Client, SdkError, SdkErrorCode, type Transport } from '@modelcontextprotocol/client';
@@ -52,7 +51,7 @@ describe('runtime Chrome relay handoff lifecycle', () => {
       await expect(connect(attempts[1]!.port)).rejects.toMatchObject({ code: 'ECONNREFUSED' });
     } finally {
       await fixture.close();
-      await removePrivateFixtureDirectory(fixture.directory);
+      await fs.rm(fixture.directory, { recursive: true, force: true });
     }
   });
 
@@ -76,7 +75,7 @@ describe('runtime Chrome relay handoff lifecycle', () => {
       await expect(connect(attempt!.port)).rejects.toMatchObject({ code: 'ECONNREFUSED' });
     } finally {
       await fixture.close();
-      await removePrivateFixtureDirectory(fixture.directory);
+      await fs.rm(fixture.directory, { recursive: true, force: true });
     }
   });
 
@@ -107,7 +106,7 @@ describe('runtime Chrome relay handoff lifecycle', () => {
       await expect(connect(port!)).rejects.toMatchObject({ code: 'ECONNREFUSED' });
     } finally {
       await fixture.close();
-      await removePrivateFixtureDirectory(fixture.directory);
+      await fs.rm(fixture.directory, { recursive: true, force: true });
     }
   });
 
@@ -130,7 +129,7 @@ describe('runtime Chrome relay handoff lifecycle', () => {
         expect(connectSpy).not.toHaveBeenCalled();
       } finally {
         await fixture.close();
-        await removePrivateFixtureDirectory(fixture.directory);
+        await fs.rm(fixture.directory, { recursive: true, force: true });
       }
     }
   );

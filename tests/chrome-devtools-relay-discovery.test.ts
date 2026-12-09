@@ -82,7 +82,6 @@ describe('OpenClaw relay metadata discovery', () => {
       },
       relayOptions({ discover: discoveryRunner, connect })
     );
-    expect(discoveryRunner).not.toHaveBeenCalled();
     expect(observed).toEqual(['http://127.0.0.1:18888/']);
   });
 
@@ -851,6 +850,27 @@ it('requires the exact bounded structured error and command before permitting ol
   ).resolves.toEqual({ kind: 'nonzero' });
 });
 
+it('does not rewrite a Windows shim directory containing the discovery suffix', async () => {
+  const directory = String.raw`C:\cdp --json --auth-version 3\bin`;
+  const shim = `${directory}\\openclaw.CMD`;
+  const calls: string[][] = [];
+  const run = vi.fn<OpenClawRelayDiscoveryRunner>(async (options) => {
+    calls.push([...options.args]);
+    return calls.length === 1 ? { kind: 'unsupported-auth-version' } : { kind: 'success', stdout: metadata() };
+  });
+  await expect(
+    discoverOpenClawRelayUrl({
+      env: { ...windowsEnv(), Path: directory },
+      keyId: RELAY_KEY_ID,
+      timeoutMs: 1000,
+      platform: 'win32',
+      isFile: (candidate) => candidate === shim,
+      run,
+    })
+  ).resolves.toMatchObject({ reason: 'success' });
+  expect(calls[1]?.[3]).toBe(`""${shim}" browser extension cdp --json"`);
+});
+
 it('never downgrades after a malformed or unavailable v3 discovery result', async () => {
   for (const result of [
     { kind: 'timeout' as const },
@@ -887,19 +907,12 @@ it.each([2, 3] as const)(
   }
 );
 
-it('does not connect through a bare different-target URL or use failed v3 as downgrade authority', async () => {
+it('does not use failed v3 as downgrade authority', async () => {
   const connect = vi.fn<NonNullable<ChromeDevtoolsRelayProbeOptions['connect']>>(async () => ({
     reason: 'unsupported-auth',
     durationMs: 1,
     status: 404,
   }));
-  await rewriteChromeDevtoolsArgsForRelay(
-    'npx',
-    AUTO_ARGS,
-    { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:20111' },
-    relayOptions({ discover: runner(metadata()), connect })
-  );
-  expect(connect).not.toHaveBeenCalled();
   const env = {
     OPENCLAW_STATE_DIR: '/test/pinned-host',
     MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: modernMetadata(20112, 2).toString(),
@@ -929,11 +942,30 @@ it('does not connect through a bare different-target URL or use failed v3 as dow
     code: 'browser_protocol_minimum',
   });
   expect(connect).toHaveBeenCalledTimes(1);
+  await expect(
+    rewriteChromeDevtoolsArgsForRelay(
+      'npx',
+      AUTO_ARGS,
+      { ...rotatedEnv, MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'relabeled-same-host' },
+      rotatedOptions
+    )
+  ).rejects.toMatchObject({ code: 'browser_protocol_minimum' });
+  expect(connect).toHaveBeenCalledTimes(1);
+  const separateKey = Buffer.alloc(32, 0x63).toString('hex');
+  const separateOld = metadata({
+    browserUrl: 'http://127.0.0.1:20113',
+    wsEndpoint: 'ws://127.0.0.1:20113/cdp',
+    keyId: deriveBrowserRelayKeyId(Buffer.from(separateKey, 'hex')),
+  }).toString();
   await rewriteChromeDevtoolsArgsForRelay(
     'npx',
     AUTO_ARGS,
-    { ...rotatedEnv, MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'genuinely-separate-old-host' },
-    rotatedOptions
+    {
+      OPENCLAW_STATE_DIR: '/test/separate-host',
+      MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'genuinely-separate-old-host',
+      MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: separateOld,
+    },
+    relayOptions({ readToken: () => separateKey, connect })
   );
   expect(connect).toHaveBeenCalledTimes(2);
   expect(connect.mock.calls[1]?.[3]).toEqual({ version: 2 });

@@ -14,7 +14,10 @@ import { startChromeDevtoolsRelayProxy, type ChromeDevtoolsRelayProxy } from './
 import {
   browserProtocolAlias,
   completeBrowserProtocolV3,
+  matchesBrowserProtocolRollback,
   retainBrowserProtocolMinimum,
+  type BrowserProtocolRelationship,
+  type BrowserProtocolRollback,
 } from './daemon/browser-protocol-minimum.js';
 import { deriveBrowserRelayKeyId, type BrowserRelayAuthProtocol } from './browser-relay-auth-v2.js';
 import {
@@ -157,18 +160,27 @@ async function discoverRelayBaseUrl(
   options: ChromeDevtoolsRelayIdentityOptions
 ): Promise<OpenClawRelayDescriptor> {
   const configured = env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR?.trim();
-  const discovered = configured
+  const local = () =>
+    discoverOpenClawRelayUrl({
+      env,
+      keyId,
+      timeoutMs,
+      run: options.discover,
+      platform: options.discovery?.platform,
+      isFile: options.discovery?.isFile,
+      cwd: options.discovery?.cwd,
+    }).catch((): OpenClawRelayDiscoveryResult => ({ reason: 'unavailable' }));
+  let discovered = configured
     ? validateDiscoveryCommandResult({ kind: 'success', stdout: Buffer.from(configured) }, keyId)
-    : await discoverOpenClawRelayUrl({
-        env,
-        keyId,
-        timeoutMs,
-        run: options.discover,
-        platform: options.discovery?.platform,
-        isFile: options.discovery?.isFile,
-        cwd: options.discovery?.cwd,
-      }).catch((): OpenClawRelayDiscoveryResult => ({ reason: 'unavailable' }));
+    : await local();
+  if (configured && discovered.descriptor?.protocol.version === 2) {
+    const current = await local();
+    if (current.descriptor?.listener === discovered.descriptor.listener) discovered = current;
+  }
   if (discovered.reason === 'success' && discovered.descriptor) return discovered.descriptor;
+  const explicit = explicitRelayBaseUrl(env);
+  if (!configured && explicit.url && discovered.reason === 'unavailable')
+    return { url: explicit.url, protocol: { version: 2 }, keyId, listener: 'unknown' };
   throw new ChromeDevtoolsRelayDiscoveryError(
     discovered.reason === 'success' ? 'malformed' : discovered.reason,
     policy,
@@ -182,18 +194,15 @@ async function selectRelayDescriptor(
   keyId: string,
   timeoutMs: number,
   policy: ChromeDevtoolsRelayPolicy,
-  options: ChromeDevtoolsRelayIdentityOptions
-): Promise<OpenClawRelayDescriptor & { readonly aliases: readonly string[] }> {
+  options: ChromeDevtoolsRelayIdentityOptions,
+  enforceMinimum = true
+): Promise<
+  OpenClawRelayDescriptor & { readonly aliases: readonly string[]; readonly relationship: BrowserProtocolRelationship }
+> {
   const descriptor = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options);
   const explicit = explicitRelayBaseUrl(env);
   if (explicit.explicit && !explicit.url) throw new ChromeDevtoolsRelayDiscoveryError('unsafe', policy, timeoutMs);
   const configuredOwner = env.MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER?.trim();
-  if (
-    explicit.url &&
-    explicit.url.origin !== descriptor.url.origin &&
-    (!env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR?.trim() || (!descriptor.owner && !configuredOwner))
-  )
-    throw new ChromeDevtoolsRelayDiscoveryError('incompatible', policy, timeoutMs);
   const owner =
     configuredOwner ||
     JSON.stringify([
@@ -202,13 +211,58 @@ async function selectRelayDescriptor(
       normalizeOpenClawProfile(env.OPENCLAW_PROFILE) ?? 'default',
     ]);
   const profile = descriptor.profile ?? 'default';
+  const url = explicit.url ?? descriptor.url;
   const aliases = [
+    browserProtocolAlias(['canonical-owner', owner]),
+    browserProtocolAlias(['credential-key', keyId]),
     browserProtocolAlias(['owner', owner, descriptor.listener]),
     browserProtocolAlias(['key', keyId, descriptor.listener]),
     ...(descriptor.owner ? [browserProtocolAlias(['host', descriptor.owner, profile, descriptor.listener])] : []),
+    ...(descriptor.owner ? [browserProtocolAlias(['host-owner', descriptor.owner, profile])] : []),
+    browserProtocolAlias(['transport-owner', owner, url.toString()]),
+    browserProtocolAlias(['transport-key', keyId, url.toString()]),
   ];
-  await retainBrowserProtocolMinimum(aliases, descriptor.protocol.version);
-  return { ...descriptor, aliases, url: explicit.url ?? descriptor.url };
+  const relationship: BrowserProtocolRelationship = {
+    transportUrl: url.toString(),
+    owner,
+    profile: normalizeOpenClawProfile(env.OPENCLAW_PROFILE) ?? 'default',
+    keyId,
+    listener: descriptor.listener,
+    ...(descriptor.owner ? { hostOwner: descriptor.owner, browserProfile: profile } : {}),
+    olderHost: descriptor.olderHost === true,
+    ...(descriptor.listener === 'unknown' ? { unresolved: true } : {}),
+  };
+  if (enforceMinimum) await retainBrowserProtocolMinimum(aliases, descriptor.protocol.version, relationship);
+  return { ...descriptor, aliases, relationship, url };
+}
+
+export async function verifyChromeDevtoolsRelayRollback(expected: BrowserProtocolRollback): Promise<boolean> {
+  const { canonicalChromeDefinitions } = await import('./daemon/browser-owner.js');
+  for (const definition of await canonicalChromeDefinitions()) {
+    const env = definition.env ?? {};
+    const loaded = defaultReadCredential(env);
+    if (!loaded.credential) continue;
+    try {
+      const selection = await selectRelayDescriptor(
+        env,
+        loaded.credential.keyId,
+        resolveChromeDevtoolsRelayProbeTimeoutMs(env),
+        resolveChromeDevtoolsRelayPolicy(definition.chromeDevtoolsRelay, env),
+        {},
+        false
+      );
+      if (
+        selection.protocol.version === 2 &&
+        (await matchesBrowserProtocolRollback(expected, selection.aliases, selection.relationship))
+      )
+        return true;
+    } catch {
+      // An unavailable or changed canonical target cannot renew prior consent.
+    } finally {
+      loaded.credential.key.fill(0);
+    }
+  }
+  return false;
 }
 
 const lastDecisions = new Map<string, ChromeDevtoolsRelayDecision>();
@@ -267,7 +321,8 @@ function explicitRelayBaseUrl(env: NodeJS.ProcessEnv): { readonly explicit: bool
   ) {
     return { explicit: true };
   }
-  return { explicit: true, url };
+  if (url.port && Number(url.port) === 0) return { explicit: true };
+  return { explicit: true, url: new URL(url.origin) };
 }
 
 function resolveOpenClawCredentialDir(env: NodeJS.ProcessEnv): string {

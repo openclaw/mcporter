@@ -1,12 +1,11 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import { ensureDistBuilt } from './helpers/dist.js';
-import { stopFixtureChild } from './helpers/fixture-lifecycle.js';
 import { budget } from './helpers/timing.js';
 
 const CLI_ENTRY = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -76,7 +75,7 @@ describeDaemon('daemon keep-alive integration', () => {
     'reuses stdio servers across mcporter invocations with %s directory state',
     async (directoryState) => {
       await ensureDistBuilt(CLI_ENTRY);
-      const tempDir = await privateFixtureDirectory('mcp-e2e-');
+      const tempDir = await fs.mkdtemp(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'mcp-e2e-'));
       const scriptPath = path.join(tempDir, 'daemon-server.mjs');
       const configPath = path.join(tempDir, 'mcporter.daemon.json');
       const launchLogPath = path.join(tempDir, 'launches.log');
@@ -203,7 +202,7 @@ await new Promise((resolve) => {
         expect(logContents).toContain('callTool success');
       } finally {
         await cli(['daemon', 'stop']).catch(() => {});
-        await removePrivateFixtureDirectory(tempDir).catch(() => {});
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
       }
     },
     budget(40_000)
@@ -213,7 +212,7 @@ await new Promise((resolve) => {
     'refuses duplicate binds when foreground starts race outside the client lock',
     async () => {
       await ensureDistBuilt(CLI_ENTRY);
-      const tempDir = await privateFixtureDirectory('mcp-bind-');
+      const tempDir = await fs.mkdtemp(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'mcp-bind-'));
       const scriptPath = path.join(tempDir, 'bind-server.mjs');
       const configPath = path.join(tempDir, 'mcporter.bind.json');
 
@@ -259,9 +258,11 @@ await new Promise(() => {});
         const alive = children.filter((child) => child.exitCode === null && child.signalCode === null);
         expect(alive).toHaveLength(1);
       } finally {
-        await Promise.all(children.map((child) => stopFixtureChild(child)));
+        for (const child of children) {
+          child.kill('SIGKILL');
+        }
         await runCli(['daemon', 'stop'], configPath).catch(() => {});
-        await removePrivateFixtureDirectory(tempDir).catch(() => {});
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
       }
     },
     budget(40_000)

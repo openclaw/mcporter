@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createChromeDevtoolsRelayHandoff, resolveSystemPowerShellPath } from '../src/chrome-devtools-relay-handoff.js';
-import { makeShortTempDir, removeShortTempDir } from './fixtures/test-helpers.js';
+import { makeShortTempDir } from './fixtures/test-helpers.js';
 import {
   assertSyntheticRelayCredentialPath,
   isolateChromeRelayTestEnvironment,
@@ -75,12 +75,12 @@ describe('Chrome relay fixture isolation', () => {
       Object.defineProperty(process, 'platform', { value: 'win32' });
       directory = await makeShortTempDir('relay-fixture');
       expect(path.isAbsolute(directory)).toBe(true);
-      expect(path.dirname(directory)).toBe(process.env.MCPORTER_TEST_TEMP_ROOT ?? home);
+      expect(path.dirname(directory)).toBe(home);
       expect((await fs.stat(directory)).isDirectory()).toBe(true);
     } finally {
       Object.defineProperty(process, 'platform', platform);
       restore();
-      if (directory) await removeShortTempDir(directory);
+      if (directory) await fs.rm(directory, { recursive: true, force: true });
     }
   });
 
