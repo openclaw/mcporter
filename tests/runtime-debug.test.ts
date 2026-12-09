@@ -103,6 +103,27 @@ describe('runtime debug cleanup', () => {
     expect(() => terminateChildProcesses('timeout')).not.toThrow();
     expect(warn).toHaveBeenCalledWith('[debug] forcibly kill-failed child pid=88 (timeout)');
   });
+
+  it.each([
+    [{ exitCode: 0, signalCode: null }, 'code 0'],
+    [{ exitCode: null, signalCode: 'SIGTERM' }, 'signal SIGTERM'],
+  ])('reports an already-exited child instead of a failed kill (%o)', async (state, expected) => {
+    vi.stubEnv('MCPORTER_DEBUG_HANG', '1');
+    const warn = vi.fn();
+    vi.doMock('../src/cli/logger-context.js', () => ({ logInfo: vi.fn(), logWarn: warn }));
+    const kill = vi.fn(() => false);
+    const child = namedHandle('ChildProcess', { pid: 91, killed: false, ...state, kill });
+    vi.spyOn(process as unknown as { _getActiveHandles: () => unknown[] }, '_getActiveHandles').mockReturnValue([
+      child,
+    ]);
+    const { terminateChildProcesses } = await import('../src/cli/runtime-debug.js');
+
+    terminateChildProcesses('runtime.finally');
+
+    expect(kill).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(`[debug] child pid=91 already exited with ${expected} (runtime.finally)`);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('kill-failed'));
+  });
 });
 
 function namedHandle(name: string, properties: Record<string, unknown>): object {
