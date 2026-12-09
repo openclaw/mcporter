@@ -11,7 +11,11 @@ import type { ServerDefinition } from './config.js';
 import { resolveEnvValue } from './env.js';
 import { resolveCommandArgument, resolveCommandArguments } from './runtime/utils.js';
 import { startChromeDevtoolsRelayProxy, type ChromeDevtoolsRelayProxy } from './chrome-devtools-relay-proxy.js';
-import { browserProtocolAlias, retainBrowserProtocolMinimum } from './daemon/browser-protocol-minimum.js';
+import {
+  browserProtocolAlias,
+  completeBrowserProtocolV3,
+  retainBrowserProtocolMinimum,
+} from './daemon/browser-protocol-minimum.js';
 import { deriveBrowserRelayKeyId, type BrowserRelayAuthProtocol } from './browser-relay-auth-v2.js';
 import {
   connectChromeDevtoolsRelay,
@@ -179,7 +183,7 @@ async function selectRelayDescriptor(
   timeoutMs: number,
   policy: ChromeDevtoolsRelayPolicy,
   options: ChromeDevtoolsRelayIdentityOptions
-): Promise<OpenClawRelayDescriptor> {
+): Promise<OpenClawRelayDescriptor & { readonly aliases: readonly string[] }> {
   const descriptor = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options);
   const explicit = explicitRelayBaseUrl(env);
   if (explicit.explicit && !explicit.url) throw new ChromeDevtoolsRelayDiscoveryError('unsafe', policy, timeoutMs);
@@ -204,7 +208,7 @@ async function selectRelayDescriptor(
     ...(descriptor.owner ? [browserProtocolAlias(['host', descriptor.owner, profile, descriptor.listener])] : []),
   ];
   await retainBrowserProtocolMinimum(aliases, descriptor.protocol.version);
-  return { ...descriptor, url: explicit.url ?? descriptor.url };
+  return { ...descriptor, aliases, url: explicit.url ?? descriptor.url };
 }
 
 const lastDecisions = new Map<string, ChromeDevtoolsRelayDecision>();
@@ -430,7 +434,7 @@ export async function rewriteChromeDevtoolsArgsForRelay(
 
   const timeoutMs = resolveChromeDevtoolsRelayProbeTimeoutMs(relayEnv);
   try {
-    let descriptor: OpenClawRelayDescriptor;
+    let descriptor: OpenClawRelayDescriptor & { readonly aliases: readonly string[] };
     try {
       descriptor = await selectRelayDescriptor(relayEnv, loaded.credential.keyId, timeoutMs, policy, options);
     } catch (error) {
@@ -458,6 +462,14 @@ export async function rewriteChromeDevtoolsArgsForRelay(
       return unavailableOrLegacy(args, policy, reason, endpoint, options, probeDetails);
     }
 
+    if (descriptor.protocol.version === 3) {
+      try {
+        await completeBrowserProtocolV3(descriptor.aliases);
+      } catch (error) {
+        probe.upstream.socket.destroy();
+        throw error;
+      }
+    }
     let proxy: ChromeDevtoolsRelayProxy;
     try {
       proxy = await (options.startProxy ?? startChromeDevtoolsRelayProxy)({ upstream: probe.upstream });

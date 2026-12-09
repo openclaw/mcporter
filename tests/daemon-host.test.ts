@@ -18,7 +18,7 @@ it('preserves protocol-minimum recovery guidance over daemon IPC while redacting
     });
     await expect(client.listTools({ server: 'fixture' })).rejects.toMatchObject({
       code: 'browser_protocol_minimum',
-      message: new BrowserProtocolMinimumError().message,
+      message: expect.stringContaining(new BrowserProtocolMinimumError().message),
     });
     invoke.mockRejectedValueOnce(Object.assign(new Error('synthetic-secret'), { code: 'browser_protocol_minimum' }));
     await expect(client.listTools({ server: 'fixture' })).rejects.toMatchObject({

@@ -57,6 +57,7 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
     logPath: options.logPath,
     ...broker.status(),
     numericPrecision: 'reject-unsupported',
+    browserRelayDiscovery: 'explicit-v3',
     idleTimeoutMs: canonical.idleTimeoutMs,
     idleShutdownBlocked: !broker.canIdleShutdown(),
   });

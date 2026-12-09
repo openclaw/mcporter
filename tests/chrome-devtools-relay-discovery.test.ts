@@ -43,13 +43,13 @@ describe('OpenClaw relay metadata discovery', () => {
   it('requests only the canonical non-legacy OpenClaw command with bounded output and time', async () => {
     const env = { PATH: '/test/bin', OPENCLAW_STATE_DIR: '/test/state' };
     const sourceEnv = { ...env, MCPORTER_TEST_UNRELATED_VALUE: 'not-forwarded' };
-    const run = vi.fn<OpenClawRelayDiscoveryRunner>(async () => ({ kind: 'success', stdout: metadata() }));
+    const run = vi.fn<OpenClawRelayDiscoveryRunner>(async () => ({ kind: 'success', stdout: modernMetadata() }));
     await expect(
       discoverOpenClawRelayUrl({ env: sourceEnv, keyId: RELAY_KEY_ID, timeoutMs: 5_000, run, platform: 'linux' })
     ).resolves.toMatchObject({ reason: 'success' });
     expect(run).toHaveBeenCalledWith({
       executable: 'openclaw',
-      args: ['browser', 'extension', 'cdp', '--json'],
+      args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
       env,
       timeoutMs: 5_000,
       maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
@@ -242,12 +242,12 @@ describe('OpenClaw discovery command planning', () => {
   it('keeps the POSIX executable and argv exact', () => {
     expect(resolveOpenClawRelayDiscoveryCommandPlan({}, 'darwin')).toEqual({
       executable: 'openclaw',
-      args: ['browser', 'extension', 'cdp', '--json'],
+      args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
       platform: 'darwin',
     });
     expect(resolveOpenClawRelayDiscoveryCommandPlan({}, 'linux')).toEqual({
       executable: 'openclaw',
-      args: ['browser', 'extension', 'cdp', '--json'],
+      args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
       platform: 'linux',
     });
   });
@@ -264,7 +264,7 @@ describe('OpenClaw discovery command planning', () => {
       )
     ).toEqual({
       executable: WINDOWS_CMD,
-      args: ['/d', '/s', '/c', String.raw`""C:\OpenClaw\openclaw.CMD" browser extension cdp --json"`],
+      args: ['/d', '/s', '/c', String.raw`""C:\OpenClaw\openclaw.CMD" browser extension cdp --json --auth-version 3"`],
       cwd: String.raw`C:\OpenClaw`,
       platform: 'win32',
       taskkillExecutable: WINDOWS_TASKKILL,
@@ -276,7 +276,12 @@ describe('OpenClaw discovery command planning', () => {
   it('quotes a Program Files shim with exact constant command bytes', () => {
     expect(resolveWindowsPlan()).toEqual({
       executable: WINDOWS_CMD,
-      args: ['/d', '/s', '/c', String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json"`],
+      args: [
+        '/d',
+        '/s',
+        '/c',
+        String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json --auth-version 3"`,
+      ],
       cwd: WINDOWS_SHIM_DIR,
       platform: 'win32',
       taskkillExecutable: WINDOWS_TASKKILL,
@@ -405,7 +410,7 @@ describe('OpenClaw discovery command planning', () => {
           '/d',
           '/s',
           '/c',
-          String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json"`,
+          String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json --auth-version 3"`,
         ],
         cwd: WINDOWS_SHIM_DIR,
         env: expect.objectContaining({ ComSpec: WINDOWS_CMD, Path: WINDOWS_SHIM_DIR, OPENCLAW_PROFILE: 'Work' }),
@@ -482,7 +487,12 @@ describe('bounded Windows OpenClaw discovery process trees', () => {
     await expect(result).resolves.toEqual({ kind: 'success', stdout: Buffer.alloc(0) });
     expect(spawnProcess).toHaveBeenCalledWith(
       WINDOWS_CMD,
-      ['/d', '/s', '/c', String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json"`],
+      [
+        '/d',
+        '/s',
+        '/c',
+        String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json --auth-version 3"`,
+      ],
       expect.objectContaining({
         cwd: WINDOWS_SHIM_DIR,
         shell: false,
@@ -553,7 +563,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
   it('discovers strict metadata through a built fake openclaw launcher', async () => {
     const directory = await privateFixtureDirectory('mcporter-openclaw-success-');
     try {
-      const stdout = metadata().toString('utf8');
+      const stdout = modernMetadata(19110).toString('utf8');
       await writeFakeOpenClaw(directory, `process.stdout.write(${JSON.stringify(stdout)});`);
       await expect(
         discoverOpenClawRelayUrl({
@@ -578,7 +588,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
       await expect(
         runOpenClawRelayDiscovery({
           executable: 'openclaw',
-          args: ['browser', 'extension', 'cdp', '--json'],
+          args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
           env: { PATH: directory },
           timeoutMs,
           maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
@@ -597,7 +607,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
       await expect(
         runOpenClawRelayDiscovery({
           executable: 'openclaw',
-          args: ['browser', 'extension', 'cdp', '--json'],
+          args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
           env: { PATH: directory },
           timeoutMs: 5_000,
           maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
@@ -669,7 +679,11 @@ function relayOptions(overrides: Partial<ChromeDevtoolsRelayProbeOptions>): Chro
 }
 
 function runner(stdout: Buffer): OpenClawRelayDiscoveryRunner {
-  return async () => ({ kind: 'success', stdout });
+  const old = !stdout.toString().includes('schemaVersion');
+  return async ({ args }) =>
+    old && (args.includes('--auth-version') || args.some((arg) => arg.includes('--auth-version 3')))
+      ? { kind: 'unsupported-auth-version' }
+      : { kind: 'success', stdout };
 }
 
 async function discover(stdout: Buffer) {
@@ -746,6 +760,55 @@ function modernMetadata(port = 20110): Buffer {
     extra: { schemaVersion: 1, owner: '1'.repeat(64), profile: 'chrome', minimumAuthVersion: 3 },
   });
 }
+
+it('requests v3 first and accepts old metadata only after a positively identified old local CLI', async () => {
+  const directory = await privateFixtureDirectory('relay-old-cli-');
+  const calls = path.join(directory, 'calls.jsonl');
+  try {
+    await writeFakeOpenClaw(
+      directory,
+      `const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+if (process.argv.includes('--auth-version')) {
+  process.stderr.write("error: unknown option '--auth-version'\\n");
+  process.exit(1);
+}
+process.stdout.write(${JSON.stringify(metadata().toString())});`
+    );
+    await expect(
+      discoverOpenClawRelayUrl({ env: { PATH: directory }, keyId: RELAY_KEY_ID, timeoutMs: 2_000, platform: 'linux' })
+    ).resolves.toMatchObject({ descriptor: { protocol: { version: 2 } } });
+    expect(
+      (await fs.readFile(calls, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+    ).toEqual([
+      ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
+      ['browser', 'extension', 'cdp', '--json'],
+    ]);
+    await fs.writeFile(calls, '');
+    await writeFakeOpenClaw(directory, `process.stderr.write('connection failed'); process.exit(1);`);
+    await expect(
+      discoverOpenClawRelayUrl({ env: { PATH: directory }, keyId: RELAY_KEY_ID, timeoutMs: 2_000, platform: 'linux' })
+    ).resolves.toEqual({ reason: 'nonzero' });
+  } finally {
+    await removePrivateFixtureDirectory(directory);
+  }
+});
+
+it('never downgrades after a malformed or unavailable v3 discovery result', async () => {
+  for (const result of [
+    { kind: 'timeout' as const },
+    { kind: 'nonzero' as const },
+    { kind: 'success' as const, stdout: Buffer.from('{}') },
+  ]) {
+    const run = vi.fn<OpenClawRelayDiscoveryRunner>(async () => result);
+    await discoverOpenClawRelayUrl({ env: {}, keyId: RELAY_KEY_ID, timeoutMs: 100, run, platform: 'linux' });
+    expect(run).toHaveBeenCalledTimes(1);
+  }
+  await expect(discoverCommand({ kind: 'success', stdout: metadata() })).resolves.toEqual({ reason: 'incompatible' });
+});
 
 it('selects the exact schema1 requirement and rejects partial/unknown descriptors', async () => {
   await expect(discover(modernMetadata())).resolves.toMatchObject({

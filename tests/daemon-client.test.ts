@@ -59,13 +59,16 @@ it('rechecks the daemon after failed registration preparation', async () => {
   }
 });
 
-it.each([undefined, 2])('keeps generic operations usable in a mixed view on relay version %s', async (version) => {
+it.each([undefined, 2, 3])('keeps generic operations usable in a mixed view on relay version %s', async (version) => {
   const f = await singletonFixture();
   const actual = rpc.requestDaemon;
   const spy = vi.spyOn(rpc, 'requestDaemon').mockImplementation(async (...args) => {
     const response = await actual(...args);
     if (args[1].method === 'status' && response.ok && response.result && typeof response.result === 'object')
-      return { ...response, result: { ...response.result, relayRuntimeIdentityVersion: version } };
+      return {
+        ...response,
+        result: { ...response.result, relayRuntimeIdentityVersion: version, browserRelayDiscovery: undefined },
+      };
     return response;
   });
   const client = f.client();

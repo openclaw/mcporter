@@ -7,10 +7,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveCommandArgument } from '../src/runtime/utils.js';
 import {
-  BROWSER_RELAY_AUTH_CHALLENGE_PATH,
-  BROWSER_RELAY_AUTH_COMPLETE_PATH,
+  BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH,
+  BROWSER_RELAY_AUTH_V3_COMPLETE_PATH,
   BROWSER_RELAY_AUTH_LABEL,
-  BROWSER_RELAY_AUTH_VERSION,
   deriveBrowserRelayKeyId,
 } from '../src/browser-relay-auth-v2.js';
 import {
@@ -76,14 +75,19 @@ function relayMetadata(keyId: string, port = 18_799): Buffer {
   const browserUrl = `http://127.0.0.1:${port}`;
   return Buffer.from(
     JSON.stringify({
+      schemaVersion: 1,
+      owner: '1'.repeat(64),
+      profile: 'chrome',
+      minimumAuthVersion: 3,
       browserUrl,
       wsEndpoint: `ws://127.0.0.1:${port}/cdp`,
       auth: {
         label: BROWSER_RELAY_AUTH_LABEL,
-        version: BROWSER_RELAY_AUTH_VERSION,
+        version: 3,
+        audience: `relay:${port}`,
         keyId,
-        challengeUrl: new URL(BROWSER_RELAY_AUTH_CHALLENGE_PATH, browserUrl).toString(),
-        completeUrl: new URL(BROWSER_RELAY_AUTH_COMPLETE_PATH, browserUrl).toString(),
+        challengeUrl: new URL(BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH, browserUrl).toString(),
+        completeUrl: new URL(BROWSER_RELAY_AUTH_V3_COMPLETE_PATH, browserUrl).toString(),
         role: 'cdp',
         transport: 'connection',
         method: 'SEQUENCE',

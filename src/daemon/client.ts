@@ -83,6 +83,7 @@ interface ViewEpoch {
     definitions: ResolvedServerDefinition[];
     clientInfo?: { name: string; version: string };
     relayIdentityVersion?: number;
+    relayDiscovery?: StatusResult['browserRelayDiscovery'];
     relayGeneration?: string;
   }>;
   registration?: Promise<{ view: string; generation: string }>;
@@ -215,20 +216,25 @@ export class DaemonClient {
           definitions: effective,
           clientInfo: epoch.clientInfo,
           relayIdentityVersion: daemon.relayRuntimeIdentityVersion,
+          relayDiscovery: daemon.browserRelayDiscovery,
           relayGeneration: daemon.generation,
         };
       })().catch((error) => {
         void this.retire(epoch).catch(() => {});
         throw error;
       });
-      const { relayIdentityVersion, relayGeneration, ...registrationParams } = await epoch.registrationParams;
+      const { relayIdentityVersion, relayDiscovery, relayGeneration, ...registrationParams } =
+        await epoch.registrationParams;
       const needsRelayOwner = registrationParams.definitions.some(
         (definition) => definition.name === params.server && isExistingChromeDefinition(definition)
       );
-      if (needsRelayOwner && relayIdentityVersion !== CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION) {
+      if (
+        needsRelayOwner &&
+        (relayIdentityVersion !== CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION || relayDiscovery !== 'explicit-v3')
+      ) {
         void this.retire(epoch).catch(() => {});
         throw new Error(
-          "The running MCPorter daemon does not support listener-bound relay authentication. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client."
+          "The running MCPorter daemon does not support explicit v3 relay discovery. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client. No browser request was sent."
         );
       }
       const register = () => this.sendRequest<{ view: string; generation: string }>('registerView', registrationParams);

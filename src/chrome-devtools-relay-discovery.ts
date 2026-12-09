@@ -21,8 +21,8 @@ import {
   BROWSER_RELAY_CDP_TRANSPORT,
 } from './browser-relay-auth-v2.js';
 
-const OPENCLAW_CDP_ARGS = ['browser', 'extension', 'cdp', '--json'] as const;
-const OPENCLAW_WINDOWS_COMMAND_SUFFIX = 'browser extension cdp --json';
+const OPENCLAW_CDP_ARGS = ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'] as const;
+const OPENCLAW_WINDOWS_COMMAND_SUFFIX = 'browser extension cdp --json --auth-version 3';
 const OPENCLAW_WINDOWS_DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 const OPENCLAW_WINDOWS_TREE_KILL_TIMEOUT_MS = 1_000;
 // Mirrors OpenClaw's root CLI profile contract; keep ASCII case-folding and the 64-byte limit exact.
@@ -58,7 +58,12 @@ export const OPENCLAW_RELAY_DISCOVERY_ENV_KEYS = [
   'XDG_STATE_HOME',
 ] as const;
 
-export type OpenClawRelayDiscoveryCommandFailure = 'unavailable' | 'timeout' | 'overflow' | 'nonzero';
+export type OpenClawRelayDiscoveryCommandFailure =
+  | 'unavailable'
+  | 'timeout'
+  | 'overflow'
+  | 'nonzero'
+  | 'unsupported-auth-version';
 
 export type OpenClawRelayDiscoveryCommandResult =
   | { readonly kind: 'success'; readonly stdout: Buffer }
@@ -161,14 +166,28 @@ export async function discoverOpenClawRelayUrl(options: {
   const command = resolveOpenClawRelayDiscoveryCommandPlan(filteredEnv, platform, options.isFile, cwd);
   if (!command) return { reason: 'unavailable' };
   const env = sanitizeOpenClawDiscoveryCommandEnvironment(filteredEnv, command, platform, cwd);
-  const result = await (options.run ?? runOpenClawRelayDiscovery)({
+  const run = options.run ?? runOpenClawRelayDiscovery;
+  const commandOptions = {
     ...command,
     env,
     timeoutMs: options.timeoutMs,
     maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
-    shell: false,
+    shell: false as const,
+  };
+  const result = await run(commandOptions);
+  if (result.kind !== 'unsupported-auth-version') {
+    const validated = validateDiscoveryCommandResult(result, options.keyId);
+    return validated.descriptor?.protocol.version === 2 ? { reason: 'incompatible' } : validated;
+  }
+  const legacy = await run({
+    ...commandOptions,
+    args:
+      platform === 'win32'
+        ? command.args.map((arg) => arg.replace('cdp --json --auth-version 3', 'cdp --json'))
+        : command.args.slice(0, -2),
   });
-  return validateDiscoveryCommandResult(result, options.keyId);
+  const validated = validateDiscoveryCommandResult(legacy, options.keyId);
+  return validated.descriptor?.protocol.version === 3 ? { reason: 'incompatible' } : validated;
 }
 
 export function runOpenClawRelayDiscovery(
@@ -185,6 +204,7 @@ export function runOpenClawRelayDiscovery(
       windowsHide: true,
     });
     const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
     let outputBytes = 0;
     let settled = false;
     let terminating = false;
@@ -222,7 +242,7 @@ export function runOpenClawRelayDiscovery(
         terminate('overflow');
         return;
       }
-      if (keep) stdout.push(chunk);
+      (keep ? stdout : stderr).push(chunk);
     };
     child.stdout.on('data', (chunk: Buffer) => collect(chunk, true));
     child.stderr.on('data', (chunk: Buffer) => collect(chunk, false));
@@ -231,7 +251,15 @@ export function runOpenClawRelayDiscovery(
     });
     child.once('close', (code) => {
       if (!terminating) {
-        finish(code === 0 ? { kind: 'success', stdout: Buffer.concat(stdout) } : { kind: 'nonzero' });
+        const unsupported =
+          code === 1 &&
+          Buffer.concat(stderr).toString('utf8').trim() === "error: unknown option '--auth-version'" &&
+          Buffer.concat(stdout).byteLength === 0;
+        finish(
+          code === 0
+            ? { kind: 'success', stdout: Buffer.concat(stdout) }
+            : { kind: unsupported ? 'unsupported-auth-version' : 'nonzero' }
+        );
       }
     });
     timer = setTimeout(() => terminate('timeout'), options.timeoutMs);
