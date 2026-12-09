@@ -616,7 +616,7 @@ describeGenerateCli('generateCli', () => {
     const content = await fs.readFile(renderedPath, 'utf8');
 
     expect(content).toContain('--fields <fields:json>');
-    expect(content).toContain('(value) => JSON.parse(value)');
+    expect(content).toContain('(value) => parseJsonWithPrecision(value)');
     expect(content).toContain('"object-tool": "function object_tool(fields: Record<string, unknown>): object;"');
 
     const { execFile } = await import('node:child_process');

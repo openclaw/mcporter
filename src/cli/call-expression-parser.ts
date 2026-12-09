@@ -1,4 +1,5 @@
 import { parseExpressionAt } from 'acorn';
+import { parseNumberWithPrecision } from '../json-precision.js';
 import type {
   ArrayExpression,
   CallExpression,
@@ -138,6 +139,11 @@ function extractKey(property: Property): string {
 function extractValue(value: Expression): unknown {
   switch (value.type) {
     case 'Literal':
+      if (typeof (value as Literal).value === 'number') {
+        return parseNumberWithPrecision(
+          ((value as Literal).raw ?? String((value as Literal).value)).replaceAll('_', '')
+        );
+      }
       return (value as Literal).value ?? null;
     case 'ArrayExpression':
       return extractArray(value as ArrayExpression);
@@ -172,7 +178,9 @@ function extractUnary(expression: UnaryExpression): unknown {
     if (inner.type !== 'Literal' || typeof (inner as Literal).value !== 'number') {
       throw new Error('Unary operators are only supported for numeric literals.');
     }
-    const numericValue = Number((inner as Literal).value);
+    const numericValue = parseNumberWithPrecision(
+      ((inner as Literal).raw ?? String((inner as Literal).value)).replaceAll('_', '')
+    );
     return expression.operator === '-' ? -numericValue : numericValue;
   }
   if (expression.operator === '!') {

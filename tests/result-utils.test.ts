@@ -451,6 +451,12 @@ describe('createCallResult resource extraction', () => {
 });
 
 describe('createCallResult structured accessors', () => {
+  it('reads nested payloads without treating result helper methods as JSON data', () => {
+    for (const payload of [{ content: [{ type: 'text', text: '{"ok":true}' }] }, { structuredContent: { ok: true } }]) {
+      expect(createCallResult(createCallResult(payload)).json()).toEqual({ ok: true });
+    }
+  });
+
   it('stops envelope traversal at the documented wrapper depth', () => {
     const tooDeep = [{ type: 'text', text: 'hidden' }];
     const result = createCallResult({ raw: { result: { raw: { content: tooDeep } } } });
@@ -474,10 +480,11 @@ describe('createCallResult structured accessors', () => {
     expect(result.text()).toBeNull();
   });
 
-  it('parses raw and structured JSON strings but rejects structured primitives', () => {
+  it('parses raw JSON strings and preserves typed structured primitives', () => {
     expect(createCallResult('{"raw":true}').json()).toEqual({ raw: true });
     expect(createCallResult({ structuredContent: '{"structured":true}' }).json()).toEqual({ structured: true });
-    expect(createCallResult({ structuredContent: 42 }).json()).toBeNull();
+    expect(createCallResult({ structuredContent: '["730027840032501799"]' }).json()).toEqual(['730027840032501799']);
+    expect(createCallResult({ structuredContent: 42 }).json()).toBe(42);
   });
 
   it('content() returns nested raw content array', () => {

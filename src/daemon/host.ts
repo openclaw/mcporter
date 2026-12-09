@@ -3,6 +3,7 @@ import {
   CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION,
   ChromeDevtoolsRelayDiscoveryError,
 } from '../chrome-devtools-relay.js';
+import { UnsupportedNumericPrecisionError } from '../json-precision.js';
 import { idleTimerDelay } from './idle-timer.js';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -55,6 +56,7 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
     socketPath: options.socketPath,
     logPath: options.logPath,
     ...broker.status(),
+    numericPrecision: 'reject-unsupported',
     idleTimeoutMs: canonical.idleTimeoutMs,
     idleShutdownBlocked: !broker.canIdleShutdown(),
   });
@@ -152,13 +154,29 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
         frames.write({ id, ok: true, result, notices });
         socket.end();
       } catch (error) {
-        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'runtime_error';
-        const message =
-          error instanceof BrokerError ||
-          error instanceof ProcessObservationError ||
-          error instanceof ChromeDevtoolsRelayDiscoveryError ||
-          error instanceof BrowserProtocolMinimumError ||
-          code === 'browser_owner_conflict'
+        const precisionError =
+          error instanceof UnsupportedNumericPrecisionError ||
+          (error &&
+            typeof error === 'object' &&
+            'code' in error &&
+            error.code === -32099 &&
+            'data' in error &&
+            error.data &&
+            typeof error.data === 'object' &&
+            'code' in error.data &&
+            error.data.code === 'UNSUPPORTED_NUMERIC_PRECISION');
+        const code = precisionError
+          ? 'UNSUPPORTED_NUMERIC_PRECISION'
+          : error && typeof error === 'object' && 'code' in error
+            ? String(error.code)
+            : 'runtime_error';
+        const message = precisionError
+          ? new UnsupportedNumericPrecisionError().message
+          : error instanceof BrokerError ||
+              error instanceof ProcessObservationError ||
+              error instanceof ChromeDevtoolsRelayDiscoveryError ||
+              error instanceof BrowserProtocolMinimumError ||
+              code === 'browser_owner_conflict'
             ? (error as Error).message
             : `MCP operation failed (${code}${httpStatusSuffix(error)}); the request was not replayed.`;
         frames.write({

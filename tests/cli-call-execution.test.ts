@@ -6,6 +6,134 @@ process.env.MCPORTER_DISABLE_AUTORUN = '1';
 const cliModulePromise = import('../src/cli.js');
 
 describe('CLI call execution behavior', () => {
+  it('defers unsafe numeric literals until their actual schema can distinguish strings from numeric/JSON inputs', async () => {
+    const { handleCall } = await cliModulePromise;
+    const { runtime, callTool } = createRuntimeStub({
+      demo: [
+        {
+          name: 'echo',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              ids: { type: 'array', items: { type: 'string' } },
+              text: { type: 'string' },
+              limit: { type: 'number' },
+            },
+          },
+        },
+      ],
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      for (const args of [['--ids', '[9007199254740993]'], ['ids=[9007199254740993]'], ['limit=0.10000000000000001']])
+        await expect(handleCall(runtime, ['demo.echo', ...args])).rejects.toThrow('Unsupported numeric precision');
+      await expect(handleCall(runtime, ['demo', 'echo', '[9007199254740993]'])).rejects.toThrow(
+        'Unsupported numeric precision'
+      );
+      expect(callTool).not.toHaveBeenCalled();
+      await handleCall(runtime, ['demo.echo', 'text={"id":9007199254740993}']);
+      expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ text: '{"id":9007199254740993}' });
+      await handleCall(runtime, ['demo.echo', 'text=0.10000000000000001']);
+      expect(callTool.mock.calls[1]?.[2]?.args).toEqual({ text: '0.10000000000000001' });
+      await handleCall(runtime, ['demo.echo', '--ids', '730027840032501799']);
+      expect(callTool.mock.calls[2]?.[2]?.args).toEqual({ ids: ['730027840032501799'] });
+    } finally {
+      log.mockRestore();
+    }
+  });
+  it.each([undefined, { text: { type: 'string' } }])(
+    'preserves exact numeric text in string dictionaries',
+    async (properties) => {
+      const { handleCall } = await cliModulePromise;
+      const { runtime, callTool } = createRuntimeStub({
+        demo: [{ name: 'echo', inputSchema: { type: 'object', properties, additionalProperties: { type: 'string' } } }],
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await handleCall(runtime, ['demo.echo', 'externalId=730027840032501799', 'infinity=Infinity']);
+        expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ externalId: '730027840032501799', infinity: 'Infinity' });
+      } finally {
+        log.mockRestore();
+      }
+    }
+  );
+  it('preserves prior literal numeric strings with unconstrained schemas but rejects numeric coercion', async () => {
+    const { handleCall } = await cliModulePromise;
+    const { runtime, callTool } = createRuntimeStub({ demo: [{ name: 'echo', inputSchema: { type: 'object' } }] });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await handleCall(runtime, ['demo.echo', 'id=730027840032501799']);
+      expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ id: '730027840032501799' });
+      await expect(handleCall(runtime, ['demo.echo', 'id=9007199254740992'])).rejects.toThrow(
+        'Unsupported numeric precision'
+      );
+      await expect(handleCall(runtime, ['demo.echo', 'id=[9007199254740993]'])).rejects.toThrow(
+        'Unsupported numeric precision'
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+  it.each([
+    { properties: {}, patternProperties: { '^id_': { type: 'string' } }, additionalProperties: false, allowed: true },
+    {
+      properties: {},
+      patternProperties: { '^id_': { type: 'number' } },
+      additionalProperties: { type: 'string' },
+      allowed: false,
+    },
+    {
+      properties: { id_external: { type: 'string' } },
+      patternProperties: { '^id_': { type: 'number' } },
+      additionalProperties: false,
+      allowed: false,
+    },
+  ])('honors property and pattern constraints before dictionary fallbacks', async ({ allowed, ...schema }) => {
+    const { handleCall } = await cliModulePromise;
+    const { runtime, callTool } = createRuntimeStub({
+      demo: [{ name: 'echo', inputSchema: { type: 'object', ...schema } }],
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const call = handleCall(runtime, ['demo.echo', 'id_external=730027840032501799']);
+      if (allowed) {
+        await call;
+        expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ id_external: '730027840032501799' });
+      } else {
+        await expect(call).rejects.toThrow('Unsupported numeric precision');
+        expect(callTool).not.toHaveBeenCalled();
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
+  it.each([
+    { allOf: [{ properties: { id: { type: 'string' } } }], allowed: true },
+    { properties: { id: { type: 'string' } }, allOf: [{ properties: { id: { type: 'number' } } }], allowed: false },
+    { anyOf: [{ properties: { id: { type: 'number' } } }, { properties: { id: { type: 'string' } } }], allowed: true },
+    {
+      allOf: [{ anyOf: [{ properties: { id: { type: 'string' } } }] }, { properties: { id: { type: 'number' } } }],
+      allowed: false,
+    },
+  ])('respects object-level composed schemas for exact strings', async ({ allowed, ...schema }) => {
+    const { handleCall } = await cliModulePromise;
+    const { runtime, callTool } = createRuntimeStub({
+      demo: [{ name: 'echo', inputSchema: { type: 'object', ...schema } }],
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const call = handleCall(runtime, ['demo.echo', 'id=9007199254740992']);
+      if (allowed) {
+        await call;
+        expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ id: '9007199254740992' });
+      } else {
+        await expect(call).rejects.toThrow('Unsupported numeric precision');
+        expect(callTool).not.toHaveBeenCalled();
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
   it('maps positional values to prototype-named schema fields', async () => {
     const { handleCall } = await cliModulePromise;
     const keys = ['__proto__', 'constructor', 'toString'];

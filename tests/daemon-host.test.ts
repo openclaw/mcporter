@@ -3,6 +3,7 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { DaemonBroker } from '../src/daemon/broker.js';
 import { BrowserProtocolMinimumError, retainBrowserProtocolMinimum } from '../src/daemon/browser-protocol-minimum.js';
+import { UnsupportedNumericPrecisionError } from '../src/json-precision.js';
 import { singletonFixture, fixtureResult } from './helpers/singleton.js';
 it('preserves protocol-minimum recovery guidance over daemon IPC while redacting unrelated errors', async () => {
   const f = await singletonFixture();
@@ -27,6 +28,25 @@ it('preserves protocol-minimum recovery guidance over daemon IPC while redacting
   } finally {
     invoke.mockRestore();
     await client.release();
+    await f.close();
+  }
+});
+it.each([
+  new UnsupportedNumericPrecisionError(),
+  Object.assign(new Error('Untrusted upstream detail'), {
+    code: -32099,
+    data: { code: 'UNSUPPORTED_NUMERIC_PRECISION' },
+  }),
+])('returns a stable precision error through the daemon boundary', async (error) => {
+  const f = await singletonFixture();
+  const invoke = vi.spyOn(DaemonBroker.prototype, 'invokeWithNotices').mockRejectedValue(error);
+  try {
+    await expect(f.client().callTool({ server: 'fixture', tool: 'identity' })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_NUMERIC_PRECISION',
+      message: new UnsupportedNumericPrecisionError().message,
+    });
+  } finally {
+    invoke.mockRestore();
     await f.close();
   }
 });

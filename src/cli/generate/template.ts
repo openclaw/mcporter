@@ -74,7 +74,7 @@ export function renderTemplate({
     "import { fileURLToPath } from 'node:url';",
     "import { Command, Option } from 'commander';",
     "import { createGeneratedKeepAliveRuntime, createRuntime, createServerProxy, handleDaemonCli } from 'mcporter';",
-    "import { createCallResult } from 'mcporter';",
+    "import { createCallResult, parseJsonWithPrecision, parseNumberWithPrecision } from 'mcporter';",
   ].join('\n');
   const embedded = stableJsonStringify(
     JSON.parse(JSON.stringify(definition, (_key, value) => (value instanceof URL ? value.toString() : value))),
@@ -238,7 +238,7 @@ function defineOption(flags: string, description: string, parser?: (value: strin
 function parseArrayOption(value: string, itemType: 'string' | 'number' | 'boolean' | 'json', strictBooleanArray = false) {
 \tconst trimmed = value.trim();
 \tif (trimmed.startsWith('[')) {
-\t\tconst parsed = JSON.parse(trimmed);
+\t\tconst parsed = parseJsonWithPrecision(trimmed);
 \t\tif (!Array.isArray(parsed)) {
 \t\t\tthrow new Error('Expected a JSON array.');
 \t\t}
@@ -248,7 +248,7 @@ function parseArrayOption(value: string, itemType: 'string' | 'number' | 'boolea
 \t\treturn parsed;
 \t}
 \tif (itemType === 'json') {
-\t\tconst parsed = JSON.parse('[' + value + ']');
+\t\tconst parsed = parseJsonWithPrecision('[' + value + ']');
 \t\tif (!Array.isArray(parsed)) {
 \t\t\tthrow new Error('Expected JSON array items.');
 \t\t}
@@ -282,7 +282,7 @@ function parseTimeoutArgument(value: string): number {
 
 function parseFiniteNumber(value: string): number {
 \tconst trimmed = value.trim();
-\tconst parsed = Number(trimmed);
+\tconst parsed = parseNumberWithPrecision(trimmed);
 \tif (trimmed === '' || !Number.isFinite(parsed)) {
 \t\tthrow new Error('Expected a finite number.');
 \t}
@@ -534,12 +534,13 @@ ${aliasSnippet ? `\t${aliasSnippet}` : ''}\t.action(async (cmdOpts) => {
 \t\t\tinitialSchemas: embeddedSchemas,
 \t\t});
 \t\ttry {
-\t\t\tconst args = cmdOpts.raw ? JSON.parse(cmdOpts.raw) : (Object.create(null) as Record<string, unknown>);
+\t\t\tconst args: Record<string, unknown> = Object.create(null);
 \t\t\tif (!cmdOpts.raw) {
 \t\t\t\t${requiredValidation}
 \t\t\t\t${buildArgs}
 \t\t\t}
-\t\t\tconst call = (proxy[${JSON.stringify(tool.tool.name)}] as any)(args);
+\t\t\tconst payload = cmdOpts.raw ? parseJsonWithPrecision(cmdOpts.raw) : args;
+\t\t\tconst call = (proxy[${JSON.stringify(tool.tool.name)}] as any)(payload);
 \t\t\tconst result = await invokeWithTimeout(call, globalOptions.timeout || ${defaultTimeout});
 \t\t\tprintResult(result, globalOptions.output ?? 'text');
 \t\t} finally {
@@ -591,7 +592,7 @@ function optionParser(option: GeneratedOption): string | undefined {
     case 'boolean':
       return '(value) => parseBoolean(value)';
     case 'object':
-      return '(value) => JSON.parse(value)';
+      return '(value) => parseJsonWithPrecision(value)';
     case 'array':
       // Coerce array elements to their proper types based on schema
       switch (option.arrayItemType) {

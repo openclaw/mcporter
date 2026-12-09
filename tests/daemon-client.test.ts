@@ -8,6 +8,26 @@ import { authenticateServer, daemonKey, SocketFrames } from '../src/daemon/socke
 import type { DaemonRequest } from '../src/daemon/protocol.js';
 import { singletonFixture } from './helpers/singleton.js';
 import * as rpc from '../src/daemon/socket-rpc.js';
+it('refuses to send tool arguments to a pre-upgrade daemon without precision support', async () => {
+  const f = await singletonFixture();
+  const client = f.client();
+  const oldStatus = { ...f.host.status() };
+  delete oldStatus.numericPrecision;
+  const transport = client as unknown as { sendRequest: (method: string, ...args: unknown[]) => Promise<unknown> };
+  const request = vi.spyOn(transport, 'sendRequest').mockResolvedValue(oldStatus);
+  try {
+    await expect(client.status()).resolves.toEqual(oldStatus);
+    request.mockClear();
+    await expect(client.callTool({ server: 'fixture', tool: 'identity' })).rejects.toThrow(
+      'Daemon predates numeric precision checks'
+    );
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['status']);
+    expect(f.host.status().views).toBe(0);
+  } finally {
+    request.mockRestore();
+    await f.close();
+  }
+});
 it('reports a live compatible host and restores missing metadata through mutual authentication', async () => {
   const f = await singletonFixture();
   try {
