@@ -38,6 +38,12 @@ const WINDOWS_TASKKILL = String.raw`C:\Windows\System32\taskkill.exe`;
 const WINDOWS_SHIM_DIR = String.raw`C:\Program Files\OpenClaw\bin`;
 const WINDOWS_SHIM = String.raw`C:\Program Files\OpenClaw\bin\openclaw.CMD`;
 const TEST_DISCOVERY = { platform: 'linux' as const };
+const UNKNOWN_AUTH_VERSION_MESSAGE =
+  'OpenClaw does not recognize option "--auth-version".\nTry: openclaw browser extension cdp --help';
+const UNKNOWN_AUTH_VERSION_JSON = JSON.stringify({
+  ok: false,
+  error: { type: 'cli_error', message: UNKNOWN_AUTH_VERSION_MESSAGE },
+});
 
 describe('OpenClaw relay metadata discovery', () => {
   it('requests only the canonical non-legacy OpenClaw command with bounded output and time', async () => {
@@ -761,7 +767,10 @@ function modernMetadata(port = 20110, minimumAuthVersion: 2 | 3 = 3): Buffer {
   });
 }
 
-it('requests v3 first and accepts old metadata only after a positively identified old local CLI', async () => {
+it.each([
+  ['Commander', '', "error: unknown option '--auth-version'\n"],
+  ['structured CLI', `${UNKNOWN_AUTH_VERSION_JSON}\n`, `${UNKNOWN_AUTH_VERSION_MESSAGE}\n`],
+])('requests v3 first and identifies the old %s before requesting v2 metadata', async (_kind, stdout, stderr) => {
   const directory = await privateFixtureDirectory('relay-old-cli-');
   const calls = path.join(directory, 'calls.jsonl');
   try {
@@ -770,7 +779,8 @@ it('requests v3 first and accepts old metadata only after a positively identifie
       `const fs = require('node:fs');
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + '\\n');
 if (process.argv.includes('--auth-version')) {
-  process.stderr.write("error: unknown option '--auth-version'\\n");
+  process.stdout.write(${JSON.stringify(stdout)});
+  process.stderr.write(${JSON.stringify(stderr)});
   process.exit(1);
 }
 process.stdout.write(${JSON.stringify(metadata().toString())});`
@@ -795,6 +805,50 @@ process.stdout.write(${JSON.stringify(metadata().toString())});`
   } finally {
     await removePrivateFixtureDirectory(directory);
   }
+});
+
+it('requires the exact bounded structured error and command before permitting old discovery', async () => {
+  const command = windowsCommandOptions();
+  const classify = async (
+    stdout = UNKNOWN_AUTH_VERSION_JSON,
+    stderr = UNKNOWN_AUTH_VERSION_MESSAGE,
+    code = 1,
+    args = command.args
+  ) => {
+    const { child } = fakeChildProcess(87_654);
+    const result = runOpenClawRelayDiscovery(
+      { ...command, args },
+      {
+        spawn: vi.fn(() => child) as unknown as typeof import('node:child_process').spawn,
+      }
+    );
+    child.stdout.write(stdout);
+    child.stderr.write(stderr);
+    child.emit('close', code);
+    return result;
+  };
+  await expect(classify()).resolves.toEqual({ kind: 'unsupported-auth-version' });
+  for (const stdout of [
+    UNKNOWN_AUTH_VERSION_JSON.replaceAll('--auth-version', '--other'),
+    UNKNOWN_AUTH_VERSION_JSON.replace('cdp --help', 'status --help'),
+    UNKNOWN_AUTH_VERSION_JSON.replace('cli_error', 'network_error'),
+    UNKNOWN_AUTH_VERSION_JSON.replace('false', 'true'),
+    UNKNOWN_AUTH_VERSION_JSON.replace('{', '{"extra":0,'),
+    UNKNOWN_AUTH_VERSION_JSON.replace('{', '{"ok":true,'),
+    `${UNKNOWN_AUTH_VERSION_JSON} trailing`,
+  ]) {
+    await expect(classify(stdout)).resolves.toEqual({ kind: 'nonzero' });
+  }
+  await expect(classify(undefined, 'network failure')).resolves.toEqual({ kind: 'nonzero' });
+  await expect(classify(undefined, undefined, 2)).resolves.toEqual({ kind: 'nonzero' });
+  await expect(
+    classify(
+      undefined,
+      undefined,
+      1,
+      command.args.map((arg) => arg.replace('cdp --json --auth-version 3', 'cdp --json'))
+    )
+  ).resolves.toEqual({ kind: 'nonzero' });
 });
 
 it('never downgrades after a malformed or unavailable v3 discovery result', async () => {

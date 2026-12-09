@@ -23,6 +23,8 @@ import {
 
 const OPENCLAW_CDP_ARGS = ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'] as const;
 const OPENCLAW_WINDOWS_COMMAND_SUFFIX = 'browser extension cdp --json --auth-version 3';
+const OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION =
+  'OpenClaw does not recognize option "--auth-version".\nTry: openclaw browser extension cdp --help';
 const OPENCLAW_WINDOWS_DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 const OPENCLAW_WINDOWS_TREE_KILL_TIMEOUT_MS = 1_000;
 // Mirrors OpenClaw's root CLI profile contract; keep ASCII case-folding and the 64-byte limit exact.
@@ -251,13 +253,11 @@ export function runOpenClawRelayDiscovery(
     });
     child.once('close', (code) => {
       if (!terminating) {
-        const unsupported =
-          code === 1 &&
-          Buffer.concat(stderr).toString('utf8').trim() === "error: unknown option '--auth-version'" &&
-          Buffer.concat(stdout).byteLength === 0;
+        const output = Buffer.concat(stdout);
+        const unsupported = code === 1 && isUnsupportedAuthVersion(options, output, Buffer.concat(stderr));
         finish(
           code === 0
-            ? { kind: 'success', stdout: Buffer.concat(stdout) }
+            ? { kind: 'success', stdout: output }
             : { kind: unsupported ? 'unsupported-auth-version' : 'nonzero' }
         );
       }
@@ -265,6 +265,40 @@ export function runOpenClawRelayDiscovery(
     timer = setTimeout(() => terminate('timeout'), options.timeoutMs);
     timer.unref();
   });
+}
+
+function isUnsupportedAuthVersion(
+  options: OpenClawRelayDiscoveryCommandOptions,
+  stdout: Buffer,
+  stderr: Buffer
+): boolean {
+  const explicitV3 =
+    options.platform === 'win32'
+      ? options.args.length === 4 &&
+        options.args[0] === '/d' &&
+        options.args[1] === '/s' &&
+        options.args[2] === '/c' &&
+        options.args[3]?.endsWith(`" ${OPENCLAW_WINDOWS_COMMAND_SUFFIX}"`)
+      : options.args.length === OPENCLAW_CDP_ARGS.length &&
+        options.args.every((arg, index) => arg === OPENCLAW_CDP_ARGS[index]);
+  if (!explicitV3) return false;
+  const diagnostic = stderr.toString('utf8').trim();
+  if (stdout.byteLength === 0) return diagnostic === "error: unknown option '--auth-version'";
+  if (diagnostic !== OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION) return false;
+  const encoded = stdout.toString('utf8').trim();
+  const errors: ParseError[] = [];
+  const tree = parseTree(encoded, errors, { allowTrailingComma: false, disallowComments: true });
+  if (!tree || errors.length > 0 || hasDuplicateObjectKeys(tree)) return false;
+  const envelope = JSON.parse(encoded) as unknown;
+  return (
+    isPlainObject(envelope) &&
+    hasExactKeys(envelope, ['ok', 'error']) &&
+    envelope.ok === false &&
+    isPlainObject(envelope.error) &&
+    hasExactKeys(envelope.error, ['type', 'message']) &&
+    envelope.error.type === 'cli_error' &&
+    envelope.error.message === OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION
+  );
 }
 
 export function resolveOpenClawRelayDiscoveryCommandPlan(
