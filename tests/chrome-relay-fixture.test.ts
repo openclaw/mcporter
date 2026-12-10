@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createChromeDevtoolsRelayHandoff, resolveSystemPowerShellPath } from '../src/chrome-devtools-relay-handoff.js';
 import { makeShortTempDir } from './fixtures/test-helpers.js';
 import {
   assertSyntheticRelayCredentialPath,
@@ -83,25 +82,6 @@ describe('Chrome relay fixture isolation', () => {
       if (directory) await fs.rm(directory, { recursive: true, force: true });
     }
   });
-
-  it.skipIf(process.platform !== 'win32')(
-    'keeps the genuine Windows ACL executable available inside isolation',
-    async () => {
-      const executable = resolveSystemPowerShellPath();
-      const home = os.homedir();
-      const restore = isolateChromeRelayTestEnvironment(home);
-      let handoff: ReturnType<typeof createChromeDevtoolsRelayHandoff> | undefined;
-      try {
-        expect(resolveSystemPowerShellPath()).toBe(executable);
-        handoff = createChromeDevtoolsRelayHandoff({}, `Bearer ${'a'.repeat(43)}`);
-        expect(path.dirname(path.dirname(handoff.handoffPath))).toBe(home);
-        expect((await fs.stat(handoff.handoffPath)).isFile()).toBe(true);
-      } finally {
-        await handoff?.close();
-        restore();
-      }
-    }
-  );
 
   it.each([
     [path.posix, '/synthetic/home', '/synthetic/home/credentials/browser-extension-relay.secret'],

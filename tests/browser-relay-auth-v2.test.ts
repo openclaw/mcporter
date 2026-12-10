@@ -48,19 +48,3 @@ describe('Browser Relay Authentication v2 common vectors', () => {
     expect(verifyBrowserRelayProof(KEY, 'server', FIELDS, 'not-a-proof')).toBe(false);
   });
 });
-
-// These v3 values are independently frozen in the maintained OpenClaw extension.
-it('matches the shared listener-bound v3 vector without changing v2 bytes', () => {
-  const protocol = { version: 3, audience: 'relay:18797' } as const;
-  expect(createBrowserRelayProof(KEY, 'server', FIELDS, undefined, protocol)).toBe(
-    'gojEEFN5sYPwrK3moetx3ZsdX70H9_IRd1Xo0s8K7Bs'
-  );
-  const client = createBrowserRelayProof(KEY, 'client', FIELDS, undefined, protocol);
-  expect(client).toBe('9IBFa4AWzcpqnBgvlTfxrFruJBDyi8ou6R5fbUxj1u8');
-  expect(createBrowserRelayProof(KEY, 'accept', FIELDS, client, protocol)).toBe(
-    '4NvCVN3KQbk53Xp1QTqXVZrf4-Yi2wqZfcMoAdrs4rw'
-  );
-  expect(
-    verifyBrowserRelayProof(KEY, 'client', FIELDS, client, undefined, { version: 3, audience: 'relay:18798' })
-  ).toBe(false);
-});

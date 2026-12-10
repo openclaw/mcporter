@@ -1,5 +1,3 @@
-import { relayIdentityHash as resolveChromeDevtoolsRelayRuntimeIdentity } from './helpers/chrome-relay.js';
-import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import fs from 'node:fs/promises';
 import syncFs from 'node:fs';
 import net from 'node:net';
@@ -15,6 +13,7 @@ import {
 } from '../src/browser-relay-auth-v2.js';
 import {
   chromeDevtoolsRelayEnvironmentKeys,
+  resolveChromeDevtoolsRelayRuntimeIdentity as resolveRelayIdentity,
   hashChromeDevtoolsRelayEnvironment,
   resolveChromeDevtoolsRelayEnvironment,
   resolveChromeDevtoolsRelayPolicy,
@@ -69,6 +68,10 @@ function successfulOptions(overrides: ChromeDevtoolsRelayProbeOptions = {}): Chr
     }),
     ...overrides,
   };
+}
+
+async function resolveChromeDevtoolsRelayRuntimeIdentity(...args: Parameters<typeof resolveRelayIdentity>) {
+  return (await resolveRelayIdentity(...args)).hash;
 }
 
 function relayMetadata(keyId: string, port = 18_799): Buffer {
@@ -389,7 +392,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
   });
 
   it('keeps launcher substitutions and discovery inputs distinct even when discovery returns the same URL', async () => {
-    const directory = await privateFixtureDirectory('mcporter-relay-inputs-');
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-inputs-'));
     await fs.writeFile(path.join(directory, 'browser-extension-relay.secret'), TOKEN, { mode: 0o600 });
     const definition: ServerDefinition = {
       name: 'chrome',
@@ -418,7 +421,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
       expect(discover).toHaveBeenCalledTimes(5);
       expect(discover.mock.calls[0]?.[0]).toMatchObject({ executable: 'openclaw', env: { PATH: '/synthetic/bin' } });
     } finally {
-      await removePrivateFixtureDirectory(directory);
+      await fs.rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -489,7 +492,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
   });
 
   it('changes daemon identity when the relay key rotates at the same credential path', async () => {
-    const directory = await privateFixtureDirectory('mcporter-relay-rotation-');
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-rotation-'));
     const secretPath = path.join(directory, 'browser-extension-relay.secret');
     const definition: ServerDefinition = {
       name: 'chrome',
@@ -504,12 +507,12 @@ describe('chrome-devtools OpenClaw relay routing', () => {
       expect(before).not.toContain(TOKEN);
       expect(after).not.toContain('b'.repeat(64));
     } finally {
-      await removePrivateFixtureDirectory(directory);
+      await fs.rm(directory, { recursive: true, force: true });
     }
   });
 
   it('uses the named-profile credential path in daemon identity', async () => {
-    const home = await privateFixtureDirectory('mcporter-relay-profile-identity-');
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-profile-identity-'));
     const credentials = path.join(home, '.openclaw-work', 'credentials');
     const secretPath = path.join(credentials, 'browser-extension-relay.secret');
     const definition: ServerDefinition = {
@@ -536,12 +539,12 @@ describe('chrome-devtools OpenClaw relay routing', () => {
       });
       expect(after).not.toBe(before);
     } finally {
-      await removePrivateFixtureDirectory(home);
+      await fs.rm(home, { recursive: true, force: true });
     }
   });
 
   it('changes daemon identity when the discovered relay port changes', async () => {
-    const directory = await privateFixtureDirectory('mcporter-relay-port-');
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-port-'));
     const definition: ServerDefinition = {
       name: 'chrome',
       command: { kind: 'stdio', command: 'npx', args: AUTO_ARGS, cwd: '/tmp' },
@@ -560,7 +563,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
       });
       expect(at19111).not.toBe(at19110);
     } finally {
-      await removePrivateFixtureDirectory(directory);
+      await fs.rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -630,7 +633,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
   });
 
   it('passes a definition-scoped placeholder timeout to bounded discovery', async () => {
-    const directory = await privateFixtureDirectory('mcporter-relay-timeout-identity-');
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-timeout-identity-'));
     const definition: ServerDefinition = {
       name: 'chrome',
       command: { kind: 'stdio', command: 'npx', args: AUTO_ARGS, cwd: '/tmp' },
@@ -653,7 +656,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
       await resolveChromeDevtoolsRelayRuntimeIdentity(keys, processEnv, { discover, discovery: TEST_DISCOVERY });
       expect(discover).toHaveBeenCalledOnce();
     } finally {
-      await removePrivateFixtureDirectory(directory);
+      await fs.rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -705,7 +708,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
   it.each(['require', 'prefer'] as const)(
     'rejects failed discovery instead of inventing a %s owner endpoint',
     async (policy) => {
-      const directory = await privateFixtureDirectory('mcporter-relay-fallback-identity-');
+      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-fallback-identity-'));
       const definition: ServerDefinition = {
         name: 'chrome',
         command: { kind: 'stdio', command: 'npx', args: AUTO_ARGS, cwd: '/tmp' },
@@ -738,13 +741,13 @@ describe('chrome-devtools OpenClaw relay routing', () => {
           message: expect.not.stringContaining('private subprocess diagnostics'),
         });
       } finally {
-        await removePrivateFixtureDirectory(directory);
+        await fs.rm(directory, { recursive: true, force: true });
       }
     }
   );
 
   it('resolves credential-directory placeholders before hashing relay key rotation', async () => {
-    const directory = await privateFixtureDirectory('mcporter-relay-placeholder-');
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-placeholder-'));
     const secretPath = path.join(directory, 'browser-extension-relay.secret');
     const definition: ServerDefinition = {
       name: 'chrome',
@@ -758,7 +761,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
       const after = hashChromeDevtoolsRelayEnvironment([definition], { OPENCLAW_DIR: directory });
       expect(after).not.toBe(before);
     } finally {
-      await removePrivateFixtureDirectory(directory);
+      await fs.rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -772,7 +775,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
   });
 
   it('uses the runtime environment merge contract without chaining definition overrides', async () => {
-    const directory = await privateFixtureDirectory('mcporter-relay-chained-placeholder-');
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-chained-placeholder-'));
     const secretPath = path.join(directory, 'browser-extension-relay.secret');
     const definition: ServerDefinition = {
       name: 'chrome',
@@ -789,7 +792,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
     const before = hashChromeDevtoolsRelayEnvironment([definition], {});
     await fs.writeFile(secretPath, 'b'.repeat(64), { mode: 0o600 });
     expect(hashChromeDevtoolsRelayEnvironment([definition], {})).toBe(before);
-    await removePrivateFixtureDirectory(directory);
+    await fs.rm(directory, { recursive: true, force: true });
   });
 
   it('routes through the protected local proxy without putting either bearer in child argv', async () => {
@@ -1018,7 +1021,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
   });
 
   it('matches OpenClaw credential directory precedence and rejects insecure or malformed secret files', async () => {
-    const root = await privateFixtureDirectory('mcporter-relay-secret-');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-secret-'));
     const stateCredentials = path.join(root, 'state', 'credentials');
     const oauthDir = path.join(root, 'oauth');
     await fs.mkdir(stateCredentials, { recursive: true });
@@ -1078,12 +1081,12 @@ describe('chrome-devtools OpenClaw relay routing', () => {
         expect(symlinked.decision.reason).toBe('invalid-credential');
       }
     } finally {
-      await removePrivateFixtureDirectory(root);
+      await fs.rm(root, { recursive: true, force: true });
     }
   });
 
   it('matches OpenClaw default, named-profile, home, state, and OAuth credential precedence', async () => {
-    const root = await privateFixtureDirectory('mcporter-relay-profile-');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-profile-'));
     const home = path.join(root, 'home');
     const state = path.join(root, 'state');
     const oauth = path.join(root, 'oauth');
@@ -1165,12 +1168,12 @@ describe('chrome-devtools OpenClaw relay routing', () => {
         expect(result.decision.endpoint, testCase.name).toBe('ws://127.0.0.1:19110/cdp');
       }
     } finally {
-      await removePrivateFixtureDirectory(root);
+      await fs.rm(root, { recursive: true, force: true });
     }
   });
 
   it('satisfies require with a named-profile credential and discovered endpoint', async () => {
-    const root = await privateFixtureDirectory('mcporter-relay-profile-require-');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-relay-profile-require-'));
     const key = Buffer.alloc(32, 0x65).toString('hex');
     const keyId = deriveBrowserRelayKeyId(Buffer.from(key, 'hex'));
     try {
@@ -1200,7 +1203,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
         endpoint: 'ws://127.0.0.1:19110/cdp',
       });
     } finally {
-      await removePrivateFixtureDirectory(root);
+      await fs.rm(root, { recursive: true, force: true });
     }
   });
 

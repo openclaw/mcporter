@@ -80,11 +80,8 @@ interface ViewEpoch {
   readonly definitions?: ServerDefinition[];
   readonly clientInfo?: { name: string; version: string };
   registrationParams?: Promise<{
-    definitions: ResolvedServerDefinition[];
-    clientInfo?: { name: string; version: string };
-    relayIdentityVersion?: number;
-    relayDiscovery?: StatusResult['browserRelayDiscovery'];
-    relayGeneration?: string;
+    view: { definitions: ResolvedServerDefinition[]; clientInfo?: { name: string; version: string } };
+    chromeGeneration?: string;
   }>;
   registration?: Promise<{ view: string; generation: string }>;
   active: number;
@@ -212,32 +209,28 @@ export class DaemonClient {
             .filter(isKeepAliveServer)
             .map((definition) => effectiveDefinition(definition, process.env, 'view'))
         );
+        const supportsRelay =
+          daemon.relayRuntimeIdentityVersion === CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION &&
+          daemon.browserRelayDiscovery === 'explicit-v3';
         return {
-          definitions: effective,
-          clientInfo: epoch.clientInfo,
-          relayIdentityVersion: daemon.relayRuntimeIdentityVersion,
-          relayDiscovery: daemon.browserRelayDiscovery,
-          relayGeneration: daemon.generation,
+          view: { definitions: effective, clientInfo: epoch.clientInfo },
+          chromeGeneration: supportsRelay ? daemon.generation : undefined,
         };
       })().catch((error) => {
         void this.retire(epoch).catch(() => {});
         throw error;
       });
-      const { relayIdentityVersion, relayDiscovery, relayGeneration, ...registrationParams } =
-        await epoch.registrationParams;
-      const needsRelayOwner = registrationParams.definitions.some(
+      const { view, chromeGeneration } = await epoch.registrationParams;
+      const needsRelayOwner = view.definitions.some(
         (definition) => definition.name === params.server && isExistingChromeDefinition(definition)
       );
-      if (
-        needsRelayOwner &&
-        (relayIdentityVersion !== CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION || relayDiscovery !== 'explicit-v3')
-      ) {
+      if (needsRelayOwner && !chromeGeneration) {
         void this.retire(epoch).catch(() => {});
         throw new Error(
           "The running MCPorter daemon does not support explicit v3 relay discovery. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client. No browser request was sent."
         );
       }
-      const register = () => this.sendRequest<{ view: string; generation: string }>('registerView', registrationParams);
+      const register = () => this.sendRequest<{ view: string; generation: string }>('registerView', view);
       const registration = (epoch.registration ??= register());
       let handle: { view: string; generation: string };
       try {
@@ -246,7 +239,7 @@ export class DaemonClient {
         void this.retire(epoch).catch(() => {});
         throw error;
       }
-      if (needsRelayOwner && handle.generation !== relayGeneration)
+      if (needsRelayOwner && handle.generation !== chromeGeneration)
         throw Object.assign(new Error('Daemon generation changed before Chrome registration; request not replayed.'), {
           code: 'daemon_generation_changed',
         });

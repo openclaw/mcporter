@@ -563,7 +563,7 @@ function parseStrictJsonObject(body: Buffer): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function parseStrictJson(body: Buffer): unknown {
+export function parseStrictJson(body: Buffer): unknown {
   let source: string;
   try {
     source = new TextDecoder('utf-8', { fatal: true }).decode(body);

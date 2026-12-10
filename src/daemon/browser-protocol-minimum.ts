@@ -105,29 +105,23 @@ function minimumVersion(db: DatabaseSync, aliases: readonly string[]): 2 | 3 {
 }
 
 export async function readBrowserProtocolMinimum(aliases: readonly string[]): Promise<2 | 3> {
-  let required: 2 | 3 = 2;
-  await withProtocolState((db) => {
-    required = minimumVersion(db, aliases);
-  });
-  return required;
+  return withProtocolState((db) => minimumVersion(db, aliases));
 }
 
 /** Commit the trusted requirement before any connection or browser action is exposed. */
 export async function retainBrowserProtocolMinimum(
   aliases: readonly string[],
   version: 2 | 3,
-  state?: BrowserProtocolRelationship
+  state: BrowserProtocolRelationship
 ): Promise<void> {
   let rejected = false;
   let rollback: BrowserProtocolRollback | undefined;
   await withProtocolState((db) => {
-    if (state) state = retainedIdentity(db, state);
+    state = retainedIdentity(db, state);
     const required = Math.max(version, minimumVersion(db, aliases));
-    if (version === 3 || !state?.olderHost) removeRelated(db, aliases);
-    if (required > version) {
-      rejected = true;
-    }
-    if (required > version && state?.olderHost && !state.unresolved) {
+    if (version === 3 || !state.olderHost) removeRelated(db, aliases);
+    rejected = required > version;
+    if (rejected && state.olderHost && !state.unresolved) {
       const relationship = stateKey(aliases, state);
       removeRelated(db, aliases, relationship);
       let existing = db
@@ -164,27 +158,24 @@ export async function retainBrowserProtocolMinimum(
 
 export async function readBrowserProtocolRollback(confirmation: string): Promise<BrowserProtocolRollback> {
   if (!/^[0-9a-f]{64}$/u.test(confirmation)) throw new Error('Invalid relay rollback confirmation.');
-  let result: BrowserProtocolRollback | undefined;
-  await withProtocolState((db) => {
-    const row = db.prepare('SELECT context, expires_at FROM rollback WHERE confirmation = ?').get(confirmation);
-    if (row)
-      result = {
-        ...JSON.parse(String(row.context)),
-        confirmation,
-        expiresAt: Number(row.expires_at),
-      } as BrowserProtocolRollback;
-  });
-  if (!result)
+  const row = await withProtocolState((db) =>
+    db.prepare('SELECT context, expires_at FROM rollback WHERE confirmation = ?').get(confirmation)
+  );
+  if (!row)
     throw new Error('Relay rollback is unknown or expired. Retry the intended host to obtain its current refusal.');
-  return result;
+  return {
+    ...JSON.parse(String(row.context)),
+    confirmation,
+    expiresAt: Number(row.expires_at),
+  } as BrowserProtocolRollback;
 }
 
 export async function allowBrowserProtocolRollback(
   confirmation: string,
-  verify?: (state: BrowserProtocolRollback) => Promise<boolean>
+  verify: (state: BrowserProtocolRollback) => Promise<boolean>
 ): Promise<void> {
   const state = await readBrowserProtocolRollback(confirmation);
-  if (!verify || !(await verify(state))) {
+  if (!(await verify(state))) {
     await revokeBrowserProtocolRollback(confirmation);
     throw new Error(
       'The refused relay state changed or the intended host is not positively identified as older. Retry the intended host.'
@@ -211,30 +202,22 @@ export async function matchesBrowserProtocolRollback(
   aliases: readonly string[],
   actual: BrowserProtocolRelationship
 ): Promise<boolean> {
-  let matches = false;
-  await withProtocolState((db) => {
-    matches =
+  return withProtocolState(
+    (db) =>
       actual.olderHost &&
       !actual.unresolved &&
-      stateKey(expected.aliases, expected) === stateKey(aliases, retainedIdentity(db, actual));
-  });
-  return matches;
+      stateKey(expected.aliases, expected) === stateKey(aliases, retainedIdentity(db, actual))
+  );
 }
 
 export async function completeBrowserProtocolV3(aliases: readonly string[]): Promise<void> {
   await withProtocolState((db) => removeRelated(db, aliases));
 }
 
-async function withProtocolState(operation: (db: DatabaseSync) => void): Promise<void> {
+async function withProtocolState<T>(operation: (db: DatabaseSync) => T): Promise<T> {
   await secureDaemonDirectory();
   const filename = path.join(daemonRunDir(), 'browser-protocol.sqlite');
-  let fd: number;
-  try {
-    fd = fs.openSync(filename, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_RDWR, 0o600);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    fd = fs.openSync(filename, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
-  }
+  const fd = fs.openSync(filename, fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o600);
   try {
     const info = fs.fstatSync(fd);
     if (
@@ -266,9 +249,10 @@ async function withProtocolState(operation: (db: DatabaseSync) => void): Promise
     }
     db.prepare('DELETE FROM rollback WHERE expires_at <= ?').run(Date.now());
     db.exec('DELETE FROM rollback_alias WHERE relationship NOT IN (SELECT relationship FROM rollback)');
-    operation(db);
+    const result = operation(db);
     db.exec('DELETE FROM rollback_alias WHERE relationship NOT IN (SELECT relationship FROM rollback)');
     db.exec('COMMIT');
+    return result;
   } catch (error) {
     if (db.isTransaction) db.exec('ROLLBACK');
     throw error;

@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { parseTree, type Node as JsonNode, type ParseError } from 'jsonc-parser';
+import { parseStrictJson } from './chrome-devtools-relay-client.js';
 import {
   BROWSER_RELAY_AUTH_CHALLENGE_PATH,
   BROWSER_RELAY_AUTH_COMPLETE_PATH,
@@ -296,11 +296,7 @@ function isUnsupportedAuthVersion(
   const diagnostic = stderr.toString('utf8').trim();
   if (stdout.byteLength === 0) return diagnostic === "error: unknown option '--auth-version'";
   if (diagnostic !== OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION) return false;
-  const encoded = stdout.toString('utf8').trim();
-  const errors: ParseError[] = [];
-  const tree = parseTree(encoded, errors, { allowTrailingComma: false, disallowComments: true });
-  if (!tree || errors.length > 0 || hasDuplicateObjectKeys(tree)) return false;
-  const envelope = JSON.parse(encoded) as unknown;
+  const envelope = readDiscoveryJson(stdout);
   return (
     isPlainObject(envelope) &&
     hasExactKeys(envelope, ['ok', 'error']) &&
@@ -562,6 +558,14 @@ function classifyCommandError(error: unknown): OpenClawRelayDiscoveryCommandFail
   return 'nonzero';
 }
 
+function readDiscoveryJson(stdout: Buffer): unknown {
+  try {
+    return parseStrictJson(stdout);
+  } catch {
+    return undefined;
+  }
+}
+
 export function validateDiscoveryCommandResult(
   result: OpenClawRelayDiscoveryCommandResult,
   expectedKeyId: string,
@@ -569,16 +573,8 @@ export function validateDiscoveryCommandResult(
 ): OpenClawRelayDiscoveryResult {
   if (result.kind !== 'success') return { reason: result.kind };
   if (result.stdout.byteLength > OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES) return { reason: 'overflow' };
-  const encoded = result.stdout.toString('utf8').trim();
-  const parseErrors: ParseError[] = [];
-  const tree = parseTree(encoded, parseErrors, { allowTrailingComma: false, disallowComments: true });
-  if (!tree || parseErrors.length > 0 || hasDuplicateObjectKeys(tree)) return { reason: 'malformed' };
-  let metadata: unknown;
-  try {
-    metadata = JSON.parse(encoded) as unknown;
-  } catch {
-    return { reason: 'malformed' };
-  }
+  const metadata = readDiscoveryJson(result.stdout);
+  if (metadata === undefined) return { reason: 'malformed' };
   if (!isPlainObject(metadata)) return { reason: 'incompatible' };
   const modern = metadata.schemaVersion === 1;
   const servingV2 = versionedCli && metadata.servingAuthVersion === 2;
@@ -727,18 +723,6 @@ function hasExactKeys(value: Record<string, unknown>, expected: readonly string[
   const actual = Object.keys(value).toSorted();
   const sortedExpected = expected.toSorted();
   return actual.length === sortedExpected.length && actual.every((key, index) => key === sortedExpected[index]);
-}
-
-function hasDuplicateObjectKeys(node: JsonNode): boolean {
-  if (node.type === 'object') {
-    const seen = new Set<string>();
-    for (const property of node.children ?? []) {
-      const key = property.children?.[0]?.value;
-      if (typeof key !== 'string' || seen.has(key)) return true;
-      seen.add(key);
-    }
-  }
-  return (node.children ?? []).some(hasDuplicateObjectKeys);
 }
 
 function openClawDiscoveryEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

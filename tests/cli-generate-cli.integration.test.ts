@@ -286,7 +286,6 @@ describe('mcporter CLI integration', () => {
       return;
     }
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-cli-daemon-'));
-    await fs.writeFile(path.join(tempDir, 'package.json'), JSON.stringify({ type: 'commonjs' }));
     const stateDir = await fs.mkdtemp('/tmp/mcporter-generated-daemon-');
     const serverPath = path.join(tempDir, 'daemon-server.mjs');
     const bundlePath = path.join(tempDir, 'daemon-cli.js');

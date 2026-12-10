@@ -1,4 +1,4 @@
-import { resolveChromeDevtoolsRelayRuntimeIdentity } from '../../src/chrome-devtools-relay.js';
+import type { OpenClawRelayDiscoveryResult } from '../../src/chrome-devtools-relay-discovery.js';
 import { privateFixtureDirectory } from './private-directory.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -7,21 +7,19 @@ import net from 'node:net';
 import path from 'node:path';
 import type { ServerDefinition } from '../../src/config.js';
 import { createBrowserRelayProof, deriveBrowserRelayKeyId } from '../../src/browser-relay-auth-v2.js';
-export async function relayIdentityHash(...args: Parameters<typeof resolveChromeDevtoolsRelayRuntimeIdentity>) {
-  return (await resolveChromeDevtoolsRelayRuntimeIdentity(...args)).hash;
-}
 const STABLE_RELAY_TOKEN = 'a'.repeat(64);
-export async function createRelayFixture(version: 2 | 3 = 2): Promise<{
+export async function createRelayFixture(): Promise<{
   directory: string;
   definition: ServerDefinition;
   readonly activeConnections: number;
-  serve(version: 2 | 3): string;
+  discovery(version: 2 | 3, url?: URL): OpenClawRelayDiscoveryResult;
   disconnectCdp(): Promise<void>;
   close(): Promise<void>;
 }> {
   const directory = await privateFixtureDirectory('mcporter-runtime-relay-');
   await fs.writeFile(path.join(directory, 'browser-extension-relay.secret'), STABLE_RELAY_TOKEN, { mode: 0o600 });
   const key = Buffer.from(STABLE_RELAY_TOKEN, 'hex');
+  let version: 2 | 3 = 2;
   let relayPort = 0;
   const protocol = () =>
     version === 3 ? { version: 3 as const, audience: `relay:${relayPort}` } : { version: 2 as const };
@@ -99,25 +97,6 @@ export async function createRelayFixture(version: 2 | 3 = 2): Promise<{
     server.listen(0, '127.0.0.1', resolve);
   });
   relayPort = (server.address() as net.AddressInfo).port;
-  const metadata = () =>
-    JSON.stringify({
-      ...(version === 3 ? { schemaVersion: 1, owner: '1'.repeat(64), profile: 'chrome', minimumAuthVersion: 2 } : {}),
-      browserUrl: `http://127.0.0.1:${relayPort}`,
-      wsEndpoint: `ws://127.0.0.1:${relayPort}/cdp`,
-      auth: {
-        label: 'openclaw.browser-relay.auth',
-        version,
-        ...(version === 3 ? { audience: `relay:${relayPort}` } : {}),
-        keyId: deriveBrowserRelayKeyId(key),
-        challengeUrl: `http://127.0.0.1:${relayPort}/_openclaw/relay/auth/v${version}/challenge`,
-        completeUrl: `http://127.0.0.1:${relayPort}/_openclaw/relay/auth/v${version}/complete`,
-        role: 'cdp',
-        transport: 'connection',
-        method: 'SEQUENCE',
-        resource: '/json/version -> /cdp',
-        flow: 'cdp',
-      },
-    });
   return {
     directory,
     definition: {
@@ -132,13 +111,21 @@ export async function createRelayFixture(version: 2 | 3 = 2): Promise<{
         OPENCLAW_OAUTH_DIR: directory,
         NODE_OPTIONS: '--trace-warnings',
         MCPORTER_CHROME_DEVTOOLS_RELAY_URL: `http://127.0.0.1:${relayPort}`,
-        MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'maintained-relay-fixture',
-        MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: metadata(),
       },
     },
-    serve(nextVersion) {
+    discovery(nextVersion, url = new URL(`http://127.0.0.1:${relayPort}`)) {
       version = nextVersion;
-      return metadata();
+      const listener = `relay:${url.port}`;
+      return {
+        reason: 'success',
+        url,
+        descriptor: {
+          url,
+          keyId: deriveBrowserRelayKeyId(key),
+          listener,
+          protocol: version === 3 ? { version, audience: listener } : { version },
+        },
+      };
     },
     get activeConnections() {
       return relaySockets.size;

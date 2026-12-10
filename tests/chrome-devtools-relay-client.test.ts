@@ -1,14 +1,9 @@
 import { createHash } from 'node:crypto';
 import net, { type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createBrowserRelayProof,
-  deriveBrowserRelayKeyId,
-  type BrowserRelayAuthProtocol,
-} from '../src/browser-relay-auth-v2.js';
+import { createBrowserRelayProof, deriveBrowserRelayKeyId } from '../src/browser-relay-auth-v2.js';
 import {
   connectChromeDevtoolsRelayV2,
-  connectChromeDevtoolsRelay,
   type ChromeDevtoolsRelayCredential,
 } from '../src/chrome-devtools-relay-client.js';
 
@@ -327,12 +322,8 @@ interface RelayHarness {
 }
 
 interface ValidRelayOptions {
-  readonly protocol?: BrowserRelayAuthProtocol;
   readonly now?: number;
-  readonly mutateChallenge?: (
-    challenge: Record<string, unknown>,
-    fields: ReturnType<typeof challengeFields>
-  ) => Record<string, unknown>;
+  readonly mutateChallenge?: (challenge: Record<string, unknown>) => Record<string, unknown>;
   readonly mutateAccept?: (accepted: Record<string, unknown>) => Record<string, unknown>;
   readonly badAcceptProof?: boolean;
   readonly duplicateServerProof?: boolean;
@@ -343,14 +334,8 @@ interface ValidRelayOptions {
 
 async function createValidRelay(options: ValidRelayOptions = {}): Promise<RelayHarness> {
   let fields: ReturnType<typeof challengeFields>;
-  const protocol = options.protocol ?? { version: 2 };
   return await createRawServer(async (request, socket, index, server, port) => {
     if (index === 0) {
-      // The maintained OpenClaw v3 HTTP owner rejects a missing or different listener.
-      if (protocol.version === 3 && request.body.audience !== protocol.audience) {
-        writeJson(socket, 400, { error: 'Invalid relay auth challenge request' });
-        return;
-      }
       const now = options.now ?? Date.now();
       fields = {
         keyId: String(request.body.keyId),
@@ -368,12 +353,11 @@ async function createValidRelay(options: ValidRelayOptions = {}): Promise<RelayH
       };
       const challenge: Record<string, unknown> = {
         type: 'auth.challenge',
-        v: protocol.version,
+        v: 2,
         ...fields,
-        ...(protocol.version === 3 ? { audience: protocol.audience } : {}),
-        serverProof: createBrowserRelayProof(KEY, 'server', fields, undefined, protocol),
+        serverProof: createBrowserRelayProof(KEY, 'server', fields),
       };
-      const output = options.mutateChallenge?.(challenge, fields) ?? challenge;
+      const output = options.mutateChallenge?.(challenge) ?? challenge;
       if (options.duplicateServerProof) {
         const json = JSON.stringify(output).replace(/}$/, `,"serverProof":"${'A'.repeat(43)}"}`);
         writeRawJson(socket, 200, json);
@@ -386,11 +370,11 @@ async function createValidRelay(options: ValidRelayOptions = {}): Promise<RelayH
       const clientProof = String(request.body.clientProof);
       const accepted: Record<string, unknown> = {
         type: 'auth.ok',
-        v: protocol.version,
+        v: 2,
         sessionId: fields.sessionId,
         acceptProof: options.badAcceptProof
           ? 'A'.repeat(43)
-          : createBrowserRelayProof(KEY, 'accept', fields, clientProof, protocol),
+          : createBrowserRelayProof(KEY, 'accept', fields, clientProof),
       };
       writeJson(socket, 200, options.mutateAccept?.(accepted) ?? accepted);
       return;
@@ -549,45 +533,3 @@ async function connect(port: number, now?: number, flow?: 'cdp' | 'json-list') {
     flow,
   });
 }
-
-describe('listener-bound v3 raw client', () => {
-  it('accepts an explicitly bound different-port tunnel on one retained socket', async () => {
-    const protocol = { version: 3, audience: 'relay:18797' } as const;
-    const relay = await createValidRelay({ protocol });
-    const result = await connectChromeDevtoolsRelay({
-      baseUrl: new URL(`http://127.0.0.1:${relay.port}`),
-      credential: CREDENTIAL,
-      timeoutMs: 2000,
-      protocol,
-    });
-    expect(result.reason).toBe('success');
-    expect(relay.connectionCount).toBe(1);
-    expect(relay.requests.map((request) => request.path)).toEqual([
-      '/_openclaw/relay/auth/v3/challenge',
-      '/_openclaw/relay/auth/v3/complete',
-      '/json/version',
-      '/cdp',
-    ]);
-    result.upstream?.socket.destroy();
-  });
-  it('sends no client proof or v2 retry for a genuine challenge from another listener', async () => {
-    const otherProtocol = { version: 3, audience: 'relay:18798' } as const;
-    const relay = await createValidRelay({
-      protocol: { version: 3, audience: 'relay:18797' },
-      mutateChallenge: (challenge, fields) => ({
-        ...challenge,
-        audience: otherProtocol.audience,
-        serverProof: createBrowserRelayProof(KEY, 'server', fields, undefined, otherProtocol),
-      }),
-    });
-    const result = await connectChromeDevtoolsRelay({
-      baseUrl: new URL(`http://127.0.0.1:${relay.port}`),
-      credential: CREDENTIAL,
-      timeoutMs: 2000,
-      protocol: { version: 3, audience: 'relay:18797' },
-    });
-    expect(result.reason).toBe('protocol');
-    expect(relay.requests.map((request) => request.path)).toEqual(['/_openclaw/relay/auth/v3/challenge']);
-    expect(relay.connectionCount).toBe(1);
-  });
-});

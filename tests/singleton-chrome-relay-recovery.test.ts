@@ -7,9 +7,8 @@ import { expect, it, vi } from 'vitest';
 import type { ServerDefinition } from '../src/config.js';
 import { DaemonClient, resolveDaemonPaths } from '../src/daemon/client.js';
 import { runDaemonHost, type DaemonHostHandle } from '../src/daemon/host.js';
-import * as discovery from '../src/chrome-devtools-relay-discovery.js';
-import * as retirement from '../src/daemon/process-retirement.js';
 import { isProcessRunning } from '../src/process-utils.js';
+import * as discovery from '../src/chrome-devtools-relay-discovery.js';
 import { createRelayFixture } from './helpers/chrome-relay.js';
 import { privateFixtureDirectory } from './helpers/private-directory.js';
 import { fixtureResult } from './helpers/singleton.js';
@@ -29,6 +28,42 @@ vi.mock('../src/daemon/process-retirement.js', async (importOriginal) => {
 });
 
 vi.setConfig({ testTimeout: budget(15_000) });
+
+it.each(['discovered', 'explicit', 'unknown listener'] as const)('hands off a warm v2 relay: %s', async (route) => {
+  const f = await chromeRecoveryFixture({ discoverOnly: route === 'discovered' });
+  try {
+    using lookup = vi.spyOn(discovery, 'discoverOpenClawRelayUrl').mockResolvedValue({ reason: 'unavailable' });
+    if (route === 'discovered') lookup.mockResolvedValue(f.relay.discovery(2));
+    if (route === 'unknown listener') lookup.mockResolvedValue(f.relay.discovery(2, new URL('http://127.0.0.1:1')));
+    const first = fixtureResult(await f.call('one', 'identity'));
+    if (route === 'explicit') {
+      lookup.mockResolvedValue(f.relay.discovery(2));
+      expect(fixtureResult(await f.call('one', 'identity')).id).toBe(first.id);
+      lookup.mockResolvedValue({ reason: 'timeout' });
+    }
+    const held = outcome(f.call('one', 'held_write'));
+    await f.waitForFile('held');
+    lookup.mockResolvedValue(f.relay.discovery(3));
+    const effects = await f.lines('requests');
+    const next = outcome(f.call('two', 'identity'));
+    await Promise.race([next, vi.waitFor(() => expect(f.host.status().servers[0]?.activeCalls).toBe(2))]);
+    await f.releaseWrite();
+    expect(await held).toMatchObject({ ok: true, result: { isError: false } });
+    if (route === 'unknown listener') {
+      expect(await next).toMatchObject({ ok: false, error: { code: 'browser_owner_conflict' } });
+      expect(await f.launches()).toHaveLength(1);
+      expect(await f.lines('requests')).toEqual(effects);
+    } else {
+      const result = await next;
+      if (!result.ok) throw result.error;
+      expect(fixtureResult(result.result).id).not.toBe(first.id);
+      expect(await f.lines('requests')).toEqual([...effects, 'identity']);
+      expect(f.host.status().servers[0]?.connectionGeneration).toBe(2);
+    }
+  } finally {
+    await f.close();
+  }
+});
 
 it('replaces an idle Chrome child once after its relay disappears while stdio stays alive', async () => {
   const f = await chromeRecoveryFixture();
@@ -101,40 +136,6 @@ it.each(['legacy', 'auto'] as const)(
   }
 );
 
-it.each(['unknown outcome', 'unverified listener', 'unverified retirement'] as const)(
-  'refuses a v3 replacement after %s',
-  async (failure) => {
-    const f = await chromeRecoveryFixture();
-    try {
-      await f.call('one', 'identity');
-      if (failure === 'unknown outcome') {
-        await expect(f.call('one', 'held_write', budget(200))).rejects.toMatchObject({ code: 'operation_timeout' });
-        expect(await f.lines('effects')).toEqual(['write']);
-      }
-      const encoded = Buffer.from(f.relay.serve(3));
-      if (failure === 'unverified listener') f.relay.serve(2);
-      using _observed = vi
-        .spyOn(discovery, 'discoverOpenClawRelayUrl')
-        .mockResolvedValue(
-          discovery.validateDiscoveryCommandResult(
-            { kind: 'success', stdout: encoded },
-            JSON.parse(encoded.toString()).auth.keyId
-          )
-        );
-      using retired = vi.spyOn(retirement, 'awaitRetirement');
-      if (failure === 'unverified retirement') retired.mockRejectedValueOnce(new Error('Unverified retirement'));
-      const code = failure === 'unverified retirement' ? 'transport_retirement_failed' : 'browser_owner_conflict';
-      await expect(f.call('two', 'identity')).rejects.toMatchObject({ code });
-      await expect(f.call('two', 'identity')).rejects.toMatchObject({ code });
-      if (failure !== 'unverified retirement') expect(retired).not.toHaveBeenCalled();
-      expect(await f.launches()).toHaveLength(1);
-      expect(await f.lines('requests')).toEqual(['identity']);
-    } finally {
-      await f.close();
-    }
-  }
-);
-
 it('releases the Chrome child and proxy during intentional host cleanup without resurrecting them', async () => {
   const f = await chromeRecoveryFixture();
   try {
@@ -171,7 +172,9 @@ function expectFailure(result: Outcome): void {
   else expect(result.error).toBeInstanceOf(Error);
 }
 
-async function chromeRecoveryFixture(options: { holdSetup?: boolean; protocolVersion?: 'legacy' | 'auto' } = {}) {
+async function chromeRecoveryFixture(
+  options: { holdSetup?: boolean; protocolVersion?: 'legacy' | 'auto'; discoverOnly?: boolean } = {}
+) {
   const root = await privateFixtureDirectory('mcp-relay-recovery-');
   const relay = await createRelayFixture();
   const previous = process.env.MCPORTER_DAEMON_DIR;
@@ -218,7 +221,8 @@ async function chromeRecoveryFixture(options: { holdSetup?: boolean; protocolVer
     if (options.holdSetup) await fs.writeFile(path.join(root, 'hold-setup'), 'hold');
     const command = path.join(root, 'chrome-devtools-mcp');
     await fs.writeFile(command, chromeChild(root), { mode: 0o700 });
-    const env = { ...relay.definition.env, HOME: root, USERPROFILE: root };
+    const env: Record<string, string> = { ...relay.definition.env, HOME: root, USERPROFILE: root };
+    if (options.discoverOnly) delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_URL;
     const definition: ServerDefinition = {
       name: 'chrome-devtools',
       command: { kind: 'stdio', command, args: ['--autoConnect'], cwd: root },
@@ -252,18 +256,19 @@ async function chromeRecoveryFixture(options: { holdSetup?: boolean; protocolVer
       lines,
       launches,
       releaseSetup,
+      releaseWrite: () => fs.writeFile(path.join(root, 'release-write'), 'continue'),
       close,
       async waitForFile(name: string) {
         await vi.waitFor(async () => expect(await lines(name)).not.toEqual([]), { timeout: budget(5_000) });
       },
-      async call(alias: string, tool: string, timeoutMs = budget(5_000)) {
+      async call(alias: string, tool: string) {
         let client = clients.get(alias);
         if (!client) {
           client = new DaemonClient({ configPath: '' });
           client.setDefinitions([{ ...definition, name: alias }]);
           clients.set(alias, client);
         }
-        const operation = client.callTool({ server: alias, tool, timeoutMs });
+        const operation = client.callTool({ server: alias, tool, timeoutMs: budget(5_000) });
         inFlight.add(operation);
         try {
           return await operation;
@@ -317,8 +322,8 @@ server.registerTool('held_write',{inputSchema:{}},async()=>{
   if(relayClosed)return failed();
   fs.appendFileSync(path.join(root,'effects'),'write\\n');
   fs.writeFileSync(path.join(root,'held'),'entered');
-  await closed;
-  return failed();
+  while(!relayClosed&&!fs.existsSync(path.join(root,'release-write'))) await new Promise(r=>setTimeout(r,5));
+  return relayClosed?failed():{isError:false,content:[{type:'text',text:id}]};
 });
 await server.connect(new StdioServerTransport());
 `;
