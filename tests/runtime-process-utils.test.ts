@@ -52,8 +52,8 @@ describe('runtime-process-utils Windows process tree', () => {
     );
   });
 
-  it('parses ps output to enumerate descendants on POSIX hosts', async () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+  it.each(['linux', 'darwin', 'freebsd'])('parses separate pid and ppid columns from ps on %s', async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
     const { __testHooks } = await import('../src/runtime-process-utils.js');
     const rootPid = process.pid;
     const psOutput = [
@@ -75,7 +75,14 @@ describe('runtime-process-utils Windows process tree', () => {
 
     const descendants = await __testHooks.listDescendantPids(rootPid);
     expect(descendants).toEqual([rootPid + 1, rootPid + 2]);
-    expect(execFileMock).toHaveBeenCalledWith('ps', ['-eo', 'pid=,ppid='], expect.any(Object), expect.any(Function));
+    expect(execFileMock).toHaveBeenCalledWith(
+      'ps',
+      ['-axo', 'pid=', '-o', 'ppid='],
+      expect.any(Object),
+      expect.any(Function)
+    );
+    const psArgs = execFileMock.mock.calls.find((call) => call[0] === 'ps')?.[1] as string[];
+    expect(psArgs.some((arg) => arg.includes(','))).toBe(false);
   });
 
   it.each([

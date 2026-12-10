@@ -2,6 +2,8 @@
 
 ## [0.18.1] - Unreleased
 
+- Discover stdio descendant processes on FreeBSD by requesting pid and ppid as separate ps columns.
+
 ## [0.18.0] - 2026-12-09
 
 **Highlights:** Support forwarded OAuth callbacks with an independent local listener, reject unsupported numeric precision before it can silently round identifiers, and fix a Windows process-cleanup race.
