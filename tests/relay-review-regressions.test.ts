@@ -2,15 +2,14 @@ import net from 'node:net';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createRelayFixture } from './helpers/chrome-relay.js';
+import {
+  createRelayFixture,
+  relayIdentityHash as resolveChromeDevtoolsRelayRuntimeIdentity,
+} from './helpers/chrome-relay.js';
 import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import { connectChromeDevtoolsRelay } from '../src/chrome-devtools-relay-client.js';
 import { deriveBrowserRelayKeyId } from '../src/browser-relay-auth-v2.js';
-import {
-  chromeDevtoolsRelayEnvironmentKeys,
-  resolveChromeDevtoolsRelayRuntimeIdentity,
-  rewriteChromeDevtoolsArgsForRelay,
-} from '../src/chrome-devtools-relay.js';
+import { chromeDevtoolsRelayEnvironmentKeys, rewriteChromeDevtoolsArgsForRelay } from '../src/chrome-devtools-relay.js';
 import { handleDaemonCli } from '../src/cli/daemon-command.js';
 import * as browserOwner from '../src/daemon/browser-owner.js';
 import {

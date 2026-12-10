@@ -690,21 +690,71 @@ export function hashChromeDevtoolsRelayProcessEnvironment(
   return hashRelayIdentityValues([...values, ...relays.map((relay) => [relay.server, relay.endpoint] as const)]);
 }
 
+interface RelayUpgradeTarget {
+  readonly binding: string;
+  readonly url: URL;
+  readonly keyId: string;
+  readonly protocol: BrowserRelayAuthProtocol;
+}
+
+export interface ChromeRelayIdentity {
+  readonly hash: string;
+  readonly target?: RelayUpgradeTarget;
+}
+
+export async function verifyChromeRelayUpgrade(
+  previous: ChromeRelayIdentity,
+  current: ChromeRelayIdentity,
+  env: NodeJS.ProcessEnv
+): Promise<boolean> {
+  const target = current.target;
+  if (
+    previous.target?.protocol.version !== 2 ||
+    target?.protocol.version !== 3 ||
+    previous.target.binding !== target.binding
+  )
+    return false;
+  const { credential } = defaultReadCredential(env);
+  if (!credential) return false;
+  try {
+    if (credential.keyId !== target.keyId) return false;
+    const proof = await connectChromeDevtoolsRelay({
+      baseUrl: target.url,
+      credential,
+      protocol: target.protocol,
+      timeoutMs: resolveChromeDevtoolsRelayProbeTimeoutMs(env),
+      flow: 'json-list',
+    });
+    return proof.reason === 'success';
+  } finally {
+    credential.key.fill(0);
+  }
+}
+
 export async function resolveChromeDevtoolsRelayRuntimeIdentity(
   keys: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   options: ChromeDevtoolsRelayIdentityOptions = {}
-): Promise<string> {
+): Promise<ChromeRelayIdentity> {
+  let target: RelayUpgradeTarget | undefined;
   const { values, relays } = relayEnvironmentIdentityValues(keys, env);
   for (const relay of relays) {
     let endpoint = relay.endpoint;
     if (relay.discover && relay.keyId !== 'missing-credential' && relay.keyId !== 'invalid-credential') {
       const descriptor = await selectRelayDescriptor(relay.env, relay.keyId, relay.timeoutMs, relay.policy, options);
+      if (relays.length === 1 && descriptor.listener !== 'unknown') {
+        const { url, keyId, listener, protocol, relationship } = descriptor;
+        const binding = hashRelayIdentityValues([
+          ...values,
+          [relay.server, JSON.stringify([url.href, keyId, listener, relationship.owner, relationship.profile])],
+        ]);
+        target = { binding, url, keyId, protocol };
+      }
       endpoint = JSON.stringify({ ...descriptor, url: descriptor.url.toString() });
     }
     values.push([relay.server, endpoint]);
   }
-  return hashRelayIdentityValues(values);
+  return { hash: hashRelayIdentityValues(values), target };
 }
 
 function createRelayCredentialIdResolver(): (credentialPath: string) => string {

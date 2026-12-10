@@ -284,6 +284,33 @@ await server.connect(new StdioServerTransport());
       expect((await fs.readFile(path.join(root, 'effects'), 'utf8')).split('effect').length).toBe(
         effectsBefore.split('effect').length + 1
       );
+      if (conflictFirst) {
+        await Promise.all(['held', 'resume'].map((file) => fs.unlink(path.join(root, file))));
+        const held = a.callTool({ server: 'a', tool: 'held' });
+        await vi.waitFor(async () => expect(await fs.readFile(path.join(root, 'held'), 'utf8')).toBe('entered'));
+        const upgraded = Buffer.from(relay.serve(3));
+        discovery.mockResolvedValue(
+          relayDiscovery.validateDiscoveryCommandResult(
+            { kind: 'success', stdout: upgraded },
+            JSON.parse(upgraded.toString()).auth.keyId
+          )
+        );
+        const effects = await fs.readFile(path.join(root, 'effects'), 'utf8');
+        const waiting = b.callTool({ server: 'b', tool: 'identity' });
+        queuedProof = Promise.allSettled([held, waiting]);
+        await vi.waitFor(() => expect(host!.status().servers[0]?.activeCalls).toBe(2));
+        expect(await fs.readFile(path.join(root, 'effects'), 'utf8')).toBe(effects);
+        await fs.writeFile(path.join(root, 'resume'), 'continue');
+        expect(fixtureResult(await held).id).toBe(first.id);
+        const replacement = fixtureResult(await waiting).id;
+        expect(replacement).not.toBe(first.id);
+        expect(await fs.readFile(path.join(root, 'effects'), 'utf8')).toBe(effects + 'effect\n');
+        expect((await fs.readFile(path.join(root, 'launches'), 'utf8')).trim().split('\n')).toEqual([
+          first.id,
+          replacement,
+        ]);
+        expect(host.status().servers).toHaveLength(1);
+      }
     } finally {
       await fs.writeFile(path.join(root, 'resume'), 'cleanup');
       await queuedProof;

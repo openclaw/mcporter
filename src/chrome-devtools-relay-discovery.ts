@@ -179,8 +179,10 @@ export async function discoverOpenClawRelayUrl(options: {
   };
   const result = await run(commandOptions);
   if (result.kind !== 'unsupported-auth-version') {
-    const validated = validateDiscoveryCommandResult(result, options.keyId);
-    return validated.descriptor?.protocol.version === 2 ? { reason: 'incompatible' } : validated;
+    const validated = validateDiscoveryCommandResult(result, options.keyId, true);
+    return validated.descriptor?.protocol.version === 2 && !validated.descriptor.olderHost
+      ? { reason: 'incompatible' }
+      : validated;
   }
   const legacy = await run({
     ...commandOptions,
@@ -562,7 +564,8 @@ function classifyCommandError(error: unknown): OpenClawRelayDiscoveryCommandFail
 
 export function validateDiscoveryCommandResult(
   result: OpenClawRelayDiscoveryCommandResult,
-  expectedKeyId: string
+  expectedKeyId: string,
+  versionedCli = false
 ): OpenClawRelayDiscoveryResult {
   if (result.kind !== 'success') return { reason: result.kind };
   if (result.stdout.byteLength > OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES) return { reason: 'overflow' };
@@ -578,12 +581,13 @@ export function validateDiscoveryCommandResult(
   }
   if (!isPlainObject(metadata)) return { reason: 'incompatible' };
   const modern = metadata.schemaVersion === 1;
+  const servingV2 = versionedCli && metadata.servingAuthVersion === 2;
   if (
     !hasExactKeys(
       metadata,
       modern
         ? ['schemaVersion', 'owner', 'profile', 'minimumAuthVersion', 'auth', 'browserUrl', 'wsEndpoint']
-        : ['auth', 'browserUrl', 'wsEndpoint']
+        : ['auth', 'browserUrl', 'wsEndpoint', ...(servingV2 ? ['servingAuthVersion'] : [])]
     )
   )
     return { reason: 'incompatible' };
@@ -646,6 +650,7 @@ export function validateDiscoveryCommandResult(
     url: browserUrl,
     descriptor: {
       url: browserUrl,
+      ...(servingV2 && { olderHost: true }),
       protocol,
       keyId: expectedKeyId,
       listener,

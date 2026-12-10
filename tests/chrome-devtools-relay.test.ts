@@ -1,3 +1,4 @@
+import { relayIdentityHash as resolveChromeDevtoolsRelayRuntimeIdentity } from './helpers/chrome-relay.js';
 import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import fs from 'node:fs/promises';
 import syncFs from 'node:fs';
@@ -18,7 +19,6 @@ import {
   resolveChromeDevtoolsRelayEnvironment,
   resolveChromeDevtoolsRelayPolicy,
   resolveChromeDevtoolsRelayProbeTimeoutMs,
-  resolveChromeDevtoolsRelayRuntimeIdentity,
   rewriteChromeDevtoolsArgsForRelay,
   shouldAttemptChromeDevtoolsRelay,
   type ChromeDevtoolsRelayProbeOptions,

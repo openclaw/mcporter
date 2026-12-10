@@ -7,6 +7,8 @@ import { expect, it, vi } from 'vitest';
 import type { ServerDefinition } from '../src/config.js';
 import { DaemonClient, resolveDaemonPaths } from '../src/daemon/client.js';
 import { runDaemonHost, type DaemonHostHandle } from '../src/daemon/host.js';
+import * as discovery from '../src/chrome-devtools-relay-discovery.js';
+import * as retirement from '../src/daemon/process-retirement.js';
 import { isProcessRunning } from '../src/process-utils.js';
 import { createRelayFixture } from './helpers/chrome-relay.js';
 import { privateFixtureDirectory } from './helpers/private-directory.js';
@@ -93,6 +95,40 @@ it.each(['legacy', 'auto'] as const)(
       expect(await f.lines('requests')).toEqual(['identity']);
       expect(await f.launches()).toHaveLength(2);
       expect(f.relay.activeConnections).toBe(1);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+it.each(['unknown outcome', 'unverified listener', 'unverified retirement'] as const)(
+  'refuses a v3 replacement after %s',
+  async (failure) => {
+    const f = await chromeRecoveryFixture();
+    try {
+      await f.call('one', 'identity');
+      if (failure === 'unknown outcome') {
+        await expect(f.call('one', 'held_write', budget(200))).rejects.toMatchObject({ code: 'operation_timeout' });
+        expect(await f.lines('effects')).toEqual(['write']);
+      }
+      const encoded = Buffer.from(f.relay.serve(3));
+      if (failure === 'unverified listener') f.relay.serve(2);
+      using _observed = vi
+        .spyOn(discovery, 'discoverOpenClawRelayUrl')
+        .mockResolvedValue(
+          discovery.validateDiscoveryCommandResult(
+            { kind: 'success', stdout: encoded },
+            JSON.parse(encoded.toString()).auth.keyId
+          )
+        );
+      using retired = vi.spyOn(retirement, 'awaitRetirement');
+      if (failure === 'unverified retirement') retired.mockRejectedValueOnce(new Error('Unverified retirement'));
+      const code = failure === 'unverified retirement' ? 'transport_retirement_failed' : 'browser_owner_conflict';
+      await expect(f.call('two', 'identity')).rejects.toMatchObject({ code });
+      await expect(f.call('two', 'identity')).rejects.toMatchObject({ code });
+      if (failure !== 'unverified retirement') expect(retired).not.toHaveBeenCalled();
+      expect(await f.launches()).toHaveLength(1);
+      expect(await f.lines('requests')).toEqual(['identity']);
     } finally {
       await f.close();
     }
@@ -220,14 +256,14 @@ async function chromeRecoveryFixture(options: { holdSetup?: boolean; protocolVer
       async waitForFile(name: string) {
         await vi.waitFor(async () => expect(await lines(name)).not.toEqual([]), { timeout: budget(5_000) });
       },
-      async call(alias: string, tool: string) {
+      async call(alias: string, tool: string, timeoutMs = budget(5_000)) {
         let client = clients.get(alias);
         if (!client) {
           client = new DaemonClient({ configPath: '' });
           client.setDefinitions([{ ...definition, name: alias }]);
           clients.set(alias, client);
         }
-        const operation = client.callTool({ server: alias, tool, timeoutMs: budget(5_000) });
+        const operation = client.callTool({ server: alias, tool, timeoutMs });
         inFlight.add(operation);
         try {
           return await operation;

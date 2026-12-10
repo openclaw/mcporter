@@ -15,6 +15,7 @@ import {
 } from '../src/browser-relay-auth-v2.js';
 import {
   discoverOpenClawRelayUrl,
+  validateDiscoveryCommandResult,
   normalizeOpenClawProfile,
   OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
   resolveOpenClawRelayDiscoveryCommandPlan,
@@ -883,6 +884,16 @@ it('does not rewrite a Windows shim directory containing the discovery suffix', 
     })
   ).resolves.toMatchObject({ reason: 'success' });
   expect(calls[1]?.[3]).toBe(`""${shim}" browser extension cdp --json"`);
+});
+
+it('accepts a verified serving-v2 result from the versioned CLI in one call', async () => {
+  const result = { kind: 'success' as const, stdout: metadata({ extra: { servingAuthVersion: 2 } }) };
+  const run = vi.fn<OpenClawRelayDiscoveryRunner>(async () => result);
+  await expect(
+    discoverOpenClawRelayUrl({ env: {}, keyId: RELAY_KEY_ID, timeoutMs: 100, run, platform: 'linux' })
+  ).resolves.toMatchObject({ reason: 'success', descriptor: { olderHost: true, protocol: { version: 2 } } });
+  expect(run).toHaveBeenCalledOnce();
+  expect(validateDiscoveryCommandResult(result, RELAY_KEY_ID).reason).toBe('incompatible');
 });
 
 it('never downgrades after a malformed or unavailable v3 discovery result', async () => {
