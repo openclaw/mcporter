@@ -2,14 +2,15 @@ import net from 'node:net';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import {
-  createRelayFixture,
-  relayIdentityHash as resolveChromeDevtoolsRelayRuntimeIdentity,
-} from './helpers/chrome-relay.js';
+import { createRelayFixture } from './helpers/chrome-relay.js';
 import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import { connectChromeDevtoolsRelay } from '../src/chrome-devtools-relay-client.js';
 import { deriveBrowserRelayKeyId } from '../src/browser-relay-auth-v2.js';
-import { chromeDevtoolsRelayEnvironmentKeys, rewriteChromeDevtoolsArgsForRelay } from '../src/chrome-devtools-relay.js';
+import {
+  chromeDevtoolsRelayEnvironmentKeys,
+  resolveChromeDevtoolsRelayRuntimeIdentity,
+  rewriteChromeDevtoolsArgsForRelay,
+} from '../src/chrome-devtools-relay.js';
 import { handleDaemonCli } from '../src/cli/daemon-command.js';
 import * as browserOwner from '../src/daemon/browser-owner.js';
 import {
@@ -182,34 +183,44 @@ it.skipIf(process.platform === 'win32')(
   }
 );
 
-it('keeps URL-only v2 ownership stable when the optional local CLI breaks', async () => {
-  const relay = await createRelayFixture();
-  const directory = await privateFixtureDirectory('relay-review-identity-');
-  vi.stubEnv('MCPORTER_DAEMON_DIR', directory);
-  const env = {
-    OPENCLAW_OAUTH_DIR: relay.directory,
-    MCPORTER_CHROME_DEVTOOLS_RELAY_URL: relay.definition.env!.MCPORTER_CHROME_DEVTOOLS_RELAY_URL!,
-  };
-  const definition = { ...relay.definition, env };
-  const keys = chromeDevtoolsRelayEnvironmentKeys([definition], env);
-  try {
-    const before = await resolveChromeDevtoolsRelayRuntimeIdentity(keys, env, {
-      discovery: { platform: 'linux' },
-      discover: async ({ args }) =>
-        args.includes('--auth-version')
-          ? { kind: 'unsupported-auth-version' }
-          : { kind: 'success', stdout: Buffer.from(relay.definition.env!.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR!) },
-    });
-    const after = await resolveChromeDevtoolsRelayRuntimeIdentity(keys, env, {
-      discovery: { platform: 'linux' },
-      discover: async () => ({ kind: 'nonzero' }),
-    });
-    expect(after).toBe(before);
-  } finally {
-    await relay.close();
-    await Promise.all([removePrivateFixtureDirectory(relay.directory), removePrivateFixtureDirectory(directory)]);
+it.each([true, false])(
+  'keeps URL-only v2 ownership stable when optional discovery drops out (matching endpoint=%s)',
+  async (matching) => {
+    const relay = await createRelayFixture();
+    const directory = await privateFixtureDirectory('relay-review-identity-');
+    vi.stubEnv('MCPORTER_DAEMON_DIR', directory);
+    const env = {
+      OPENCLAW_OAUTH_DIR: relay.directory,
+      MCPORTER_CHROME_DEVTOOLS_RELAY_URL: matching
+        ? relay.definition.env!.MCPORTER_CHROME_DEVTOOLS_RELAY_URL!
+        : 'http://127.0.0.1:1',
+    };
+    const definition = { ...relay.definition, env };
+    const keys = chromeDevtoolsRelayEnvironmentKeys([definition], env);
+    try {
+      const before = await resolveChromeDevtoolsRelayRuntimeIdentity(keys, env, {
+        discovery: { platform: 'linux' },
+        discover: async ({ args }) =>
+          args.includes('--auth-version')
+            ? { kind: 'unsupported-auth-version' }
+            : {
+                kind: 'success',
+                stdout: Buffer.from(relay.definition.env!.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR!),
+              },
+      });
+      const after = await resolveChromeDevtoolsRelayRuntimeIdentity(keys, env, {
+        discovery: { platform: 'linux' },
+        discover: async () => ({ kind: 'nonzero' }),
+      });
+      expect(after.hash).toBe(before.hash);
+      expect(before.target?.protocol.version).toBe(matching ? 2 : undefined);
+      expect(after.target).toBeUndefined();
+    } finally {
+      await relay.close();
+      await Promise.all([removePrivateFixtureDirectory(relay.directory), removePrivateFixtureDirectory(directory)]);
+    }
   }
-});
+);
 
 it('rechecks a URL-only minimum raised while discovery is pending', async () => {
   const directory = await privateFixtureDirectory('relay-review-race-');

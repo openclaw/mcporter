@@ -164,13 +164,16 @@ export class BrowserOwner {
       }
       throw error;
     }
-    if (retained.hash !== current.hash) {
+    const changed = retained.hash !== current.hash;
+    if (changed) {
       if (!retireForUpgrade || !(await verifyChromeRelayUpgrade(retained, current, definition.env ?? {}))) {
         throw new BrowserOwnerConflict(
           'relay endpoint, credential generation or security context changed; explicit retirement is required'
         );
       }
       await retireForUpgrade();
+    }
+    if (changed || (!retained.target && current.target)) {
       this.logicalIdentity = Promise.resolve(current);
     }
     this.discoveryFailure = undefined;

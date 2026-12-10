@@ -179,8 +179,7 @@ async function discoverRelayBaseUrl(
     const current = await local();
     if (current.descriptor?.listener === discovered.descriptor.listener) discovered = current;
   }
-  if (discovered.reason === 'success' && discovered.descriptor)
-    return selectedLegacy && discovered.descriptor.protocol.version === 2 ? selectedLegacy : discovered.descriptor;
+  if (discovered.reason === 'success' && discovered.descriptor) return discovered.descriptor;
   if (!configured && selectedLegacy) return selectedLegacy;
   throw new ChromeDevtoolsRelayDiscoveryError(
     discovered.reason === 'success' ? 'malformed' : discovered.reason,
@@ -228,7 +227,11 @@ async function selectRelayDescriptor(
   options: ChromeDevtoolsRelayIdentityOptions,
   enforceMinimum = true
 ): Promise<
-  OpenClawRelayDescriptor & { readonly aliases: readonly string[]; readonly relationship: BrowserProtocolRelationship }
+  OpenClawRelayDescriptor & {
+    readonly aliases: readonly string[];
+    readonly relationship: BrowserProtocolRelationship;
+    readonly upgradeListener: string;
+  }
 > {
   const explicit = explicitRelayBaseUrl(env);
   if (explicit.explicit && !explicit.url) throw new ChromeDevtoolsRelayDiscoveryError('unsafe', policy, timeoutMs);
@@ -240,7 +243,9 @@ async function selectRelayDescriptor(
     if ((await readBrowserProtocolMinimum(relayRelationshipAliases(owner, keyId, legacy, explicit.url))) === 2)
       selectedLegacy = legacy;
   }
-  const descriptor = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options, selectedLegacy);
+  const discovered = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options, selectedLegacy);
+  const descriptor = selectedLegacy && discovered.protocol.version === 2 ? selectedLegacy : discovered;
+  const upgradeListener = discovered.url.href === descriptor.url.href ? discovered.listener : 'unknown';
   const profile = descriptor.profile ?? 'default';
   const url = explicit.url ?? descriptor.url;
   const aliases = relayRelationshipAliases(owner, keyId, descriptor, url);
@@ -255,7 +260,7 @@ async function selectRelayDescriptor(
     ...(descriptor.listener === 'unknown' ? { unresolved: true } : {}),
   };
   if (enforceMinimum) await retainBrowserProtocolMinimum(aliases, descriptor.protocol.version, relationship);
-  return { ...descriptor, aliases, relationship, url };
+  return { ...descriptor, aliases, relationship, url, upgradeListener };
 }
 
 export async function verifyChromeDevtoolsRelayRollback(expected: BrowserProtocolRollback): Promise<boolean> {
@@ -741,12 +746,18 @@ export async function resolveChromeDevtoolsRelayRuntimeIdentity(
   for (const relay of relays) {
     let endpoint = relay.endpoint;
     if (relay.discover && relay.keyId !== 'missing-credential' && relay.keyId !== 'invalid-credential') {
-      const descriptor = await selectRelayDescriptor(relay.env, relay.keyId, relay.timeoutMs, relay.policy, options);
-      if (relays.length === 1 && descriptor.listener !== 'unknown') {
-        const { url, keyId, listener, protocol, relationship } = descriptor;
+      const { upgradeListener, ...descriptor } = await selectRelayDescriptor(
+        relay.env,
+        relay.keyId,
+        relay.timeoutMs,
+        relay.policy,
+        options
+      );
+      if (relays.length === 1 && upgradeListener !== 'unknown') {
+        const { url, keyId, protocol, relationship } = descriptor;
         const binding = hashRelayIdentityValues([
           ...values,
-          [relay.server, JSON.stringify([url.href, keyId, listener, relationship.owner, relationship.profile])],
+          [relay.server, JSON.stringify([url.href, keyId, upgradeListener, relationship.owner, relationship.profile])],
         ]);
         target = { binding, url, keyId, protocol };
       }

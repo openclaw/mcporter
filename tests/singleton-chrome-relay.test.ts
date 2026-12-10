@@ -30,8 +30,8 @@ vi.mock('../src/daemon/process-retirement.js', async (importOriginal) => {
 // These end-to-end cases launch processes and bundle a CLI; Windows needs the shared spawn budget.
 vi.setConfig({ testTimeout: budget(10_000) });
 
-for (const conflictFirst of [true, false])
-  it(`retains one real fixture child over authenticated relay after conflicts (conflict first=${conflictFirst})`, async () => {
+for (const explicitUrl of [false, true])
+  it(`hands off one warm Chrome child after settling conflicts (explicit URL=${explicitUrl})`, async () => {
     const relay = await createRelayFixture();
     const discoveredUrl = new URL(relay.definition.env!.MCPORTER_CHROME_DEVTOOLS_RELAY_URL!);
     const discoveryResult = (url = discoveredUrl) => {
@@ -82,7 +82,7 @@ await server.connect(new StdioServerTransport());
         USERPROFILE: root,
         MCPORTER_CHROME_DEVTOOLS_RELAY_POLICY: 'require',
       };
-      delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_URL;
+      if (!explicitUrl) delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_URL;
       delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR;
       const definition = {
         ...relay.definition,
@@ -167,14 +167,14 @@ await server.connect(new StdioServerTransport());
           await c.release();
         }
       };
-      if (conflictFirst) {
+      if (!explicitUrl) {
         await reject();
         expect(relay.activeConnections).toBe(0);
         await expect(fs.stat(path.join(root, 'launches'))).rejects.toMatchObject({ code: 'ENOENT' });
       }
       const a = client('a'),
         b = client('b');
-      if (conflictFirst) {
+      if (!explicitUrl) {
         discovery.mockResolvedValue({ reason: 'timeout' });
         await expect(a.callTool({ server: 'a', tool: 'identity' })).rejects.toMatchObject({
           code: 'relay_discovery_failed',
@@ -195,6 +195,7 @@ await server.connect(new StdioServerTransport());
         });
         discovery.mockResolvedValue(discoveryResult());
       }
+      if (explicitUrl) discovery.mockResolvedValue({ reason: 'timeout' });
       const settled = await Promise.allSettled([
         a.callTool({ server: 'a', tool: 'identity' }),
         b.callTool({ server: 'b', tool: 'identity' }),
@@ -216,23 +217,31 @@ await server.connect(new StdioServerTransport());
       expect(relay.activeConnections).toBe(1);
       const ownerBeforeTimeout = host.status().browserOwner;
       discovery.mockResolvedValue({ reason: 'timeout' });
-      await expect(a.callTool({ server: 'a', tool: 'identity' })).rejects.toMatchObject({
-        code: 'relay_discovery_failed',
-        message: expect.stringContaining('canonical Chrome definition'),
-      });
-      expect(host.status().servers[0]?.chromeDevtoolsRelay).toMatchObject({
-        route: 'unavailable',
-        reason: 'discovery-timeout',
-        endpoint: undefined,
-      });
+      if (explicitUrl) {
+        expect(fixtureResult(await a.callTool({ server: 'a', tool: 'identity' })).id).toBe(first.id);
+      } else {
+        await expect(a.callTool({ server: 'a', tool: 'identity' })).rejects.toMatchObject({
+          code: 'relay_discovery_failed',
+          message: expect.stringContaining('canonical Chrome definition'),
+        });
+        expect(host.status().servers[0]?.chromeDevtoolsRelay).toMatchObject({
+          route: 'unavailable',
+          reason: 'discovery-timeout',
+          endpoint: undefined,
+        });
+      }
       expect(host.status().browserOwner).toEqual(ownerBeforeTimeout);
       discovery.mockResolvedValue(discoveryResult());
       expect(fixtureResult(await a.callTool({ server: 'a', tool: 'identity' })).id).toBe(first.id);
       expect(host.status().servers[0]?.chromeDevtoolsRelay).toMatchObject({ route: 'relay', reason: 'success' });
       discovery.mockResolvedValue(discoveryResult(new URL('http://127.0.0.1:1')));
-      await expect(a.callTool({ server: 'a', tool: 'identity' })).rejects.toMatchObject({
-        code: 'browser_owner_conflict',
-      });
+      if (explicitUrl) {
+        expect(fixtureResult(await a.callTool({ server: 'a', tool: 'identity' })).id).toBe(first.id);
+      } else {
+        await expect(a.callTool({ server: 'a', tool: 'identity' })).rejects.toMatchObject({
+          code: 'browser_owner_conflict',
+        });
+      }
       discovery.mockResolvedValue(discoveryResult());
       const bundlePath = path.join(root, 'generated.cjs');
       await generateCli({
@@ -268,7 +277,7 @@ await server.connect(new StdioServerTransport());
       queuedProof = Promise.allSettled([firstCall, queuedCall]);
       await vi.waitFor(() => expect(host!.status().servers[0]?.activeCalls).toBe(2));
       const credential = path.join(relay.directory, 'browser-extension-relay.secret');
-      if (conflictFirst) await fs.writeFile(credential, 'b'.repeat(64));
+      if (!explicitUrl) await fs.writeFile(credential, 'b'.repeat(64));
       else await fs.unlink(credential);
       await fs.writeFile(path.join(root, 'resume'), 'continue');
       expect(fixtureResult(await firstCall).id).toBe(first.id);
@@ -284,33 +293,31 @@ await server.connect(new StdioServerTransport());
       expect((await fs.readFile(path.join(root, 'effects'), 'utf8')).split('effect').length).toBe(
         effectsBefore.split('effect').length + 1
       );
-      if (conflictFirst) {
-        await Promise.all(['held', 'resume'].map((file) => fs.unlink(path.join(root, file))));
-        const held = a.callTool({ server: 'a', tool: 'held' });
-        await vi.waitFor(async () => expect(await fs.readFile(path.join(root, 'held'), 'utf8')).toBe('entered'));
-        const upgraded = Buffer.from(relay.serve(3));
-        discovery.mockResolvedValue(
-          relayDiscovery.validateDiscoveryCommandResult(
-            { kind: 'success', stdout: upgraded },
-            JSON.parse(upgraded.toString()).auth.keyId
-          )
-        );
-        const effects = await fs.readFile(path.join(root, 'effects'), 'utf8');
-        const waiting = b.callTool({ server: 'b', tool: 'identity' });
-        queuedProof = Promise.allSettled([held, waiting]);
-        await vi.waitFor(() => expect(host!.status().servers[0]?.activeCalls).toBe(2));
-        expect(await fs.readFile(path.join(root, 'effects'), 'utf8')).toBe(effects);
-        await fs.writeFile(path.join(root, 'resume'), 'continue');
-        expect(fixtureResult(await held).id).toBe(first.id);
-        const replacement = fixtureResult(await waiting).id;
-        expect(replacement).not.toBe(first.id);
-        expect(await fs.readFile(path.join(root, 'effects'), 'utf8')).toBe(effects + 'effect\n');
-        expect((await fs.readFile(path.join(root, 'launches'), 'utf8')).trim().split('\n')).toEqual([
-          first.id,
-          replacement,
-        ]);
-        expect(host.status().servers).toHaveLength(1);
-      }
+      await Promise.all(['held', 'resume'].map((file) => fs.unlink(path.join(root, file))));
+      const held = a.callTool({ server: 'a', tool: 'held' });
+      await vi.waitFor(async () => expect(await fs.readFile(path.join(root, 'held'), 'utf8')).toBe('entered'));
+      const upgraded = Buffer.from(relay.serve(3));
+      discovery.mockResolvedValue(
+        relayDiscovery.validateDiscoveryCommandResult(
+          { kind: 'success', stdout: upgraded },
+          JSON.parse(upgraded.toString()).auth.keyId
+        )
+      );
+      const effects = await fs.readFile(path.join(root, 'effects'), 'utf8');
+      const waiting = b.callTool({ server: 'b', tool: 'identity' });
+      queuedProof = Promise.allSettled([held, waiting]);
+      await vi.waitFor(() => expect(host!.status().servers[0]?.activeCalls).toBe(2));
+      expect(await fs.readFile(path.join(root, 'effects'), 'utf8')).toBe(effects);
+      await fs.writeFile(path.join(root, 'resume'), 'continue');
+      expect(fixtureResult(await held).id).toBe(first.id);
+      const replacement = fixtureResult(await waiting).id;
+      expect(replacement).not.toBe(first.id);
+      expect(await fs.readFile(path.join(root, 'effects'), 'utf8')).toBe(effects + 'effect\n');
+      expect((await fs.readFile(path.join(root, 'launches'), 'utf8')).trim().split('\n')).toEqual([
+        first.id,
+        replacement,
+      ]);
+      expect(host.status().servers).toHaveLength(1);
     } finally {
       await fs.writeFile(path.join(root, 'resume'), 'cleanup');
       await queuedProof;
