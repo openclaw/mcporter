@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { ServerDefinition } from '../../src/config.js';
 import { createBrowserRelayProof, deriveBrowserRelayKeyId } from '../../src/browser-relay-auth-v2.js';
 const STABLE_RELAY_TOKEN = 'a'.repeat(64);
-export async function createRelayFixture(): Promise<{
+export async function createRelayFixture(onRequest?: (path: string) => void): Promise<{
   directory: string;
   definition: ServerDefinition;
   readonly activeConnections: number;
@@ -27,6 +27,7 @@ export async function createRelayFixture(): Promise<{
   const relaySockets = new Set<net.Socket>();
   const cdpSockets = new Set<net.Socket>();
   const server = http.createServer(async (request, response) => {
+    onRequest?.(request.url ?? '');
     const socket = request.socket;
     if (request.url === `/_openclaw/relay/auth/v${version}/challenge`) {
       const body = await readRequestJson(request);
@@ -36,7 +37,7 @@ export async function createRelayFixture(): Promise<{
         type: 'auth.challenge',
         v: version,
         ...fields,
-        ...(version === 3 ? { audience: `relay:${relayPort}` } : {}),
+        ...(version === 3 ? { audience: body.audience } : {}),
         serverProof: createBrowserRelayProof(key, 'server', fields, undefined, protocol()),
       });
       return;
