@@ -15,6 +15,7 @@ import {
   browserProtocolAlias,
   completeBrowserProtocolV3,
   matchesBrowserProtocolRollback,
+  readBrowserProtocolMinimum,
   retainBrowserProtocolMinimum,
   type BrowserProtocolRelationship,
   type BrowserProtocolRollback,
@@ -157,7 +158,8 @@ async function discoverRelayBaseUrl(
   keyId: string,
   timeoutMs: number,
   policy: ChromeDevtoolsRelayPolicy,
-  options: ChromeDevtoolsRelayIdentityOptions
+  options: ChromeDevtoolsRelayIdentityOptions,
+  selectedLegacy?: OpenClawRelayDescriptor
 ): Promise<OpenClawRelayDescriptor> {
   const configured = env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR?.trim();
   const local = () =>
@@ -177,15 +179,44 @@ async function discoverRelayBaseUrl(
     const current = await local();
     if (current.descriptor?.listener === discovered.descriptor.listener) discovered = current;
   }
-  if (discovered.reason === 'success' && discovered.descriptor) return discovered.descriptor;
-  const explicit = explicitRelayBaseUrl(env);
-  if (!configured && explicit.url && discovered.reason === 'unavailable')
-    return { url: explicit.url, protocol: { version: 2 }, keyId, listener: 'unknown' };
+  if (discovered.reason === 'success' && discovered.descriptor)
+    return selectedLegacy && discovered.descriptor.protocol.version === 2 ? selectedLegacy : discovered.descriptor;
+  if (!configured && selectedLegacy) return selectedLegacy;
   throw new ChromeDevtoolsRelayDiscoveryError(
     discovered.reason === 'success' ? 'malformed' : discovered.reason,
     policy,
     timeoutMs
   );
+}
+
+function relayOwner(env: NodeJS.ProcessEnv): string {
+  return (
+    env.MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER?.trim() ||
+    JSON.stringify([
+      resolveOpenClawCredentialDir(env),
+      env.OPENCLAW_CONFIG_PATH ?? '',
+      normalizeOpenClawProfile(env.OPENCLAW_PROFILE) ?? 'default',
+    ])
+  );
+}
+
+function relayRelationshipAliases(
+  owner: string,
+  keyId: string,
+  descriptor: OpenClawRelayDescriptor,
+  url: URL
+): string[] {
+  const profile = descriptor.profile ?? 'default';
+  return [
+    browserProtocolAlias(['canonical-owner', owner]),
+    browserProtocolAlias(['credential-key', keyId]),
+    browserProtocolAlias(['owner', owner, descriptor.listener]),
+    browserProtocolAlias(['key', keyId, descriptor.listener]),
+    ...(descriptor.owner ? [browserProtocolAlias(['host', descriptor.owner, profile, descriptor.listener])] : []),
+    ...(descriptor.owner ? [browserProtocolAlias(['host-owner', descriptor.owner, profile])] : []),
+    browserProtocolAlias(['transport-owner', owner, url.toString()]),
+    browserProtocolAlias(['transport-key', keyId, url.toString()]),
+  ];
 }
 
 /** Trusted canonical configuration owns transport aliases; network replies never select a protocol. */
@@ -199,29 +230,20 @@ async function selectRelayDescriptor(
 ): Promise<
   OpenClawRelayDescriptor & { readonly aliases: readonly string[]; readonly relationship: BrowserProtocolRelationship }
 > {
-  const descriptor = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options);
   const explicit = explicitRelayBaseUrl(env);
   if (explicit.explicit && !explicit.url) throw new ChromeDevtoolsRelayDiscoveryError('unsafe', policy, timeoutMs);
-  const configuredOwner = env.MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER?.trim();
-  const owner =
-    configuredOwner ||
-    JSON.stringify([
-      resolveOpenClawCredentialDir(env),
-      env.OPENCLAW_CONFIG_PATH ?? '',
-      normalizeOpenClawProfile(env.OPENCLAW_PROFILE) ?? 'default',
-    ]);
+  const owner = relayOwner(env);
+  let selectedLegacy: OpenClawRelayDescriptor | undefined;
+  // The released URL-only route is admitted from configuration/history, not a failed discovery reply.
+  if (explicit.url && !env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR?.trim()) {
+    const legacy: OpenClawRelayDescriptor = { url: explicit.url, protocol: { version: 2 }, keyId, listener: 'unknown' };
+    if ((await readBrowserProtocolMinimum(relayRelationshipAliases(owner, keyId, legacy, explicit.url))) === 2)
+      selectedLegacy = legacy;
+  }
+  const descriptor = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options, selectedLegacy);
   const profile = descriptor.profile ?? 'default';
   const url = explicit.url ?? descriptor.url;
-  const aliases = [
-    browserProtocolAlias(['canonical-owner', owner]),
-    browserProtocolAlias(['credential-key', keyId]),
-    browserProtocolAlias(['owner', owner, descriptor.listener]),
-    browserProtocolAlias(['key', keyId, descriptor.listener]),
-    ...(descriptor.owner ? [browserProtocolAlias(['host', descriptor.owner, profile, descriptor.listener])] : []),
-    ...(descriptor.owner ? [browserProtocolAlias(['host-owner', descriptor.owner, profile])] : []),
-    browserProtocolAlias(['transport-owner', owner, url.toString()]),
-    browserProtocolAlias(['transport-key', keyId, url.toString()]),
-  ];
+  const aliases = relayRelationshipAliases(owner, keyId, descriptor, url);
   const relationship: BrowserProtocolRelationship = {
     transportUrl: url.toString(),
     owner,

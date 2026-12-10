@@ -46,7 +46,7 @@ export class BrowserProtocolMinimumError extends Error {
   }
 }
 
-/** Non-secret aliases belong to the existing per-user browser owner, not a launcher. */
+/** Stable SHA-256 map keys for non-secret owner paths, public key IDs and listener labels, not password verifiers. */
 export function browserProtocolAlias(parts: readonly string[]): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
@@ -93,6 +93,25 @@ function retainedIdentity(db: DatabaseSync, state: BrowserProtocolRelationship):
   return resolved;
 }
 
+function minimumVersion(db: DatabaseSync, aliases: readonly string[]): 2 | 3 {
+  const read = db.prepare('SELECT version FROM minimum WHERE alias = ?');
+  let required: 2 | 3 = 2;
+  for (const alias of new Set(aliases)) {
+    const stored = Number(read.get(alias)?.version ?? 2);
+    if (stored !== 2 && stored !== 3) throw new Error('Invalid browser protocol minimum.');
+    if (stored === 3) required = 3;
+  }
+  return required;
+}
+
+export async function readBrowserProtocolMinimum(aliases: readonly string[]): Promise<2 | 3> {
+  let required: 2 | 3 = 2;
+  await withProtocolState((db) => {
+    required = minimumVersion(db, aliases);
+  });
+  return required;
+}
+
 /** Commit the trusted requirement before any connection or browser action is exposed. */
 export async function retainBrowserProtocolMinimum(
   aliases: readonly string[],
@@ -103,8 +122,7 @@ export async function retainBrowserProtocolMinimum(
   let rollback: BrowserProtocolRollback | undefined;
   await withProtocolState((db) => {
     if (state) state = retainedIdentity(db, state);
-    const read = db.prepare('SELECT version FROM minimum WHERE alias = ?');
-    const required = Math.max(version, ...aliases.map((alias) => Number(read.get(alias)?.version ?? 2)));
+    const required = Math.max(version, minimumVersion(db, aliases));
     if (version === 3 || !state?.olderHost) removeRelated(db, aliases);
     if (required > version) {
       rejected = true;

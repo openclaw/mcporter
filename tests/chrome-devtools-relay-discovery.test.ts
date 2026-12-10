@@ -747,8 +747,22 @@ function metadata(
 }
 
 async function writeFakeOpenClaw(directory: string, source: string): Promise<void> {
+  if (process.platform === 'win32') {
+    await fs.writeFile(path.join(directory, 'openclaw.cjs'), `${source}\n`);
+    await fs.writeFile(path.join(directory, 'openclaw.cmd'), `@"${process.execPath}" "%~dp0openclaw.cjs" %*\r\n`);
+    return;
+  }
   const executable = path.join(directory, 'openclaw');
   await fs.writeFile(executable, `#!${process.execPath}\n${source}\n`, { mode: 0o700 });
+}
+
+function realDiscoveryEnvironment(directory: string): NodeJS.ProcessEnv {
+  return {
+    PATH: directory,
+    ...(process.platform === 'win32'
+      ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: '.CMD' }
+      : {}),
+  };
 }
 
 function modernMetadata(port = 20110, minimumAuthVersion: 2 | 3 = 3): Buffer {
@@ -785,7 +799,7 @@ if (process.argv.includes('--auth-version')) {
 process.stdout.write(${JSON.stringify(metadata().toString())});`
     );
     await expect(
-      discoverOpenClawRelayUrl({ env: { PATH: directory }, keyId: RELAY_KEY_ID, timeoutMs: 2_000, platform: 'linux' })
+      discoverOpenClawRelayUrl({ env: realDiscoveryEnvironment(directory), keyId: RELAY_KEY_ID, timeoutMs: 2_000 })
     ).resolves.toMatchObject({ descriptor: { protocol: { version: 2 } } });
     expect(
       (await fs.readFile(calls, 'utf8'))
@@ -799,7 +813,7 @@ process.stdout.write(${JSON.stringify(metadata().toString())});`
     await fs.writeFile(calls, '');
     await writeFakeOpenClaw(directory, `process.stderr.write('connection failed'); process.exit(1);`);
     await expect(
-      discoverOpenClawRelayUrl({ env: { PATH: directory }, keyId: RELAY_KEY_ID, timeoutMs: 2_000, platform: 'linux' })
+      discoverOpenClawRelayUrl({ env: realDiscoveryEnvironment(directory), keyId: RELAY_KEY_ID, timeoutMs: 2_000 })
     ).resolves.toEqual({ reason: 'nonzero' });
   } finally {
     await removePrivateFixtureDirectory(directory);
@@ -832,8 +846,8 @@ it('requires the exact bounded structured error and command before permitting ol
     UNKNOWN_AUTH_VERSION_JSON.replace('cdp --help', 'status --help'),
     UNKNOWN_AUTH_VERSION_JSON.replace('cli_error', 'network_error'),
     UNKNOWN_AUTH_VERSION_JSON.replace('false', 'true'),
-    UNKNOWN_AUTH_VERSION_JSON.replace('{', '{"extra":0,'),
-    UNKNOWN_AUTH_VERSION_JSON.replace('{', '{"ok":true,'),
+    `{"extra":0,${UNKNOWN_AUTH_VERSION_JSON.slice(1)}`,
+    `{"ok":true,${UNKNOWN_AUTH_VERSION_JSON.slice(1)}`,
     `${UNKNOWN_AUTH_VERSION_JSON} trailing`,
   ]) {
     await expect(classify(stdout)).resolves.toEqual({ kind: 'nonzero' });
