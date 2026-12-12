@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "floo": {
+      "description": "Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP; needs FLOO_KEY.",
+      "baseUrl": "https://api.getfloo.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${FLOO_KEY}",
+        "User-Agent": "mcporter/floo-example"
+      }
+    }
+  },
+  "imports": []
+}
