@@ -197,7 +197,7 @@ function printResult(result: unknown, format: string) {
 \t\t}
 \t\tcase 'markdown': {
 \t\t\tconst markdown = wrapped.markdown();
-\t\t\tif (markdown) {
+\t\t\tif (markdown !== null) {
 \t\t\t\tconsole.log(markdown);
 \t\t\t\treturn;
 \t\t\t}
@@ -209,7 +209,7 @@ function printResult(result: unknown, format: string) {
 \t\t}
 \t}
 \tconst text = wrapped.text();
-\tif (text) {
+\tif (text !== null) {
 \t\tconsole.log(text);
 \t} else {
 \t\tconsole.log(JSON.stringify(rawPayload, null, 2));
