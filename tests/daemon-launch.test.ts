@@ -1,5 +1,4 @@
-import type { ChildProcess, spawn } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { ChildProcess, type spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { buildDaemonLaunchInvocation, launchDaemonDetached, type DaemonLaunchOptions } from '../src/daemon/launch.js';
@@ -15,7 +14,7 @@ const options: DaemonLaunchOptions = {
 
 describe('launchDaemonDetached', () => {
   it('waits for spawn and unreferences the detached daemon without waiting for exit', async () => {
-    const child = new EventEmitter() as ChildProcess;
+    const child = new ChildProcess();
     const unref = vi.fn();
     child.unref = unref;
     const launch = vi.fn(() => child);
@@ -40,7 +39,7 @@ describe('launchDaemonDetached', () => {
   });
 
   it.each(['ENOENT', 'EACCES'])('reports %s with the launch command and original cause', async (code) => {
-    const child = new EventEmitter() as ChildProcess;
+    const child = new ChildProcess();
     const error = Object.assign(new Error(code), { code });
     const unref = vi.fn(() => child.emit('error', error));
     child.unref = unref;

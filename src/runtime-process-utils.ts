@@ -157,7 +157,8 @@ async function listDescendantPids(rootPid: number): Promise<number[]> {
   }
 
   try {
-    const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=']);
+    // FreeBSD ps treats a comma list with '=' as one column's custom header.
+    const { stdout } = await execFileAsync('ps', ['-A', '-o', 'pid=', '-o', 'ppid=']);
     const children = new Map<number, number[]>();
     for (const line of stdout.split('\n')) {
       const trimmed = line.trim();
