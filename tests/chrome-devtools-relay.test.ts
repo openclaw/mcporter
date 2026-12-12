@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveCommandArgument } from '../src/runtime/utils.js';
+import { validateDiscoveryCommandResult } from '../src/chrome-devtools-relay-discovery.js';
+import { browserProtocolAlias, retainBrowserProtocolMinimum } from '../src/daemon/browser-protocol-minimum.js';
 import {
   BROWSER_RELAY_AUTH_CHALLENGE_PATH,
   BROWSER_RELAY_AUTH_COMPLETE_PATH,
@@ -119,6 +121,22 @@ describe('chrome-devtools OpenClaw relay routing', () => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
     restoreEnvironment();
+  });
+
+  it('refuses a retained v2 descriptor after its relationship minimum advances', async () => {
+    const selected = validateDiscoveryCommandResult(
+      { kind: 'success', stdout: relayMetadata(TOKEN_KEY_ID, 28_913) },
+      TOKEN_KEY_ID
+    );
+    if (!selected.descriptor) throw new Error('Missing test descriptor');
+    const aliases = [browserProtocolAlias(['key', TOKEN_KEY_ID, selected.descriptor.listener])];
+    const descriptor = { ...selected.descriptor, minimumAliases: aliases };
+    await retainBrowserProtocolMinimum(aliases, 3);
+    const connect = vi.fn(async () => ({ reason: 'success' as const, durationMs: 1, upstream: fakeUpstream() }));
+    await expect(
+      rewriteChromeDevtoolsArgsForRelay('npx', AUTO_ARGS, {}, successfulOptions({ descriptor, connect }), 'require')
+    ).rejects.toMatchObject({ code: 'browser_protocol_minimum' });
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it('only considers autoConnect chrome-devtools commands', () => {

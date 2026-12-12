@@ -551,6 +551,30 @@ async function connect(port: number, now?: number, flow?: 'cdp' | 'json-list') {
 }
 
 describe('listener-bound v3 raw client', () => {
+  it.each([false, true])(
+    'finishes an authentication-only probe after verifying acceptance (forged=%s)',
+    async (badAcceptProof) => {
+      const protocol = { version: 3, audience: 'relay:18797' } as const;
+      const relay = await createValidRelay({ protocol, flow: 'json-list', badAcceptProof });
+      const result = await connectChromeDevtoolsRelay({
+        baseUrl: new URL(`http://127.0.0.1:${relay.port}`),
+        credential: CREDENTIAL,
+        timeoutMs: 2000,
+        protocol,
+        flow: 'json-list',
+        authenticationOnly: true,
+      });
+      expect(result.reason).toBe(badAcceptProof ? 'bad-server-proof' : 'success');
+      expect(result.json).toBeUndefined();
+      expect(result.upstream).toBeUndefined();
+      expect(relay.connectionCount).toBe(1);
+      expect(relay.requests.map((request) => request.path)).toEqual([
+        '/_openclaw/relay/auth/v3/challenge',
+        '/_openclaw/relay/auth/v3/complete',
+      ]);
+    }
+  );
+
   it('accepts an explicitly bound different-port tunnel on one retained socket', async () => {
     const protocol = { version: 3, audience: 'relay:18797' } as const;
     const relay = await createValidRelay({ protocol });

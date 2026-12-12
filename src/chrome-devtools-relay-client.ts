@@ -82,6 +82,7 @@ export interface ChromeDevtoolsRelayConnectOptions {
   readonly now?: () => number;
   readonly resolve?: typeof lookup;
   readonly flow?: 'cdp' | 'json-list';
+  readonly authenticationOnly?: boolean;
 }
 
 /** The released v2 entry retains its exact authenticated wire contract. */
@@ -194,6 +195,11 @@ export async function connectChromeDevtoolsRelay(
       )
     ) {
       throw new RelayV2Error('bad-server-proof');
+    }
+
+    if (options.authenticationOnly) {
+      socket.destroy();
+      return { reason: 'success', durationMs: durationMs(), status: 200 };
     }
 
     if (flow === 'json-list') {

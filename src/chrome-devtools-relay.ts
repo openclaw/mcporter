@@ -96,7 +96,12 @@ export interface ChromeDevtoolsRelayDiscoveryOptions {
   readonly cwd?: string;
 }
 
+export interface RetainedChromeDevtoolsRelayDescriptor extends OpenClawRelayDescriptor {
+  readonly minimumAliases: readonly string[];
+}
+
 export interface ChromeDevtoolsRelayProbeOptions {
+  readonly descriptor?: RetainedChromeDevtoolsRelayDescriptor;
   readonly readToken?: () => string | undefined;
   readonly discover?: OpenClawRelayDiscoveryRunner;
   readonly discovery?: ChromeDevtoolsRelayDiscoveryOptions;
@@ -179,7 +184,7 @@ async function selectRelayDescriptor(
   timeoutMs: number,
   policy: ChromeDevtoolsRelayPolicy,
   options: ChromeDevtoolsRelayIdentityOptions
-): Promise<OpenClawRelayDescriptor> {
+): Promise<RetainedChromeDevtoolsRelayDescriptor> {
   const descriptor = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options);
   const explicit = explicitRelayBaseUrl(env);
   if (explicit.explicit && !explicit.url) throw new ChromeDevtoolsRelayDiscoveryError('unsafe', policy, timeoutMs);
@@ -204,7 +209,7 @@ async function selectRelayDescriptor(
     ...(descriptor.owner ? [browserProtocolAlias(['host', descriptor.owner, profile, descriptor.listener])] : []),
   ];
   await retainBrowserProtocolMinimum(aliases, descriptor.protocol.version);
-  return { ...descriptor, url: explicit.url ?? descriptor.url };
+  return { ...descriptor, url: explicit.url ?? descriptor.url, minimumAliases: aliases };
 }
 
 const lastDecisions = new Map<string, ChromeDevtoolsRelayDecision>();
@@ -430,9 +435,15 @@ export async function rewriteChromeDevtoolsArgsForRelay(
 
   const timeoutMs = resolveChromeDevtoolsRelayProbeTimeoutMs(relayEnv);
   try {
-    let descriptor: OpenClawRelayDescriptor;
+    let descriptor: RetainedChromeDevtoolsRelayDescriptor;
     try {
-      descriptor = await selectRelayDescriptor(relayEnv, loaded.credential.keyId, timeoutMs, policy, options);
+      if (options.descriptor && options.descriptor.keyId !== loaded.credential.keyId)
+        return unavailableOrLegacy(args, policy, 'invalid-credential', undefined, options);
+      descriptor =
+        options.descriptor ??
+        (await selectRelayDescriptor(relayEnv, loaded.credential.keyId, timeoutMs, policy, options));
+      if (options.descriptor)
+        await retainBrowserProtocolMinimum(descriptor.minimumAliases, descriptor.protocol.version);
     } catch (error) {
       if (!(error instanceof ChromeDevtoolsRelayDiscoveryError)) throw error;
       if (policy === 'require') {
@@ -606,16 +617,64 @@ export async function resolveChromeDevtoolsRelayRuntimeIdentity(
   env: NodeJS.ProcessEnv = process.env,
   options: ChromeDevtoolsRelayIdentityOptions = {}
 ): Promise<string> {
+  return (await resolveChromeDevtoolsRelayRuntimeSnapshot(keys, env, options)).identity;
+}
+
+export interface ChromeDevtoolsRelayRuntimeSnapshot {
+  readonly identity: string;
+  readonly configurationIdentity: string;
+  readonly relay?: {
+    readonly keyId: string;
+    readonly descriptor: RetainedChromeDevtoolsRelayDescriptor;
+    readonly authenticate: () => Promise<boolean>;
+  };
+}
+
+/** The browser owner retains the trusted discovery facts as well as their cache identity. */
+export async function resolveChromeDevtoolsRelayRuntimeSnapshot(
+  keys: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  options: ChromeDevtoolsRelayIdentityOptions = {}
+): Promise<ChromeDevtoolsRelayRuntimeSnapshot> {
   const { values, relays } = relayEnvironmentIdentityValues(keys, env);
+  const configurationIdentity = hashRelayIdentityValues([
+    ...values,
+    ...relays.map((relay) => [relay.server, relay.endpoint] as const),
+  ]);
+  let selected: ChromeDevtoolsRelayRuntimeSnapshot['relay'];
   for (const relay of relays) {
     let endpoint = relay.endpoint;
     if (relay.discover && relay.keyId !== 'missing-credential' && relay.keyId !== 'invalid-credential') {
       const descriptor = await selectRelayDescriptor(relay.env, relay.keyId, relay.timeoutMs, relay.policy, options);
       endpoint = JSON.stringify({ ...descriptor, url: descriptor.url.toString() });
+      if (relays.length === 1) {
+        selected = {
+          keyId: relay.keyId,
+          descriptor,
+          async authenticate() {
+            const { credential } = defaultReadCredential(relay.env);
+            if (!credential) return false;
+            try {
+              if (credential.keyId !== relay.keyId || descriptor.protocol.version !== 3) return false;
+              const result = await connectChromeDevtoolsRelay({
+                baseUrl: descriptor.url,
+                credential,
+                timeoutMs: relay.timeoutMs,
+                protocol: descriptor.protocol,
+                flow: 'json-list',
+                authenticationOnly: true,
+              });
+              return result.reason === 'success';
+            } finally {
+              credential.key.fill(0);
+            }
+          },
+        };
+      }
     }
     values.push([relay.server, endpoint]);
   }
-  return hashRelayIdentityValues(values);
+  return { identity: hashRelayIdentityValues(values), configurationIdentity, relay: selected };
 }
 
 function createRelayCredentialIdResolver(): (credentialPath: string) => string {

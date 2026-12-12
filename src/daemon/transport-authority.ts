@@ -1,14 +1,27 @@
 import type { ServerDefinition } from '../config.js';
 import { isExistingChromeDefinition } from './connection-identity.js';
 import { BrowserOwnerConflict } from './browser-owner.js';
+import type { RetainedChromeDevtoolsRelayDescriptor } from '../chrome-devtools-relay.js';
 
 const authority = Symbol('broker transport authority');
-type AuthorizedDefinition = ServerDefinition & { [authority]?: { validateRequest?: () => Promise<unknown> } };
+type AuthorizedDefinition = ServerDefinition & {
+  [authority]?: {
+    validateRequest?: () => Promise<unknown>;
+    relayDescriptor?: () => Promise<RetainedChromeDevtoolsRelayDescriptor | undefined>;
+  };
+};
 export function authorizeBrokerDefinition(
   definition: ServerDefinition,
-  validateRequest?: () => Promise<unknown>
+  validateRequest?: () => Promise<unknown>,
+  relayDescriptor?: () => Promise<RetainedChromeDevtoolsRelayDescriptor | undefined>
 ): void {
-  Object.defineProperty(definition, authority, { value: { validateRequest }, enumerable: true });
+  Object.defineProperty(definition, authority, { value: { validateRequest, relayDescriptor }, enumerable: true });
+}
+
+export async function resolveBrokerRelayDescriptor(
+  definition: ServerDefinition
+): Promise<RetainedChromeDevtoolsRelayDescriptor | undefined> {
+  return await (definition as AuthorizedDefinition)[authority]?.relayDescriptor?.();
 }
 
 // Kept on the in-process definition only; neither the callback nor authority crosses IPC.

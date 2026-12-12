@@ -5,36 +5,64 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import type { ServerDefinition } from '../../src/config.js';
-import { createBrowserRelayProof, deriveBrowserRelayKeyId } from '../../src/browser-relay-auth-v2.js';
+import {
+  createBrowserRelayProof,
+  deriveBrowserRelayKeyId,
+  type BrowserRelayAuthProtocol,
+} from '../../src/browser-relay-auth-v2.js';
 const STABLE_RELAY_TOKEN = 'a'.repeat(64);
 export async function createRelayFixture(): Promise<{
   directory: string;
   definition: ServerDefinition;
   readonly activeConnections: number;
+  readonly activeCdpConnections: number;
+  metadata(): Record<string, unknown>;
+  upgradeToV3(options?: {
+    failAuthentication?: boolean;
+    wrongListener?: boolean;
+    failCdp?: boolean;
+    afterJsonListAuthentication?: () => void;
+    jsonList?: unknown[];
+  }): void;
   disconnectCdp(): Promise<void>;
   close(): Promise<void>;
 }> {
   const directory = await privateFixtureDirectory('mcporter-runtime-relay-');
   await fs.writeFile(path.join(directory, 'browser-extension-relay.secret'), STABLE_RELAY_TOKEN, { mode: 0o600 });
   const key = Buffer.from(STABLE_RELAY_TOKEN, 'hex');
+  let version: 2 | 3 = 2;
+  let failAuthentication = false;
+  let wrongListener = false;
+  let failCdp = false;
+  let afterJsonListAuthentication: (() => void) | undefined;
+  let jsonList: unknown[] = [];
+  let relayPort = 0;
+  const protocol = (): BrowserRelayAuthProtocol =>
+    version === 3 ? { version: 3, audience: `relay:${relayPort}` } : { version: 2 };
   const states = new WeakMap<net.Socket, ReturnType<typeof createChallengeFields>>();
   const relaySockets = new Set<net.Socket>();
   const cdpSockets = new Set<net.Socket>();
   const server = http.createServer(async (request, response) => {
     const socket = request.socket;
-    if (request.url === '/_openclaw/relay/auth/v2/challenge') {
+    if (request.url === `/_openclaw/relay/auth/v${version}/challenge`) {
+      if (failAuthentication) {
+        response.writeHead(503, { 'Content-Length': '0' }).end();
+        return;
+      }
       const body = await readRequestJson(request);
-      const fields = createChallengeFields(String(body.keyId), String(body.clientNonce));
+      const fields = createChallengeFields(String(body.keyId), String(body.clientNonce), body.flow === 'json-list');
+      const selected = protocol();
       states.set(socket, fields);
       writeResponseJson(response, {
         type: 'auth.challenge',
-        v: 2,
+        v: version,
         ...fields,
-        serverProof: createBrowserRelayProof(key, 'server', fields),
+        ...(selected.version === 3 ? { audience: selected.audience } : {}),
+        serverProof: createBrowserRelayProof(key, 'server', fields, undefined, selected),
       });
       return;
     }
-    if (request.url === '/_openclaw/relay/auth/v2/complete') {
+    if (request.url === `/_openclaw/relay/auth/v${version}/complete`) {
       const body = await readRequestJson(request);
       const fields = states.get(socket);
       if (!fields) {
@@ -43,14 +71,19 @@ export async function createRelayFixture(): Promise<{
       }
       writeResponseJson(response, {
         type: 'auth.ok',
-        v: 2,
+        v: version,
         sessionId: fields.sessionId,
-        acceptProof: createBrowserRelayProof(key, 'accept', fields, String(body.clientProof)),
+        acceptProof: createBrowserRelayProof(key, 'accept', fields, String(body.clientProof), protocol()),
       });
+      if (fields.flow === 'json-list') afterJsonListAuthentication?.();
       return;
     }
     if (request.url === '/json/version' && states.has(socket)) {
       writeResponseJson(response, { Browser: 'OpenClaw' });
+      return;
+    }
+    if (request.url === '/json/list' && states.get(socket)?.flow === 'json-list') {
+      writeResponseJson(response, jsonList);
       return;
     }
     response.writeHead(404, { 'Content-Length': '0' }).end();
@@ -65,7 +98,7 @@ export async function createRelayFixture(): Promise<{
   });
   server.on('upgrade', (request, socket) => {
     const relaySocket = socket as net.Socket;
-    if (request.url !== '/cdp' || !states.has(relaySocket)) {
+    if (request.url !== '/cdp' || !states.has(relaySocket) || failCdp) {
       relaySocket.destroy();
       return;
     }
@@ -83,9 +116,38 @@ export async function createRelayFixture(): Promise<{
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const relayPort = (server.address() as net.AddressInfo).port;
+  relayPort = (server.address() as net.AddressInfo).port;
+  const metadata = (): Record<string, unknown> => ({
+    ...(version === 3 ? { schemaVersion: 1, owner: 'b'.repeat(64), profile: 'chrome', minimumAuthVersion: 3 } : {}),
+    browserUrl: `http://127.0.0.1:${relayPort}`,
+    wsEndpoint: `ws://127.0.0.1:${relayPort}/cdp`,
+    auth: {
+      label: 'openclaw.browser-relay.auth',
+      version,
+      keyId: deriveBrowserRelayKeyId(key),
+      challengeUrl: `http://127.0.0.1:${relayPort}/_openclaw/relay/auth/v${version}/challenge`,
+      completeUrl: `http://127.0.0.1:${relayPort}/_openclaw/relay/auth/v${version}/complete`,
+      role: 'cdp',
+      transport: 'connection',
+      method: 'SEQUENCE',
+      resource: '/json/version -> /cdp',
+      flow: 'cdp',
+      ...(version === 3
+        ? { audience: `relay:${wrongListener ? (relayPort === 65535 ? relayPort - 1 : relayPort + 1) : relayPort}` }
+        : {}),
+    },
+  });
   return {
     directory,
+    metadata,
+    upgradeToV3(options = {}) {
+      version = 3;
+      failAuthentication = options.failAuthentication === true;
+      wrongListener = options.wrongListener === true;
+      failCdp = options.failCdp === true;
+      afterJsonListAuthentication = options.afterJsonListAuthentication;
+      jsonList = options.jsonList ?? [];
+    },
     definition: {
       name: 'chrome-devtools',
       command: {
@@ -99,26 +161,14 @@ export async function createRelayFixture(): Promise<{
         NODE_OPTIONS: '--trace-warnings',
         MCPORTER_CHROME_DEVTOOLS_RELAY_URL: `http://127.0.0.1:${relayPort}`,
         MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'maintained-relay-fixture',
-        MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: JSON.stringify({
-          browserUrl: `http://127.0.0.1:${relayPort}`,
-          wsEndpoint: `ws://127.0.0.1:${relayPort}/cdp`,
-          auth: {
-            label: 'openclaw.browser-relay.auth',
-            version: 2,
-            keyId: deriveBrowserRelayKeyId(key),
-            challengeUrl: `http://127.0.0.1:${relayPort}/_openclaw/relay/auth/v2/challenge`,
-            completeUrl: `http://127.0.0.1:${relayPort}/_openclaw/relay/auth/v2/complete`,
-            role: 'cdp',
-            transport: 'connection',
-            method: 'SEQUENCE',
-            resource: '/json/version -> /cdp',
-            flow: 'cdp',
-          },
-        }),
+        MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: JSON.stringify(metadata()),
       },
     },
     get activeConnections() {
       return relaySockets.size;
+    },
+    get activeCdpConnections() {
+      return cdpSockets.size;
     },
     async disconnectCdp() {
       const [socket, ...others] = cdpSockets;
@@ -136,7 +186,7 @@ export async function createRelayFixture(): Promise<{
   };
 }
 
-function createChallengeFields(keyId: string, clientNonce: string) {
+function createChallengeFields(keyId: string, clientNonce: string, jsonList = false) {
   const now = Date.now();
   return {
     keyId,
@@ -148,9 +198,9 @@ function createChallengeFields(keyId: string, clientNonce: string) {
     expiresAtMs: now + 10_000,
     role: 'cdp',
     transport: 'connection',
-    method: 'SEQUENCE',
-    resource: '/json/version -> /cdp',
-    flow: 'cdp',
+    method: jsonList ? 'GET' : 'SEQUENCE',
+    resource: jsonList ? '/json/list' : '/json/version -> /cdp',
+    flow: jsonList ? 'json-list' : 'cdp',
   } as const;
 }
 
@@ -160,7 +210,7 @@ async function readRequestJson(request: http.IncomingMessage): Promise<Record<st
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
 }
 
-function writeResponseJson(response: http.ServerResponse, body: Record<string, unknown>): void {
+function writeResponseJson(response: http.ServerResponse, body: unknown): void {
   const encoded = Buffer.from(JSON.stringify(body));
   response.writeHead(200, {
     'Content-Type': 'application/json',

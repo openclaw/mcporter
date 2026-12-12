@@ -1,7 +1,10 @@
 import { SdkErrorCode } from '@modelcontextprotocol/client';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ServerDefinition } from '../src/config.js';
 import { DaemonBroker } from '../src/daemon/broker.js';
+import { BrowserOwner } from '../src/daemon/browser-owner.js';
 import { effectiveDefinition } from '../src/daemon/connection-identity.js';
 
 // Fake runtimes: the broker's pooling and capacity logic is under test, not MCP transport I/O.
@@ -81,6 +84,45 @@ afterEach(() => {
 });
 
 describe('daemon broker transport capacity', () => {
+  it('rejects failed initial Chrome discovery before reclaiming a live unrelated session', async () => {
+    const previous = process.env.MCPORTER_DAEMON_DIR;
+    process.env.MCPORTER_DAEMON_DIR = path.join(os.userInfo().homedir, '.mcporter');
+    const chrome = await effectiveDefinition(
+      {
+        name: 'chrome-devtools',
+        command: { kind: 'stdio', command: '/fixture/chrome-devtools-mcp', args: ['--autoConnect'], cwd: os.tmpdir() },
+        chromeDevtoolsRelay: 'require',
+      },
+      { PATH: process.env.PATH },
+      'view'
+    );
+    const broker = new DaemonBroker([chrome]);
+    const discovery = vi
+      .spyOn(BrowserOwner.prototype, 'resolveIdentity')
+      .mockRejectedValue(new Error('relay unavailable'));
+    try {
+      const calls = await fill(broker);
+      const handle = broker.register(JSON.parse(JSON.stringify({ definitions: [chrome] })));
+      await expect(
+        broker.invoke({
+          id: 'chrome',
+          method: 'callTool',
+          params: { server: chrome.name, tool: 'ping', args: {} },
+          ...handle,
+        })
+      ).rejects.toThrow('relay unavailable');
+      expect(discovery).toHaveBeenCalled();
+      expect(closedIndexes()).toEqual([]);
+      expect(runtimes).toHaveLength(256);
+      await expect(calls[0]!()).resolves.toEqual({ content: [] });
+    } finally {
+      discovery.mockRestore();
+      await broker.close();
+      if (previous === undefined) delete process.env.MCPORTER_DAEMON_DIR;
+      else process.env.MCPORTER_DAEMON_DIR = previous;
+    }
+  });
+
   it('retains quiet live sessions below capacity and reclaims them before their idle deadline only at capacity', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const broker = new DaemonBroker();

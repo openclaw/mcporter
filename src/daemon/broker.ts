@@ -48,7 +48,8 @@ interface Entry {
   clientInfo: { name: string; version: string };
   policy: { allowCachedAuth: boolean; disableOAuth: boolean };
   idleTimer?: NodeJS.Timeout;
-  uncertain?: boolean;
+  uncertain?: symbol;
+  lastUncertain?: symbol;
 }
 const notices = new AsyncLocalStorage<Set<string>>();
 const MAX_TRANSPORTS = 256;
@@ -158,7 +159,6 @@ export class DaemonBroker {
     view.active++;
     this.activeRequests++;
     try {
-      const relay = chrome ? await this.owner.resolveIdentity(definition) : '';
       const policy =
         definition.command.kind === 'stdio'
           ? { allowCachedAuth: true, disableOAuth: false }
@@ -169,8 +169,23 @@ export class DaemonBroker {
                 ((request.method === 'listTools' || request.method === 'getServerMetadata') &&
                   params.autoAuthorize === false),
             };
-      const key = `${identity}:${relay}:${JSON.stringify(policy)}:${JSON.stringify(view.clientInfo)}`;
+      const key = `${identity}:${JSON.stringify(policy)}:${JSON.stringify(view.clientInfo)}`;
       let entry = this.entries.get(key);
+      const recoveryUncertainty = entry?.lastUncertain;
+      if (!entry && chrome) {
+        // Invalid initial discovery must not evict an unrelated live session.
+        try {
+          await this.owner.resolveIdentity(definition, async (authenticate) => {
+            if (this.entries.has(key)) return false;
+            return (await authenticate()) && !this.entries.has(key);
+          });
+        } catch (error) {
+          // A concurrent caller may have created the Chrome transport. Its
+          // serialized operation below owns any subsequent upgrade or refusal.
+          if (!this.entries.has(key)) throw error;
+        }
+        entry = this.entries.get(key);
+      }
       // Each caller environment gets its own transport, so callers that have gone away leave theirs
       // behind; at capacity, retire an unused one rather than refusing every new caller.
       while (!entry && this.entries.size >= MAX_TRANSPORTS) {
@@ -186,7 +201,11 @@ export class DaemonBroker {
       }
       if (!entry) {
         const pooled = { ...definition, allowedTools: undefined, blockedTools: undefined };
-        authorizeBrokerDefinition(pooled, chrome ? () => this.owner.resolveIdentity(definition) : undefined);
+        authorizeBrokerDefinition(
+          pooled,
+          chrome ? () => this.owner.resolveIdentity(definition) : undefined,
+          chrome ? () => this.owner.relayDescriptor() : undefined
+        );
         entry = {
           id: randomUUID(),
           definition: pooled,
@@ -205,8 +224,29 @@ export class DaemonBroker {
       const target = entry;
       const run = () =>
         withRuntimeEnvironment(target.definition.env ?? {}, async () => {
+          if (chrome && recoveryUncertainty !== target.lastUncertain)
+            throw new BrowserOwnerConflict(
+              'a preceding Chrome operation has an unknown outcome; check the page before making a new explicit request'
+            );
           // Queued requests must still hold authority before any connection/recovery I/O.
-          if (chrome) await this.owner.resolveIdentity(definition);
+          if (chrome)
+            await this.owner.resolveIdentity(definition, async (authenticate) => {
+              if (target.uncertain || target.state === 'retirement-failed')
+                throw new BrowserOwnerConflict(
+                  'the old Chrome transport has an unknown outcome or unverified retirement; drain and stop the daemon before reconnecting'
+                );
+              if (!(await authenticate())) return false;
+              if (target.state !== 'idle') {
+                try {
+                  await this.retire(target);
+                } catch (error) {
+                  target.state = 'retirement-failed';
+                  throw error;
+                }
+              }
+              target.state = 'idle';
+              return true;
+            });
           // Reconnect is owned by this serialized generation, only after all old calls settle.
           if (target.state === 'retirement-failed')
             throw new BrokerError(
@@ -223,7 +263,7 @@ export class DaemonBroker {
             target.runtime = this.makeRuntime(target.definition, target.clientInfo);
             target.connection = undefined;
             target.processes = undefined;
-            target.uncertain = false;
+            target.uncertain = undefined;
             target.generation++;
             target.state = 'pending';
           }
@@ -240,7 +280,12 @@ export class DaemonBroker {
                     target.state = 'disconnected';
                     if (target.chrome && !this.draining) {
                       target.serial = target.serial.then(async () => {
-                        if (this.draining || target.generation !== generation || target.state !== 'disconnected')
+                        if (
+                          this.draining ||
+                          target.uncertain ||
+                          target.generation !== generation ||
+                          target.state !== 'disconnected'
+                        )
                           return;
                         try {
                           await this.retire(target);
@@ -324,9 +369,16 @@ export class DaemonBroker {
               error instanceof SdkHttpError
             ) {
               target.state = 'disconnected';
+              if (chrome) {
+                target.lastUncertain = target.uncertain = Symbol('Chrome operation outcome unknown');
+                throw new BrokerError(
+                  'operation_outcome_unknown',
+                  'The Chrome connection was lost; the operation may have completed. Check the page before repeating the action. The request was not replayed.'
+                );
+              }
             }
             if (code === SdkErrorCode.RequestTimeout || (error instanceof Error && error.message === 'Timeout')) {
-              target.uncertain = true;
+              target.lastUncertain = target.uncertain = Symbol('operation outcome unknown');
               throw new BrokerError(
                 'operation_timeout',
                 'Operation timed out; outcome unknown. It was not replayed and the connection was retained.'
