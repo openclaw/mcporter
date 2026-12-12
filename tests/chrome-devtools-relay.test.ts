@@ -6,24 +6,24 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveCommandArgument } from '../src/runtime/utils.js';
 import {
-  BROWSER_RELAY_AUTH_CHALLENGE_PATH,
-  BROWSER_RELAY_AUTH_COMPLETE_PATH,
+  BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH,
+  BROWSER_RELAY_AUTH_V3_COMPLETE_PATH,
   BROWSER_RELAY_AUTH_LABEL,
-  BROWSER_RELAY_AUTH_VERSION,
   deriveBrowserRelayKeyId,
 } from '../src/browser-relay-auth-v2.js';
 import {
   chromeDevtoolsRelayEnvironmentKeys,
+  resolveChromeDevtoolsRelayRuntimeIdentity as resolveRelayIdentity,
   hashChromeDevtoolsRelayEnvironment,
   resolveChromeDevtoolsRelayEnvironment,
   resolveChromeDevtoolsRelayPolicy,
   resolveChromeDevtoolsRelayProbeTimeoutMs,
-  resolveChromeDevtoolsRelayRuntimeIdentity,
   rewriteChromeDevtoolsArgsForRelay,
   shouldAttemptChromeDevtoolsRelay,
   type ChromeDevtoolsRelayProbeOptions,
   type ChromeDevtoolsRelayProbeResult,
 } from '../src/chrome-devtools-relay.js';
+import { createRelayFixture } from './helpers/chrome-relay.js';
 import type { ServerDefinition } from '../src/config.js';
 import {
   assertSyntheticRelayCredentialPath,
@@ -36,7 +36,8 @@ const FAKE_PROXY_AUTHORIZATION = `Bearer ${'c'.repeat(43)}`;
 const AUTO_ARGS = ['-y', 'chrome-devtools-mcp@latest', '--autoConnect'];
 const TEST_DISCOVERY = { platform: 'linux' as const };
 
-vi.mock('node:child_process', () => ({
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
   spawn: vi.fn(() => {
     throw new Error('Relay tests must inject synthetic discovery');
   }),
@@ -70,18 +71,27 @@ function successfulOptions(overrides: ChromeDevtoolsRelayProbeOptions = {}): Chr
   };
 }
 
+async function resolveChromeDevtoolsRelayRuntimeIdentity(...args: Parameters<typeof resolveRelayIdentity>) {
+  return (await resolveRelayIdentity(...args)).hash;
+}
+
 function relayMetadata(keyId: string, port = 18_799): Buffer {
   const browserUrl = `http://127.0.0.1:${port}`;
   return Buffer.from(
     JSON.stringify({
+      schemaVersion: 1,
+      owner: '1'.repeat(64),
+      profile: 'chrome',
+      minimumAuthVersion: 3,
       browserUrl,
       wsEndpoint: `ws://127.0.0.1:${port}/cdp`,
       auth: {
         label: BROWSER_RELAY_AUTH_LABEL,
-        version: BROWSER_RELAY_AUTH_VERSION,
+        version: 3,
+        audience: `relay:${port}`,
         keyId,
-        challengeUrl: new URL(BROWSER_RELAY_AUTH_CHALLENGE_PATH, browserUrl).toString(),
-        completeUrl: new URL(BROWSER_RELAY_AUTH_COMPLETE_PATH, browserUrl).toString(),
+        challengeUrl: new URL(BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH, browserUrl).toString(),
+        completeUrl: new URL(BROWSER_RELAY_AUTH_V3_COMPLETE_PATH, browserUrl).toString(),
         role: 'cdp',
         transport: 'connection',
         method: 'SEQUENCE',
@@ -117,6 +127,25 @@ describe('chrome-devtools OpenClaw relay routing', () => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
     restoreEnvironment();
+  });
+
+  it('refuses a v3 proof from another listener without retrying v2', async ({ onTestFinished }) => {
+    const paths: string[] = [];
+    const relay = await createRelayFixture((url) => paths.push(url));
+    onTestFinished(async () => {
+      await relay.close();
+      await fs.rm(relay.directory, { recursive: true, force: true });
+    });
+    vi.stubEnv('MCPORTER_DAEMON_DIR', relay.directory);
+    relay.discovery(3);
+    const env = {
+      ...relay.definition.env,
+      MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: relayMetadata(TOKEN_KEY_ID, 1).toString(),
+    };
+    await expect.soft(rewriteChromeDevtoolsArgsForRelay('npx', AUTO_ARGS, env, {}, 'require')).rejects.toMatchObject({
+      decision: { reason: 'bad-server-proof' },
+    });
+    expect(paths).toEqual(['/_openclaw/relay/auth/v3/challenge']);
   });
 
   it('only considers autoConnect chrome-devtools commands', () => {
@@ -862,7 +891,11 @@ describe('chrome-devtools OpenClaw relay routing', () => {
     const custom = await rewriteChromeDevtoolsArgsForRelay(
       'npx',
       AUTO_ARGS,
-      { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://localhost:18798' },
+      {
+        MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://localhost:18798',
+        MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: relayMetadata(TOKEN_KEY_ID, 18798).toString(),
+        MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'explicit-old-host',
+      },
       successfulOptions()
     );
     expect(custom.decision.endpoint).toBe('ws://localhost:18798/cdp');

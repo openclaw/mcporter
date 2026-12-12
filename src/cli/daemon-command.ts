@@ -1,5 +1,11 @@
 import fsPromises from 'node:fs/promises';
 import { legacyDaemons, stopVerifiedLegacyDaemons } from '../daemon/migration.js';
+import {
+  allowBrowserProtocolRollback,
+  readBrowserProtocolRollback,
+  revokeBrowserProtocolRollback,
+} from '../daemon/browser-protocol-minimum.js';
+import { verifyChromeDevtoolsRelayRollback } from '../chrome-devtools-relay.js';
 import path from 'node:path';
 import { DaemonClient, resolveDaemonPaths } from '../daemon/client.js';
 import { runDaemonHost } from '../daemon/host.js';
@@ -41,6 +47,28 @@ export async function handleDaemonCli(args: string[], options: DaemonCliOptions)
     rootDir: options.rootDir,
   });
 
+  if (subcommand === 'relay-rollback') {
+    const confirmation = args.shift();
+    if (confirmation && args.length === 1 && args[0] === '--revoke') {
+      await readBrowserProtocolRollback(confirmation);
+      await revokeBrowserProtocolRollback(confirmation);
+      console.log('Relay rollback consent revoked. The v3 minimum remains.');
+      return;
+    }
+    if (!confirmation || args.length !== 2 || !args.includes('--allow-v2') || !args.includes('--acknowledge-risk'))
+      throw new CliUsageError(
+        'Use daemon relay-rollback <confirmation> --allow-v2 --acknowledge-risk, or --revoke. Copy the exact confirmation from the refused call.'
+      );
+    const state = await readBrowserProtocolRollback(confirmation);
+    console.warn(
+      `[mcporter] Warning: permitting older Browser Relay Authentication v2 until ${new Date(state.expiresAt).toISOString()} for ${JSON.stringify({ transportUrl: state.transportUrl, owner: state.owner, profile: state.profile, keyId: state.keyId, listener: state.listener, hostOwner: state.hostOwner, browserProfile: state.browserProfile })}. Restore the v3 host as soon as possible.`
+    );
+    await allowBrowserProtocolRollback(confirmation, verifyChromeDevtoolsRelayRollback);
+    console.log(
+      'Temporary v2 allowance recorded. The v3 history remains; successful v3 authentication clears the allowance.'
+    );
+    return;
+  }
   if (subcommand === 'migrate') {
     if (args.includes('--stop-legacy')) {
       if (!args.includes('--confirmed-drained'))
@@ -74,13 +102,16 @@ export async function handleDaemonCli(args: string[], options: DaemonCliOptions)
 }
 
 function printDaemonHelp(): void {
-  console.log(`Usage: mcporter daemon <start|status|stop|restart|migrate>
+  console.log(`Usage: mcporter daemon <start|status|stop|restart|migrate|relay-rollback>
 
 Commands:
   start    Start the single-user daemon (configuration views register on demand).
   status   Show whether the daemon is running and which servers are active.
   stop     Shut down the daemon and all managed servers.
   restart  Drain and stop the daemon, then start a fresh instance.
+  relay-rollback <confirmation> --allow-v2 --acknowledge-risk | --revoke
+           Recheck the exact refused canonical target. Consent expires one hour
+           after refusal, or on changed state, v3 recovery, or explicit revocation.
   migrate  Inspect legacy ownership without changing directory permissions.
            --stop-legacy --confirmed-drained upgrades owned legacy 0755 directories
            and retires verified owners (also works when old daemons are already stopped).

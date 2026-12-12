@@ -48,8 +48,9 @@ describe('Chrome relay fixture isolation', () => {
       expect(env.Path).toBeUndefined();
       expect(env.COMSPEC).toBeUndefined();
       expect(env.ComSpec).toBeUndefined();
-      expect(env.SYSTEMROOT).toBeUndefined();
-      expect(env.SystemRoot).toBeUndefined();
+      for (const key of ['SYSTEMROOT', 'SystemRoot', 'WINDIR']) {
+        expect(env[key]).toBe(kind === 'case-insensitive' ? before[key.toUpperCase()] : before[key]);
+      }
       for (const key of ['XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME']) {
         expect(env[key]).toBe(before[key]);
       }
@@ -63,12 +64,13 @@ describe('Chrome relay fixture isolation', () => {
 
   it('keeps Windows recursive temp fixtures inside the isolated home with discovery env cleared', async () => {
     const home = os.homedir();
+    const systemRoot = process.env.SystemRoot;
     const restore = isolateChromeRelayTestEnvironment(home);
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
     let directory: string | undefined;
     try {
       expect(os.tmpdir()).toBe(home);
-      expect(process.env.SystemRoot).toBeUndefined();
+      expect(process.env.SystemRoot).toBe(systemRoot);
       Object.defineProperty(process, 'platform', { value: 'win32' });
       directory = await makeShortTempDir('relay-fixture');
       expect(path.isAbsolute(directory)).toBe(true);
