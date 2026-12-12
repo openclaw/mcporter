@@ -1,7 +1,7 @@
+import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import { describe, expect, it, vi } from 'vitest';
 import net from 'node:net';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -58,7 +58,7 @@ describe('OpenClaw relay metadata discovery', () => {
     expect(run.mock.calls[0]?.[0].args).not.toContain('--legacy-bearer');
   });
 
-  it('keeps an explicit nonempty URL authoritative without invoking discovery', async () => {
+  it('keeps an explicitly configured tunnel transport with a trusted old-host descriptor', async () => {
     const discoveryRunner = vi.fn<OpenClawRelayDiscoveryRunner>();
     const observed: string[] = [];
     const connect = vi.fn(async (url: URL) => {
@@ -68,7 +68,11 @@ describe('OpenClaw relay metadata discovery', () => {
     await rewriteChromeDevtoolsArgsForRelay(
       'npx',
       AUTO_ARGS,
-      { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:18888' },
+      {
+        MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:18888',
+        MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: metadata().toString(),
+        MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'separate-old-host',
+      },
       relayOptions({ discover: discoveryRunner, connect })
     );
     expect(discoveryRunner).not.toHaveBeenCalled();
@@ -546,7 +550,7 @@ describe('bounded Windows OpenClaw discovery process trees', () => {
 
 describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery process', () => {
   it('discovers strict metadata through a built fake openclaw launcher', async () => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-openclaw-success-'));
+    const directory = await privateFixtureDirectory('mcporter-openclaw-success-');
     try {
       const stdout = metadata().toString('utf8');
       await writeFakeOpenClaw(directory, `process.stdout.write(${JSON.stringify(stdout)});`);
@@ -558,7 +562,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
         })
       ).resolves.toMatchObject({ reason: 'success', url: new URL('http://127.0.0.1:19110') });
     } finally {
-      await fs.rm(directory, { recursive: true, force: true });
+      await removePrivateFixtureDirectory(directory);
     }
   });
 
@@ -567,7 +571,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
     ['overflow', `process.stdout.write('x'.repeat(${OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES + 1}));`, 5_000],
     ['nonzero', `process.exitCode = 7;`, 5_000],
   ] as const)('classifies and terminates %s', async (expected, source, timeoutMs) => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-openclaw-runner-'));
+    const directory = await privateFixtureDirectory('mcporter-openclaw-runner-');
     try {
       await writeFakeOpenClaw(directory, source);
       await expect(
@@ -582,12 +586,12 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
         })
       ).resolves.toEqual({ kind: expected });
     } finally {
-      await fs.rm(directory, { recursive: true, force: true });
+      await removePrivateFixtureDirectory(directory);
     }
   });
 
   it('classifies command-not-found without shell fallback', async () => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-openclaw-missing-'));
+    const directory = await privateFixtureDirectory('mcporter-openclaw-missing-');
     try {
       await expect(
         runOpenClawRelayDiscovery({
@@ -601,7 +605,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
         })
       ).resolves.toEqual({ kind: 'unavailable' });
     } finally {
-      await fs.rm(directory, { recursive: true, force: true });
+      await removePrivateFixtureDirectory(directory);
     }
   });
 });
@@ -726,3 +730,81 @@ async function writeFakeOpenClaw(directory: string, source: string): Promise<voi
   const executable = path.join(directory, 'openclaw');
   await fs.writeFile(executable, `#!${process.execPath}\n${source}\n`, { mode: 0o700 });
 }
+
+function modernMetadata(port = 20110): Buffer {
+  const base = `http://127.0.0.1:${port}`;
+  return metadata({
+    browserUrl: base,
+    wsEndpoint: `ws://127.0.0.1:${port}/cdp`,
+    auth: {
+      version: 3,
+      audience: `relay:${port}`,
+      challengeUrl: `${base}/_openclaw/relay/auth/v3/challenge`,
+      completeUrl: `${base}/_openclaw/relay/auth/v3/complete`,
+    },
+    extra: { schemaVersion: 1, owner: '1'.repeat(64), profile: 'chrome', minimumAuthVersion: 3 },
+  });
+}
+
+it('selects the exact schema1 requirement and rejects partial/unknown descriptors', async () => {
+  await expect(discover(modernMetadata())).resolves.toMatchObject({
+    reason: 'success',
+    descriptor: { protocol: { version: 3, audience: 'relay:20110' }, owner: '1'.repeat(64), profile: 'chrome' },
+  });
+  for (const patch of [{ schemaVersion: 2 }, { minimumAuthVersion: 2 }, { owner: '' }]) {
+    const value = { ...JSON.parse(modernMetadata().toString()), ...patch };
+    await expect(discover(Buffer.from(JSON.stringify(value)))).resolves.toEqual({ reason: 'incompatible' });
+  }
+});
+
+it('does not connect through a bare different-target URL or use failed v3 as downgrade authority', async () => {
+  const connect = vi.fn<NonNullable<ChromeDevtoolsRelayProbeOptions['connect']>>(async () => ({
+    reason: 'unsupported-auth',
+    durationMs: 1,
+    status: 404,
+  }));
+  await rewriteChromeDevtoolsArgsForRelay(
+    'npx',
+    AUTO_ARGS,
+    { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:20111' },
+    relayOptions({ discover: runner(metadata()), connect })
+  );
+  expect(connect).not.toHaveBeenCalled();
+  const env = {
+    OPENCLAW_STATE_DIR: '/test/pinned-host',
+    MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: modernMetadata(20112).toString(),
+  };
+  await rewriteChromeDevtoolsArgsForRelay('npx', AUTO_ARGS, env, relayOptions({ connect }));
+  expect(connect).toHaveBeenCalledTimes(1);
+  expect(connect.mock.calls[0]?.[3]).toEqual({ version: 3, audience: 'relay:20112' });
+  const old = metadata({ browserUrl: 'http://127.0.0.1:20112', wsEndpoint: 'ws://127.0.0.1:20112/cdp' }).toString();
+  await expect(
+    rewriteChromeDevtoolsArgsForRelay(
+      'npx',
+      AUTO_ARGS,
+      { ...env, MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: old },
+      relayOptions({ connect })
+    )
+  ).rejects.toMatchObject({ code: 'browser_protocol_minimum' });
+  expect(connect).toHaveBeenCalledTimes(1);
+  const rotatedKey = Buffer.alloc(32, 0x62).toString('hex');
+  const rotatedOld = metadata({
+    browserUrl: 'http://127.0.0.1:20112',
+    wsEndpoint: 'ws://127.0.0.1:20112/cdp',
+    keyId: deriveBrowserRelayKeyId(Buffer.from(rotatedKey, 'hex')),
+  }).toString();
+  const rotatedEnv = { ...env, MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: rotatedOld };
+  const rotatedOptions = relayOptions({ readToken: () => rotatedKey, connect });
+  await expect(rewriteChromeDevtoolsArgsForRelay('npx', AUTO_ARGS, rotatedEnv, rotatedOptions)).rejects.toMatchObject({
+    code: 'browser_protocol_minimum',
+  });
+  expect(connect).toHaveBeenCalledTimes(1);
+  await rewriteChromeDevtoolsArgsForRelay(
+    'npx',
+    AUTO_ARGS,
+    { ...rotatedEnv, MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'genuinely-separate-old-host' },
+    rotatedOptions
+  );
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(connect.mock.calls[1]?.[3]).toEqual({ version: 2 });
+});

@@ -5,10 +5,17 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { loadServerDefinitions, type ServerDefinition } from '../config.js';
 import { isKeepAliveServer } from '../lifecycle.js';
-import { effectiveDefinition, type ResolvedServerDefinition } from './connection-identity.js';
+import {
+  effectiveDefinition,
+  isExistingChromeDefinition,
+  type ResolvedServerDefinition,
+} from './connection-identity.js';
 import { secureDaemonDirectory } from './paths.js';
 import { assertLegacyDrained } from './migration.js';
-import type { ChromeDevtoolsRelayIdentityOptions } from '../chrome-devtools-relay.js';
+import {
+  CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION,
+  type ChromeDevtoolsRelayIdentityOptions,
+} from '../chrome-devtools-relay.js';
 import { isProcessRunning } from '../process-utils.js';
 import { getDaemonMetadataPath, getDaemonSocketPath } from './paths.js';
 import { DAEMON_PROTOCOL_VERSION, resolveProgressTiming } from './protocol.js';
@@ -74,6 +81,8 @@ interface ViewEpoch {
   registrationParams?: Promise<{
     definitions: ResolvedServerDefinition[];
     clientInfo?: { name: string; version: string };
+    relayIdentityVersion?: number;
+    relayGeneration?: string;
   }>;
   registration?: Promise<{ view: string; generation: string }>;
   active: number;
@@ -84,7 +93,7 @@ interface ViewEpoch {
 export class DaemonClient {
   private readonly socketPath: string;
   private readonly metadataPath: string;
-  private startingPromise: Promise<void> | null = null;
+  private startingPromise: Promise<StatusResult> | null = null;
 
   constructor(private readonly options: DaemonClientOptions) {
     const paths = resolveDaemonPaths(options.configPath);
@@ -93,8 +102,8 @@ export class DaemonClient {
   }
 
   async callTool(params: CallToolParams): Promise<unknown> {
-    const args = normalizeSupportedJson(params.args, 'args');
-    return this.invoke('callTool', { ...params, args }, params.timeoutMs);
+    const normalizedParams: CallToolParams = { ...params, args: normalizeSupportedJson(params.args, 'args') };
+    return this.invoke('callTool', normalizedParams, params.timeoutMs);
   }
 
   async listTools(params: ListToolsParams): Promise<unknown> {
@@ -179,13 +188,17 @@ export class DaemonClient {
     return this.invoke('getServerMetadata', params, params.timeoutMs);
   }
 
-  private async invoke<T = unknown>(method: DaemonRequestMethod, params: unknown, timeoutMs?: number): Promise<T> {
+  private async invoke<T = unknown>(
+    method: DaemonRequestMethod,
+    params: { readonly server: string },
+    timeoutMs?: number
+  ): Promise<T> {
     const epoch = (this.epoch ??= { definitions: this.definitions, clientInfo: this.clientInfo, active: 0 });
     // Retain before registration or authenticated RPC establishment can yield to a replacement/close.
     epoch.active++;
     try {
       epoch.registrationParams ??= (async () => {
-        await this.ensureDaemon(timeoutMs);
+        const daemon = await this.ensureDaemonStatus(timeoutMs);
         const definitions =
           epoch.definitions ??
           (await loadServerDefinitions({
@@ -197,12 +210,27 @@ export class DaemonClient {
             .filter(isKeepAliveServer)
             .map((definition) => effectiveDefinition(definition, process.env, 'view'))
         );
-        return { definitions: effective, clientInfo: epoch.clientInfo };
-      })();
-      const register = () =>
-        epoch.registrationParams!.then((registrationParams) =>
-          this.sendRequest<{ view: string; generation: string }>('registerView', registrationParams)
+        return {
+          definitions: effective,
+          clientInfo: epoch.clientInfo,
+          relayIdentityVersion: daemon.relayRuntimeIdentityVersion,
+          relayGeneration: daemon.generation,
+        };
+      })().catch((error) => {
+        void this.retire(epoch).catch(() => {});
+        throw error;
+      });
+      const { relayIdentityVersion, relayGeneration, ...registrationParams } = await epoch.registrationParams;
+      const needsRelayOwner = registrationParams.definitions.some(
+        (definition) => definition.name === params.server && isExistingChromeDefinition(definition)
+      );
+      if (needsRelayOwner && relayIdentityVersion !== CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION) {
+        void this.retire(epoch).catch(() => {});
+        throw new Error(
+          "The running MCPorter daemon does not support listener-bound relay authentication. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client."
         );
+      }
+      const register = () => this.sendRequest<{ view: string; generation: string }>('registerView', registrationParams);
       const registration = (epoch.registration ??= register());
       let handle: { view: string; generation: string };
       try {
@@ -211,6 +239,10 @@ export class DaemonClient {
         void this.retire(epoch).catch(() => {});
         throw error;
       }
+      if (needsRelayOwner && handle.generation !== relayGeneration)
+        throw Object.assign(new Error('Daemon generation changed before Chrome registration; request not replayed.'), {
+          code: 'daemon_generation_changed',
+        });
       try {
         return await this.sendRequest<T>(method, params, timeoutMs, handle);
       } catch (error) {
@@ -248,12 +280,16 @@ export class DaemonClient {
   }
 
   async ensureDaemon(timeoutMs?: number): Promise<void> {
+    await this.ensureDaemonStatus(timeoutMs);
+  }
+
+  private async ensureDaemonStatus(timeoutMs?: number): Promise<StatusResult> {
     await secureDaemonDirectory();
     await assertLegacyDrained();
-    const running = await this.readVerifiedStatus(timeoutMs);
-    if (running) {
-      this.requirePrecisionCapability(running);
-      return;
+    const current = await this.readVerifiedStatus(timeoutMs);
+    if (current) {
+      this.requirePrecisionCapability(current);
+      return current;
     }
     const previous = await readDaemonMetadata(this.metadataPath);
     if (previous && !isProcessRunning(previous.pid))
@@ -267,7 +303,7 @@ export class DaemonClient {
         metadataPath: this.metadataPath,
         socketPath: this.socketPath,
       });
-      await waitForDaemonReady(async (timeout) => {
+      return await waitForDaemonReady(async (timeout) => {
         const ready = await this.readVerifiedStatus(timeout);
         if (ready) this.requirePrecisionCapability(ready);
         return ready;
@@ -275,7 +311,7 @@ export class DaemonClient {
     })().finally(() => {
       this.startingPromise = null;
     });
-    await this.startingPromise;
+    return await this.startingPromise;
   }
 
   private async readVerifiedStatus(timeoutMs?: number): Promise<StatusResult | null> {

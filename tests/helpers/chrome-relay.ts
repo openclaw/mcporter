@@ -1,11 +1,11 @@
+import { privateFixtureDirectory } from './private-directory.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import type { ServerDefinition } from '../../src/config.js';
-import { createBrowserRelayProof } from '../../src/browser-relay-auth-v2.js';
+import { createBrowserRelayProof, deriveBrowserRelayKeyId } from '../../src/browser-relay-auth-v2.js';
 const STABLE_RELAY_TOKEN = 'a'.repeat(64);
 export async function createRelayFixture(): Promise<{
   directory: string;
@@ -14,7 +14,7 @@ export async function createRelayFixture(): Promise<{
   disconnectCdp(): Promise<void>;
   close(): Promise<void>;
 }> {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-runtime-relay-'));
+  const directory = await privateFixtureDirectory('mcporter-runtime-relay-');
   await fs.writeFile(path.join(directory, 'browser-extension-relay.secret'), STABLE_RELAY_TOKEN, { mode: 0o600 });
   const key = Buffer.from(STABLE_RELAY_TOKEN, 'hex');
   const states = new WeakMap<net.Socket, ReturnType<typeof createChallengeFields>>();
@@ -102,6 +102,23 @@ export async function createRelayFixture(): Promise<{
         OPENCLAW_OAUTH_DIR: directory,
         NODE_OPTIONS: '--trace-warnings',
         MCPORTER_CHROME_DEVTOOLS_RELAY_URL: `http://127.0.0.1:${relayPort}`,
+        MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'maintained-relay-fixture',
+        MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: JSON.stringify({
+          browserUrl: `http://127.0.0.1:${relayPort}`,
+          wsEndpoint: `ws://127.0.0.1:${relayPort}/cdp`,
+          auth: {
+            label: 'openclaw.browser-relay.auth',
+            version: 2,
+            keyId: deriveBrowserRelayKeyId(key),
+            challengeUrl: `http://127.0.0.1:${relayPort}/_openclaw/relay/auth/v2/challenge`,
+            completeUrl: `http://127.0.0.1:${relayPort}/_openclaw/relay/auth/v2/complete`,
+            role: 'cdp',
+            transport: 'connection',
+            method: 'SEQUENCE',
+            resource: '/json/version -> /cdp',
+            flow: 'cdp',
+          },
+        }),
       },
     },
     get activeConnections() {

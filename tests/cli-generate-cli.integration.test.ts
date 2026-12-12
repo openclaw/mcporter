@@ -11,6 +11,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import { ensureDistBuilt } from './helpers/dist.js';
 
 const CLI_ENTRY = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -286,7 +287,7 @@ describe('mcporter CLI integration', () => {
       return;
     }
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-cli-daemon-'));
-    const stateDir = await fs.mkdtemp('/tmp/mcporter-generated-daemon-');
+    const stateDir = await privateFixtureDirectory('mcporter-generated-daemon-');
     const serverPath = path.join(tempDir, 'daemon-server.mjs');
     const bundlePath = path.join(tempDir, 'daemon-cli.cjs');
     const daemonDir = path.join(stateDir, 'daemon-state');
@@ -377,7 +378,7 @@ await new Promise((resolve) => { transport.onclose = resolve; });
     } finally {
       await runGeneratedCli(CLI_ENTRY, ['daemon', 'stop'], cliEnv);
       await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-      await fs.rm(stateDir, { recursive: true, force: true }).catch(() => {});
+      await removePrivateFixtureDirectory(stateDir).catch(() => {});
     }
   }, 40_000);
 
