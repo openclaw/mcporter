@@ -225,7 +225,11 @@ async function createStdioClientContext(
       env: compat.env,
       redactDiagnostics: isBrokerDefinition(definition),
       lifetime: activeProxy?.signal,
-      prepareClose: activeProxy ? async () => void (await captureProcesses()) : undefined,
+      prepareClose: activeProxy
+        ? async () => {
+            await captureProcesses();
+          }
+        : undefined,
       cleanup:
         activeProxy || compat.close
           ? async () => {

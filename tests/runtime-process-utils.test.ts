@@ -1,7 +1,7 @@
-import type { ChildProcess } from 'node:child_process';
+import { ChildProcess } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const execFileMock = vi.fn();
+const execFileMock = vi.hoisted(() => vi.fn());
 
 vi.mock('node:child_process', async () => {
   const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
@@ -39,7 +39,7 @@ describe('runtime-process-utils Windows process tree', () => {
       } else {
         cb?.(new Error('unexpected command'));
       }
-      return { pid: 1 } as ChildProcess;
+      return Object.assign(new ChildProcess(), { pid: 1 });
     });
 
     const descendants = await __testHooks.listDescendantPids(rootPid);
@@ -52,8 +52,8 @@ describe('runtime-process-utils Windows process tree', () => {
     );
   });
 
-  it('parses ps output to enumerate descendants on POSIX hosts', async () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+  it.each(['linux', 'darwin', 'freebsd'])('parses separate pid and ppid columns from ps on %s', async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
     const { __testHooks } = await import('../src/runtime-process-utils.js');
     const rootPid = process.pid;
     const psOutput = [
@@ -70,12 +70,19 @@ describe('runtime-process-utils Windows process tree', () => {
       } else {
         cb?.(new Error('unexpected command'));
       }
-      return { pid: 1 } as ChildProcess;
+      return Object.assign(new ChildProcess(), { pid: 1 });
     });
 
     const descendants = await __testHooks.listDescendantPids(rootPid);
     expect(descendants).toEqual([rootPid + 1, rootPid + 2]);
-    expect(execFileMock).toHaveBeenCalledWith('ps', ['-eo', 'pid=,ppid='], expect.any(Object), expect.any(Function));
+    expect(execFileMock).toHaveBeenCalledWith(
+      'ps',
+      ['-A', '-o', 'pid=', '-o', 'ppid='],
+      expect.any(Object),
+      expect.any(Function)
+    );
+    const psArgs = execFileMock.mock.calls.find((call) => call[0] === 'ps')?.[1] as string[];
+    expect(psArgs.some((arg) => arg.includes(','))).toBe(false);
   });
 
   it.each([
@@ -98,7 +105,7 @@ describe('runtime-process-utils Windows process tree', () => {
     });
     execFileMock.mockImplementation((_command, _args, _options, callback) => {
       callback(null, platform === 'win32' ? '[]' : '', '');
-      return { pid: 1 } as ChildProcess;
+      return Object.assign(new ChildProcess(), { pid: 1 });
     });
     const close = vi.fn().mockResolvedValue(undefined);
     const transport = {
@@ -122,7 +129,7 @@ describe('runtime-process-utils Windows process tree', () => {
     });
     execFileMock.mockImplementation((_command, _args, _options, callback) => {
       callback(null, JSON.stringify([{ ProcessId: 42001, ParentProcessId: 42000 }]), '');
-      return { pid: 1 } as ChildProcess;
+      return Object.assign(new ChildProcess(), { pid: 1 });
     });
     const { __testHooks } = await import('../src/runtime-process-utils.js');
     await expect(__testHooks.listDescendantPids(42000)).resolves.toEqual([42001]);

@@ -55,9 +55,8 @@ interface DaemonMetadata {
   readonly oauthNoBrowser?: boolean;
 }
 
-export function resolveDaemonPaths(configPath: string): DaemonPaths {
+export function resolveDaemonPaths(_configPath: string): DaemonPaths {
   const key = 'user';
-  void configPath;
   return {
     key,
     socketPath: getDaemonSocketPath(key),

@@ -1,5 +1,4 @@
-import type { ChildProcess } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { ChildProcess } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isProcessRunning, waitForChildExit } from '../src/process-utils.js';
 
@@ -15,7 +14,7 @@ describe('process utilities', () => {
   });
 
   it('resolves child exit events and removes its listeners', async () => {
-    const child = new EventEmitter() as ChildProcess;
+    const child = new ChildProcess();
     Object.assign(child, { exitCode: null });
     const wait = waitForChildExit(child, 1_000);
 
@@ -29,7 +28,7 @@ describe('process utilities', () => {
 
   it('rejects when the child misses its deadline', async () => {
     vi.useFakeTimers();
-    const child = new EventEmitter() as ChildProcess;
+    const child = new ChildProcess();
     Object.assign(child, { exitCode: null });
     const wait = waitForChildExit(child, 100);
     const assertion = expect(wait).rejects.toThrow('Timed out waiting 100ms');

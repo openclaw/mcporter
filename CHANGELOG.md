@@ -2,6 +2,12 @@
 
 ## [0.18.1] - Unreleased
 
+- Preserve HTTP 401/403 access denials when legacy SSE fallback only reports an absent endpoint. Thanks @lx3133584 (#548).
+- Discover stdio descendants on FreeBSD with separate pid and ppid ps columns. Thanks @SebTardif (#546).
+- Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).
+- Share generic stdio connections across caller shell history changes while preserving explicit environment inputs. Thanks @machineyearningengineer (#536).
+- Update JOSE, Ora, Vite and lint/format tooling within the dependency cooldown policy.
+
 ## [0.18.0] - 2026-12-09
 
 **Highlights:** Support forwarded OAuth callbacks with an independent local listener, reject unsupported numeric precision before it can silently round identifiers, and fix a Windows process-cleanup race.

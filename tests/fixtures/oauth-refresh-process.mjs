@@ -4,7 +4,10 @@ import { buildOAuthPersistence, readCachedAccessToken } from '../../dist/oauth-p
 import { withRefreshLock } from '../../dist/oauth-refresh-lock.js';
 import { createOAuthSession } from '../../dist/oauth.js';
 import { connectWithAuth } from '../../dist/runtime/oauth.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+
+const fixtureClient = () =>
+  Object.assign(new Client({ name: 'oauth-refresh-fixture', version: '0' }), { connect: async () => {} });
 
 const action = process.argv[2];
 const endpoint = process.env.MCPORTER_TEST_OAUTH_ENDPOINT;
@@ -138,7 +141,7 @@ if (action === 'seed-legacy-directory') {
       authorizationPrompts += 1;
     },
   });
-  await connectWithAuth({ connect: async () => {} }, { close: async () => {} }, session, logger, {
+  await connectWithAuth(fixtureClient(), { close: async () => {} }, session, logger, {
     serverName: definition.name,
     serverUrl: endpoint,
     fetchFn: fetch,
@@ -170,7 +173,7 @@ if (action === 'seed-legacy-directory') {
   });
   let refreshUnavailable = false;
   try {
-    await connectWithAuth({ connect: async () => {} }, { close: async () => {} }, session, logger, {
+    await connectWithAuth(fixtureClient(), { close: async () => {} }, session, logger, {
       serverName: definition.name,
       serverUrl: endpoint,
       fetchFn: fetch,

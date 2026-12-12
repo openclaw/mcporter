@@ -26,6 +26,9 @@ const BROKER_ENV = new Set([
   'MCPORTER_NO_FORCE_EXIT',
 ]);
 
+// Shell bookkeeping does not describe the configured child; terminal routing still does.
+const CALLER_SHELL_ENV = new Set(['SHLVL', 'OLDPWD', '_']);
+
 export interface ResolvedServerDefinition extends ServerDefinition {
   /** Resolved explicit overrides, before adding inherited launch environment. */
   readonly configuredEnv?: Record<string, string>;
@@ -66,10 +69,12 @@ export async function effectiveDefinition(
           cwd: await fs.realpath(definition.command.cwd),
         }
       : { ...definition.command, url: new URL(definition.command.url) };
-  // Shell location and nesting describe the caller, not the configured child.
+  // Normalize shell bookkeeping, preserving explicit server inputs.
   if (command.kind === 'stdio') {
     if (!Object.hasOwn(configuredEnv, 'PWD')) env.PWD = command.cwd;
-    if (!Object.hasOwn(configuredEnv, 'SHLVL')) delete env.SHLVL;
+    for (const key of CALLER_SHELL_ENV) {
+      if (!Object.hasOwn(configuredEnv, key)) delete env[key];
+    }
   }
   return { ...definition, command, env, configuredEnv, ...(chrome ? { launchCommand } : {}) };
 }

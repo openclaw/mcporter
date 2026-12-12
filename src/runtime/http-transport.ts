@@ -265,7 +265,8 @@ async function attemptHttpClientContext(
         logger,
         options,
         wrapRecordTransport,
-        clientFactory
+        clientFactory,
+        primaryError
       ),
     };
   }
@@ -309,7 +310,8 @@ async function connectSseFallbackTransport(
   logger: Logger,
   options: CreateClientContextOptions,
   wrapRecordTransport: WrapRecordTransport,
-  clientFactory: HttpClientFactory
+  clientFactory: HttpClientFactory,
+  primaryError: unknown
 ): Promise<ClientContext> {
   const createSseTransport = () =>
     wrapRecordTransport(new SSEClientTransport(command.url, transportOptions), definition, options);
@@ -335,6 +337,8 @@ async function connectSseFallbackTransport(
       // Auth challenges from SSE (including ad-hoc HTTP discovery) stay authoritative.
       throw sseError;
     }
+    // An absent legacy endpoint must not hide the primary access denial (#547).
+    if (isUnauthorizedError(primaryError) && isLegacySseTransportMismatch(sseError)) throw primaryError;
     throw sseError;
   }
 }

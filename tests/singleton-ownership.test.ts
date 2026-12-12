@@ -134,6 +134,38 @@ describe('single-user connection and owner contracts', () => {
     expect(explicit.env?.SHLVL).toBe('2');
     expect(connectionIdentity(explicit)).not.toBe(connectionIdentity(direct));
   });
+  it('ignores inherited shell history while preserving explicit overrides and terminal routing', async () => {
+    const direct = await effectiveDefinition(generic(), {});
+    const caller = await effectiveDefinition(generic(), {
+      PWD: '/caller/a',
+      OLDPWD: '/caller/previous',
+      _: '/usr/local/bin/mcporter',
+    });
+    expect(connectionIdentity(caller)).toBe(connectionIdentity(direct));
+    expect(caller.env).not.toHaveProperty('OLDPWD');
+    expect(caller.env).not.toHaveProperty('_');
+    const explicit = await effectiveDefinition(
+      { ...generic(), env: { VALUE: 'one', OLDPWD: '/explicit/old', _: '/explicit/command' } },
+      { OLDPWD: '/caller/previous', _: '/caller/command' }
+    );
+    expect(explicit.env?.OLDPWD).toBe('/explicit/old');
+    expect(explicit.env?._).toBe('/explicit/command');
+    expect(connectionIdentity(explicit)).not.toBe(connectionIdentity(direct));
+    for (const key of [
+      'TERM_SESSION_ID',
+      'ITERM_SESSION_ID',
+      'TMUX_PANE',
+      'WEZTERM_PANE',
+      'KITTY_WINDOW_ID',
+      'WINDOWID',
+      'WT_SESSION',
+      'VSCODE_IPC_HOOK_CLI',
+    ]) {
+      const routed = await effectiveDefinition(generic(), { [key]: 'destination' });
+      expect(routed.env?.[key]).toBe('destination');
+      expect(connectionIdentity(routed)).not.toBe(connectionIdentity(direct));
+    }
+  });
   it('does not let plain Chrome launches reserve or disturb an existing-browser owner', () => {
     const saved = process.env.MCPORTER_DAEMON_DIR;
     process.env.MCPORTER_DAEMON_DIR = path.join(os.userInfo().homedir, '.mcporter');
