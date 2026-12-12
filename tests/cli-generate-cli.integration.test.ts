@@ -254,6 +254,12 @@ describe('mcporter CLI integration', () => {
     expect(helpOutput.stdout).toMatch(/Usage: .+ <command> \[options]/);
     expect(helpOutput.stdout).toContain('Context7 integration harness');
 
+    const emptyOutput = await runGeneratedCli(bundlePath, ['plain-text', '--value', ''], {
+      ...process.env,
+      MCPORTER_NO_FORCE_EXIT: '1',
+    });
+    expect(emptyOutput.stdout).toBe('\n');
+
     const plainOutput = await runGeneratedCli(bundlePath, ['plain-text', '--value', 'hello', '--output', 'json'], {
       ...process.env,
       MCPORTER_NO_FORCE_EXIT: '1',
