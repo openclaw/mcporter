@@ -240,9 +240,6 @@ function getCommand(raw: RawEntry, baseDir: string, home?: string): { command: s
 
 function isExistingCommandPath(value: string, baseDir: string, home?: string): boolean {
   const trimmed = value.trim();
-  if (!trimmed.includes(' ')) {
-    return false;
-  }
   if (!looksLikePath(trimmed)) {
     return false;
   }
@@ -311,12 +308,13 @@ function parseCommandString(value: string): string[] {
 
   for (const char of value.trim()) {
     if (escapeNext) {
-      current += char;
+      // Inside double quotes only `"`, `\` and `$` are escapable; other backslashes are literal (Windows paths).
+      current += inDoubleQuote && !'"\\$'.includes(char) ? `\\${char}` : char;
       escapeNext = false;
       continue;
     }
 
-    if (char === '\\') {
+    if (char === '\\' && !inSingleQuote) {
       escapeNext = true;
       continue;
     }

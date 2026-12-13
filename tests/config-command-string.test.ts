@@ -163,6 +163,43 @@ describe('command string parsing', () => {
     });
   });
 
+  it.each([
+    {
+      command: String.raw`"C:\Program Files\app\server.exe" "two words"`,
+      expected: { command: String.raw`C:\Program Files\app\server.exe`, args: ['two words'] },
+    },
+    {
+      command: String.raw`node "C:\srv\index.js" '\\host\share'`,
+      expected: { command: 'node', args: [String.raw`C:\srv\index.js`, String.raw`\\host\share`] },
+    },
+    {
+      command: String.raw`node "say \"hi\"" "a\\b" "\$HOME" plain\ value`,
+      expected: { command: 'node', args: ['say "hi"', String.raw`a\b`, '$HOME', 'plain value'] },
+    },
+  ])('keeps literal backslashes inside quotes in $command', async ({ command, expected }) => {
+    tmpDir = await fs.mkdtemp(TMP_PREFIX);
+    const configPath = path.join(tmpDir, 'mcporter.json');
+    await fs.writeFile(configPath, JSON.stringify({ imports: [], mcpServers: { echo: { command } } }));
+
+    const servers = await loadServerDefinitions({ configPath, rootDir: tmpDir });
+
+    expect(servers[0]?.command).toMatchObject({ kind: 'stdio', ...expected });
+  });
+
+  // On Windows the separators are the backslashes under test; elsewhere a backslash is a legal filename character.
+  it('keeps an existing executable path without spaces as written', async () => {
+    tmpDir = await fs.mkdtemp(TMP_PREFIX);
+    const executable =
+      process.platform === 'win32' ? path.join(tmpDir, 'server.exe') : path.join(tmpDir, 'bin\\server');
+    await fs.writeFile(executable, '');
+    const configPath = path.join(tmpDir, 'mcporter.json');
+    await fs.writeFile(configPath, JSON.stringify({ imports: [], mcpServers: { local: { command: executable } } }));
+
+    const servers = await loadServerDefinitions({ configPath, rootDir: tmpDir });
+
+    expect(servers[0]?.command).toMatchObject({ kind: 'stdio', command: executable, args: [] });
+  });
+
   it('rejects an empty quoted executable instead of promoting an argument', async () => {
     tmpDir = await fs.mkdtemp(TMP_PREFIX);
     const configPath = path.join(tmpDir, 'mcporter.json');

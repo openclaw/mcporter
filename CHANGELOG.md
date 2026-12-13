@@ -2,6 +2,7 @@
 
 ## [0.18.1] - Unreleased
 
+- Keep literal backslashes in quoted config `command` strings, so quoted Windows paths are no longer mangled, and use an existing executable path without spaces as written.
 - Preserve HTTP 401/403 access denials when legacy SSE fallback only reports an absent endpoint. Thanks @lx3133584 (#548).
 - Discover stdio descendants on FreeBSD with separate pid and ppid ps columns. Thanks @SebTardif (#546).
 - Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).
