@@ -167,6 +167,16 @@ describe('mcporter CLI integration', () => {
       })
     );
     server.registerTool(
+      'empty_markdown',
+      { description: 'Returns an empty Markdown resource and nonempty plain text' },
+      async () => ({
+        content: [
+          { type: 'resource', resource: { uri: 'fixture://empty-markdown', mimeType: 'text/markdown', text: '' } },
+          { type: 'text', text: 'plain fallback' },
+        ],
+      })
+    );
+    server.registerTool(
       'always_error',
       {
         title: 'Always Error',
@@ -259,6 +269,18 @@ describe('mcporter CLI integration', () => {
       MCPORTER_NO_FORCE_EXIT: '1',
     });
     expect(emptyOutput.stdout).toBe('\n');
+
+    const markdownOutput = await runGeneratedCli(bundlePath, ['empty-markdown', '--output', 'markdown'], {
+      ...process.env,
+      MCPORTER_NO_FORCE_EXIT: '1',
+    });
+    expect(markdownOutput.stdout).toBe('\n');
+
+    const missingMarkdownOutput = await runGeneratedCli(bundlePath, ['plain-text', '--output', 'markdown'], {
+      ...process.env,
+      MCPORTER_NO_FORCE_EXIT: '1',
+    });
+    expect(missingMarkdownOutput.stdout).toBe('plain\n');
 
     const plainOutput = await runGeneratedCli(bundlePath, ['plain-text', '--value', 'hello', '--output', 'json'], {
       ...process.env,
