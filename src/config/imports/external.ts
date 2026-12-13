@@ -20,7 +20,8 @@ export async function readExternalEntries(
     return null;
   }
 
-  const buffer = await fs.readFile(filePath, 'utf8');
+  // Windows editors may save a UTF-8 BOM; the TOML parser rejects it as an unknown character.
+  const buffer = (await fs.readFile(filePath, 'utf8')).replace(/^\uFEFF/, '');
   if (!buffer.trim()) {
     return new Map<string, RawEntry>();
   }

@@ -322,7 +322,8 @@ function handleJsonArgsFlag(context: FlagHandlerContext): number {
 
 function consumeJsonArgsFlag(context: FlagHandlerContext, flagName: string, missingValueMessage: string): number {
   const rawFlagValue = consumeFlagValue(context.args, context.index, flagName, missingValueMessage);
-  const raw = rawFlagValue === '-' ? fs.readFileSync(0, 'utf8') : rawFlagValue;
+  // A file piped in from Windows may start with a UTF-8 BOM, which JSON.parse rejects.
+  const raw = rawFlagValue === '-' ? fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '') : rawFlagValue;
   let decoded: unknown;
   try {
     decoded = parseJsonWithPrecision(raw);

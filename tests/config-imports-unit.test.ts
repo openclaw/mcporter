@@ -69,6 +69,15 @@ describe('config import helpers', () => {
     expect(testEntry?.headers?.Authorization).toBe('Bearer abc');
   });
 
+  // Codex config.toml saved by a Windows editor with a UTF-8 BOM was silently imported as empty.
+  it('parses Codex-style TOML configs that start with a UTF-8 BOM', async () => {
+    await fs.mkdir(TEMP_DIR, { recursive: true });
+    const tomlPath = path.join(TEMP_DIR, 'codex-bom.toml');
+    await fs.writeFile(tomlPath, '\uFEFF[mcp_servers.test]\r\nbaseUrl = "https://codex.local/mcp"\r\n', 'utf8');
+    const entries = await readExternalEntries(tomlPath);
+    expect(entries?.get('test')?.baseUrl).toBe('https://codex.local/mcp');
+  });
+
   it('treats empty JSON import files as having no entries', async () => {
     await fs.mkdir(TEMP_DIR, { recursive: true });
     const jsonPath = path.join(TEMP_DIR, 'claude.json');
