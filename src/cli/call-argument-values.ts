@@ -120,7 +120,7 @@ function warnMissingNamedArgumentValue(key: string): void {
     key === 'command' ? `Example: mcporter call iterm-mcp.write_to_terminal --args '{"command":"echo hi"}'` : undefined;
   const lines = [
     `[mcporter] Argument '${key}' was provided without a value.`,
-    `Wrap the entire key/value pair in quotes (e.g., 'command: "echo hi"') or use --args with JSON.`,
+    `Wrap the entire key/value pair in quotes (e.g., 'command: echo hi') or use --args with JSON.`,
   ];
   if (hint) {
     lines.push(hint);
