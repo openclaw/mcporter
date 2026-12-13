@@ -223,7 +223,7 @@ function getCommand(raw: RawEntry, baseDir: string, home?: string): { command: s
       return { command: commandValue, args };
     }
     if (isExistingCommandPath(commandValue, baseDir, home)) {
-      return { command: commandValue, args: [] };
+      return { command: commandValue.trim(), args: [] };
     }
     const tokens = parseCommandString(commandValue);
     if (tokens.length === 0) {

@@ -200,6 +200,19 @@ describe('command string parsing', () => {
     expect(servers[0]?.command).toMatchObject({ kind: 'stdio', command: executable, args: [] });
   });
 
+  it('trims padding around an existing executable path', async () => {
+    tmpDir = await fs.mkdtemp(TMP_PREFIX);
+    const executable = path.join(tmpDir, 'server.exe');
+    await fs.writeFile(executable, '');
+    const configPath = path.join(tmpDir, 'mcporter.json');
+    const command = `  ${executable} `;
+    await fs.writeFile(configPath, JSON.stringify({ imports: [], mcpServers: { local: { command } } }));
+
+    const servers = await loadServerDefinitions({ configPath, rootDir: tmpDir });
+
+    expect(servers[0]?.command).toMatchObject({ kind: 'stdio', command: executable, args: [] });
+  });
+
   it('rejects an empty quoted executable instead of promoting an argument', async () => {
     tmpDir = await fs.mkdtemp(TMP_PREFIX);
     const configPath = path.join(tmpDir, 'mcporter.json');
