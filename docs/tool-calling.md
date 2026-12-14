@@ -18,7 +18,7 @@ mcporter firecrawl.scrape 'url: https://example.com'
 
 - Dotted tokens (`server.tool`) automatically run the `call` command.
 - Trailing arguments can use `key=value`, `key:value`, or `key: value` formats; multi-word values need normal shell quoting.
-- Quotes inside a `key=value` / `key: value` token are part of the value (`'url: "x"'` sends `"x"` with the quotes); quote the whole token for the shell instead. In the function-call form below and in JSON values (`--args`), quotes are syntax.
+- For a plain string value, quotes inside a `key=value` / `key: value` token are part of the value (`'url: "x"'` sends `"x"` with the quotes); quote the whole token for the shell instead. For an object- or array-valued argument, an inline JSON value (`'filter={"query":"x"}'`) is parsed, so its quotes are syntax, as they are in the function-call form below and in `--args` JSON.
 - `server=value` / `tool=value` behave like their flag counterparts if you need to override the selector.
 
 ## 2. Explicit `call` + Flags
