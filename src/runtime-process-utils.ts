@@ -83,15 +83,15 @@ async function ensureProcessTreeTerminated(
     return;
   }
 
-  await sendSignalToTargets(targets, 'SIGTERM');
+  const termDenied = sendSignalToTargets(targets, 'SIGTERM');
   targets = uniquePids([...targets, ...(await collectProcessTreePids(rootPid))]);
-  if (await waitForTreeExit(targets, 700)) {
+  if (await waitForTreeExit(targets, 700, termDenied)) {
     return;
   }
 
   targets = uniquePids([...targets, ...(await collectProcessTreePids(rootPid))]);
-  await sendSignalToTargets(targets, 'SIGKILL');
-  if (await waitForTreeExit(targets, 500)) {
+  const killDenied = sendSignalToTargets(targets, 'SIGKILL');
+  if (await waitForTreeExit(targets, 500, killDenied)) {
     return;
   }
 
@@ -118,34 +118,25 @@ function destroyTransportStreams(transport: Transport): void {
   }
 }
 
-async function sendSignalToTargets(pids: number[], signal: NodeJS.Signals): Promise<void> {
-  const seen = new Set<number>();
-  for (const pid of pids) {
-    if (seen.has(pid)) {
-      continue;
-    }
-    seen.add(pid);
-    sendSignal(pid, signal);
-  }
+function processErrorCode(error: unknown): unknown {
+  return typeof error === 'object' && error && 'code' in error ? error.code : undefined;
 }
 
-function sendSignal(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(pid, signal);
-  } catch (error) {
-    if (typeof error === 'object' && error && 'code' in error && (error as { code?: string }).code === 'ESRCH') {
-      return;
+function sendSignalToTargets(pids: number[], signal: NodeJS.Signals): Map<number, unknown> {
+  const denied = new Map<number, unknown>();
+  for (const pid of pids) {
+    try {
+      process.kill(pid, signal);
+    } catch (error) {
+      const code = processErrorCode(error);
+      if (code === 'ESRCH') continue;
+      if (process.platform !== 'win32' || code !== 'EPERM') throw error;
+      // Windows can deny termination while a process is exiting. Keep the original
+      // denial until the existing grace period confirms that this PID is gone.
+      denied.set(pid, error);
     }
-    if (process.platform === 'win32' && (error as NodeJS.ErrnoException)?.code === 'EPERM') {
-      // Windows can deny termination while the process is already exiting.
-      try {
-        process.kill(pid, 0);
-      } catch (probeError) {
-        if ((probeError as NodeJS.ErrnoException)?.code === 'ESRCH') return;
-      }
-    }
-    throw error;
   }
+  return denied;
 }
 
 async function listDescendantPids(rootPid: number): Promise<number[]> {
@@ -258,13 +249,30 @@ export const __testHooks = {
   listDescendantPids,
 };
 
-async function waitForTreeExit(pids: number[], durationMs: number): Promise<boolean> {
+async function waitForTreeExit(
+  pids: number[],
+  durationMs: number,
+  denied?: ReadonlyMap<number, unknown>
+): Promise<boolean> {
   const deadline = Date.now() + durationMs;
+  const pending = new Set(pids);
   while (true) {
-    if (pids.every((pid) => !isProcessAlive(pid))) {
-      return true;
+    for (const pid of pending) {
+      if (!denied?.has(pid)) {
+        if (!isProcessAlive(pid)) pending.delete(pid);
+        continue;
+      }
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        if (processErrorCode(error) === 'ESRCH') pending.delete(pid);
+      }
     }
+    if (pending.size === 0) return true;
     if (Date.now() >= deadline) {
+      for (const pid of pending) {
+        if (denied?.has(pid)) throw denied.get(pid);
+      }
       return false;
     }
     const remaining = Math.max(10, Math.min(100, deadline - Date.now()));
