@@ -2,6 +2,7 @@
 
 ## [0.18.1] - Unreleased
 
+- Confirm Windows stdio process exit during the existing shutdown grace period, while preserving permission errors for processes that remain alive.
 - Preserve HTTP 401/403 access denials when legacy SSE fallback only reports an absent endpoint. Thanks @lx3133584 (#548).
 - Discover stdio descendants on FreeBSD with separate pid and ppid ps columns. Thanks @SebTardif (#546).
 - Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).

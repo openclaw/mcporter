@@ -86,42 +86,57 @@ describe('runtime-process-utils Windows process tree', () => {
   });
 
   it.each([
-    { platform: 'win32', exited: true, succeeds: true },
-    { platform: 'win32', exited: false, succeeds: false },
-    { platform: 'linux', exited: true, succeeds: false },
-  ])('handles an EPERM exit race on $platform with exited=$exited', async ({ platform, exited, succeeds }) => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
-    const { closeTransportAndWait } = await import('../src/runtime-process-utils.js');
-    const rootPid = 42000;
-    let signalAttempted = false;
-    const permissionError = Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
-    const kill = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
-      if (signal === 0) {
-        if (signalAttempted && exited) throw Object.assign(new Error('gone'), { code: 'ESRCH' });
-        return true;
-      }
-      signalAttempted = true;
-      throw permissionError;
-    });
-    execFileMock.mockImplementation((_command, _args, _options, callback) => {
-      callback(null, platform === 'win32' ? '[]' : '', '');
-      return Object.assign(new ChildProcess(), { pid: 1 });
-    });
-    const close = vi.fn().mockResolvedValue(undefined);
-    const transport = {
-      close,
-      start: vi.fn().mockResolvedValue(undefined),
-      send: vi.fn().mockResolvedValue(undefined),
-    };
-    const result = closeTransportAndWait({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }, transport, {
-      processTree: { pid: rootPid, targets: [rootPid] },
-      requireRetirement: true,
-    });
-    if (succeeds) await expect(result).resolves.toBeUndefined();
-    else await expect(result).rejects.toBe(permissionError);
-    expect(close).toHaveBeenCalledOnce();
-    expect(kill).toHaveBeenCalledWith(rootPid, 'SIGTERM');
-  });
+    { platform: 'win32', deniedAt: 'SIGTERM', outcome: 'exited', succeeds: true },
+    { platform: 'win32', deniedAt: 'SIGTERM', outcome: 'exiting', succeeds: true },
+    { platform: 'win32', deniedAt: 'SIGKILL', outcome: 'exiting', succeeds: true },
+    { platform: 'win32', deniedAt: 'SIGTERM', outcome: 'alive', succeeds: false },
+    { platform: 'win32', deniedAt: 'SIGTERM', outcome: 'denied', succeeds: false },
+    { platform: 'linux', deniedAt: 'SIGTERM', outcome: 'exited', succeeds: false },
+  ])(
+    'handles a $deniedAt EPERM on $platform when the process is $outcome',
+    async ({ platform, deniedAt, outcome, succeeds }) => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
+      const { closeTransportAndWait } = await import('../src/runtime-process-utils.js');
+      const rootPid = 42000;
+      let signalAttempted = false;
+      let probesAfterSignal = 0;
+      const permissionError = Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+      const kill = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+        if (signal === 0) {
+          if (!signalAttempted) return true;
+          probesAfterSignal += 1;
+          if (outcome === 'denied') throw Object.assign(new Error('probe denied'), { code: 'EPERM' });
+          if (outcome === 'exited' || (outcome === 'exiting' && probesAfterSignal > 1)) {
+            throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+          }
+          return true;
+        }
+        if (signal !== deniedAt) return true;
+        signalAttempted = true;
+        throw permissionError;
+      });
+      execFileMock.mockImplementation((_command, _args, _options, callback) => {
+        callback(null, platform === 'win32' ? '[]' : '', '');
+        return Object.assign(new ChildProcess(), { pid: 1 });
+      });
+      const close = vi.fn().mockResolvedValue(undefined);
+      const transport = {
+        close,
+        start: vi.fn().mockResolvedValue(undefined),
+        send: vi.fn().mockResolvedValue(undefined),
+      };
+      const result = closeTransportAndWait({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }, transport, {
+        processTree: { pid: rootPid, targets: [rootPid] },
+        requireRetirement: true,
+      });
+      if (succeeds) await expect(result).resolves.toBeUndefined();
+      else await expect(result).rejects.toBe(permissionError);
+      expect(close).toHaveBeenCalledOnce();
+      expect(kill).toHaveBeenCalledWith(rootPid, 'SIGTERM');
+      if (deniedAt === 'SIGTERM') expect(kill).not.toHaveBeenCalledWith(rootPid, 'SIGKILL');
+      else expect(kill).toHaveBeenCalledWith(rootPid, 'SIGKILL');
+    }
+  );
 
   it('does not treat an access-denied liveness probe as proof of exit', async () => {
     vi.spyOn(process, 'kill').mockImplementation(() => {
