@@ -1,4 +1,5 @@
 import { analyzeConnectionError, type ConnectionIssue } from './error-classifier.js';
+import { normalizeSupportedJson, parseJsonWithPrecision, UnsupportedNumericPrecisionError } from './json-precision.js';
 
 export interface ImageContent {
   data: string;
@@ -25,7 +26,7 @@ interface CollectedCallContent {
   structuredContent: unknown;
   textEntries: string[];
   markdownEntries: string[];
-  jsonCandidates: unknown[];
+  jsonCandidates: Array<() => unknown>;
   images: ImageContent[];
 }
 
@@ -44,7 +45,7 @@ function collectEnvelopeFields(raw: unknown, envelope: ExtractedEnvelope, depth:
   if (!content && 'content' in obj && Array.isArray(obj.content)) {
     content = obj.content as unknown[];
   }
-  if (structuredContent === null && 'structuredContent' in obj) {
+  if (structuredContent === null && 'structuredContent' in obj && typeof obj.structuredContent !== 'function') {
     structuredContent = obj.structuredContent;
   }
 
@@ -79,7 +80,7 @@ function collectCallContent(raw: unknown): CollectedCallContent {
   const envelope = extractEnvelope(raw);
   const textEntries: string[] = [];
   const markdownEntries: string[] = [];
-  const jsonCandidates: unknown[] = [];
+  const jsonCandidates: Array<() => unknown> = [];
   const images: ImageContent[] = [];
   const rawContents =
     raw && typeof raw === 'object' && Array.isArray((raw as { contents?: unknown }).contents)
@@ -104,10 +105,7 @@ function collectCallContent(raw: unknown): CollectedCallContent {
 
   for (const entry of envelope.content) {
     if (typeof entry === 'string') {
-      const parsed = tryParseJson(entry);
-      if (parsed !== undefined) {
-        jsonCandidates.push(parsed);
-      }
+      jsonCandidates.push(() => tryParseJson(entry));
       continue;
     }
     if (!entry || typeof entry !== 'object' || !('type' in entry)) {
@@ -116,10 +114,7 @@ function collectCallContent(raw: unknown): CollectedCallContent {
 
     const typedEntry = entry as Record<string, unknown>;
     if (typedEntry.type === 'json') {
-      const parsed = tryParseJson(entry);
-      if (parsed !== undefined) {
-        jsonCandidates.push(parsed);
-      }
+      jsonCandidates.push(() => tryParseJson(entry));
       continue;
     }
     if (typedEntry.type === 'image') {
@@ -147,10 +142,7 @@ function collectCallContent(raw: unknown): CollectedCallContent {
     if (typedEntry.type === 'markdown') {
       markdownEntries.push(text);
     }
-    const parsed = tryParseJson(text);
-    if (parsed !== undefined) {
-      jsonCandidates.push(parsed);
-    }
+    jsonCandidates.push(() => tryParseJson(text));
   }
 
   return {
@@ -167,7 +159,7 @@ function collectResourcePayload(
   resource: unknown,
   textEntries: string[],
   markdownEntries: string[],
-  jsonCandidates: unknown[]
+  jsonCandidates: Array<() => unknown>
 ): void {
   if (!resource || typeof resource !== 'object') {
     return;
@@ -180,10 +172,8 @@ function collectResourcePayload(
     if (mimeType.toLowerCase().includes('markdown')) {
       markdownEntries.push(record.text);
     }
-    const parsed = tryParseJson(record.text);
-    if (parsed !== undefined) {
-      jsonCandidates.push(parsed);
-    }
+    const text = record.text;
+    jsonCandidates.push(() => tryParseJson(text));
   } else if (typeof record.blob === 'string') {
     textEntries.push(`[Binary resource: ${uri}]`);
   }
@@ -214,14 +204,15 @@ function unwrapJsonEnvelope(record: Record<string, unknown>, fallback: unknown):
 }
 
 function parseStructuredContent(value: unknown): unknown {
-  if (value === undefined || value === null) {
+  if (value === undefined || value === null || typeof value === 'function' || typeof value === 'symbol') {
     return undefined;
   }
-  if (typeof value === 'string') {
-    return tryParseJson(value);
+  value = normalizeSupportedJson(value);
+  if (typeof value === 'string' && /^[[{]/.test(value.trim())) {
+    return tryParseJson(value) ?? value;
   }
   if (typeof value !== 'object') {
-    return undefined;
+    return value;
   }
 
   const unwrapped = unwrapJsonEnvelope(value as Record<string, unknown>, value);
@@ -236,13 +227,14 @@ function tryParseJson(value: unknown): unknown {
   if (typeof value === 'object') {
     const unwrapped = unwrapJsonEnvelope(value as Record<string, unknown>, value);
     if (unwrapped !== undefined) {
-      return unwrapped;
+      return normalizeSupportedJson(unwrapped);
     }
   }
   if (typeof value === 'string') {
     try {
-      return JSON.parse(value);
-    } catch {
+      return parseJsonWithPrecision(value);
+    } catch (error) {
+      if (error instanceof UnsupportedNumericPrecisionError) throw error;
       return undefined;
     }
   }
@@ -294,11 +286,14 @@ export function createCallResult<T = unknown>(raw: T): CallResult<T> {
       if (parsedStructured !== undefined) {
         return parsedStructured as J;
       }
-      if (collected.jsonCandidates.length === 1) {
-        return collected.jsonCandidates[0] as J;
+      const jsonCandidates = collected.jsonCandidates
+        .map((candidate) => candidate())
+        .filter((value) => value !== undefined);
+      if (jsonCandidates.length === 1) {
+        return jsonCandidates[0] as J;
       }
-      if (collected.jsonCandidates.length > 1) {
-        return collected.jsonCandidates as J;
+      if (jsonCandidates.length > 1) {
+        return jsonCandidates as J;
       }
       if (typeof raw === 'string') {
         const parsedRaw = tryParseJson(raw);

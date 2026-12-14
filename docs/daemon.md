@@ -12,7 +12,7 @@ Clients resolve their own configuration and imports, then register an immutable 
 
 Equivalent definitions share a connection independently of their aliases, descriptions, source filenames, and tool filters. Effective executable, ordered arguments, cwd, environment, protocol/client identity, HTTP options, and credential ownership remain part of connection identity. HTTP/authenticated aliases retain separate credential identities. Explicit environment values override inherited values before identity is computed. Environment maps travel with transport setup rather than being installed into the host's shared process environment. OAuth vaults, legacy caches, refresh locks, browser suppression, and timeouts are scoped to each connection's async context.
 
-For generic stdio, inherited `PWD` is set to the actual child cwd and inherited shell nesting (`SHLVL`) is omitted; changing only the caller's directory or adding a shell launcher does not split a fixed launch context. Explicitly configured `PWD` or `SHLVL`, other environment values, executable/arguments and actual child cwd remain meaningful. HTTP aliases are a conservative exception to alias-independent pooling: each alias remains its existing credential owner, even when OAuth is inferred later and the URL/headers match. Such aliases use separate MCP sessions.
+For generic stdio, inherited `PWD` is set to the actual child cwd and inherited shell bookkeeping (`SHLVL`, `OLDPWD`, `_`) is omitted; changing only the caller's directory, shell nesting or previous command does not split a fixed launch context. Explicitly configured values for those keys, terminal/editor routing variables (including `VSCODE_IPC_HOOK_CLI` and `WEZTERM_PANE`), other environment values, executable/arguments and actual child cwd remain meaningful. HTTP aliases are a conservative exception to alias-independent pooling: each alias remains its existing credential owner, even when OAuth is inferred later and the URL/headers match. Such aliases use separate MCP sessions.
 
 ## Commands and status
 
@@ -60,6 +60,7 @@ Supported auto-connect commands use the relay implementation. Under shared owner
 A healthy retained connection avoids reattachment between ordinary invocations. A crash, deliberate restart, migration, or explicit recovery can still require another browser permission prompt.
 
 Background process-tree queries run without opening a Windows console window during stdio server cleanup.
+Windows termination errors are ignored only when a follow-up probe confirms the process has exited; permission errors on live processes remain visible.
 
 Windows directory verification reads ownership and access rules without requiring the audit-security privilege or an elevated shell. Existing owner, protected-DACL, access-rule, and reparse-point checks still apply.
 
@@ -67,9 +68,11 @@ Windows directory verification reads ownership and access rules without requirin
 
 Older per-config daemons are an incompatible live ownership contract. The candidate scans known daemon directories for legacy metadata and probes live owners. A live or unverified legacy process blocks startup. The candidate does not silently kill a process, fall back to the legacy protocol, or claim to transfer a stdio/CDP connection.
 
+A running PID can belong to an unrelated process that reused it after a legacy host died. The scan ignores such a record, leaving it in place as it does a record whose PID has exited, only when the legacy endpoint was abandoned and the process now holding the PID started more than one minute after the record's `startedAt`, which legacy hosts write after they start. On POSIX, abandoned means the path still holds the current user's socket file, which refuses connections, as after a crash or reboot; on Windows, the pipe is gone. A missing POSIX socket file, any listener, an unobservable start time or a missing `startedAt` keeps the record blocking, because an orderly legacy shutdown removes its socket before it has retired its transports. The comparison uses wall-clock timestamps, so the drain steps below still apply.
+
 1. Upgrade **all** invoking clients and generated bundles. Old binaries cannot honor the new ownership lock.
 2. Stop admitting old work and wait for legacy calls to complete.
-3. Inspect `mcporter daemon migrate`; output reports live legacy PIDs and whether their socket identity was verified. Inspection does not change directory permissions or create missing directories. An empty result means no live legacy owners were found; directory migration may still be required.
+3. Inspect `mcporter daemon migrate`; output reports live legacy PIDs and whether their socket identity was verified. Records ignored because their PID was reused are named on stderr; stdout stays the JSON list. Inspection does not change directory permissions or create missing directories. An empty result means no live legacy owners were found; directory migration may still be required.
 4. After independently confirming the drain, run:
 
    ```sh

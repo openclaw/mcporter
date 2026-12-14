@@ -6,3 +6,4 @@
 - Live DeepWiki tests are opt-in: `MCP_LIVE_TESTS=1 pnpm exec vitest run tests/live/deepwiki-live.test.ts`.
 - Read `VISION.md` before broad triage or product decisions.
 - Prefer focused regression tests and verifiable fixes. Ask before new features, dependencies, build-tool changes, broad API/config changes, or architecture shifts.
+- PR descriptions and evidence must never include credentials or private MCP server data. Keep material risks and required user actions visible rather than hiding them in `<details>`.

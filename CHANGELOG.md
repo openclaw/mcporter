@@ -1,12 +1,42 @@
 # mcporter Changelog
 
-## [0.17.2] - Unreleased
+## [0.18.1] - Unreleased
+
+- Preserve HTTP 401/403 access denials when legacy SSE fallback only reports an absent endpoint. Thanks @lx3133584 (#548).
+- Discover stdio descendants on FreeBSD with separate pid and ppid ps columns. Thanks @SebTardif (#546).
+- Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).
+- Share generic stdio connections across caller shell history changes while preserving explicit environment inputs. Thanks @machineyearningengineer (#536).
+- Update JOSE, Ora, Vite and lint/format tooling within the dependency cooldown policy.
+
+## [0.18.0] - 2026-12-09
+
+**Highlights:** Support forwarded OAuth callbacks with an independent local listener, reject unsupported numeric precision before it can silently round identifiers, and fix a Windows process-cleanup race.
+
+- Allow OAuth callbacks to listen on an independent local address with `oauthCallbackListen`, preserving the exact forwarded redirect URI and existing state/PKCE checks. Thanks @simonepri (#502).
+- Reject unsupported numeric precision before MCP response/schema decoding and JSON output instead of silently rounding identifiers; preserve exact string IDs and opaque text. Thanks @pawpawya (#515).
+- Recheck Windows process exit after a termination `EPERM` race and retain live-process permission failures during transport cleanup.
+- Add a Mobilebox example: start a cloud Android phone, act on its screen and delete it over hosted HTTP MCP with an API key. Thanks @Musti7even (#526).
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.18.0), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.18.0.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/48368913059), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/48362386006), and [native assets](https://github.com/openclaw/mcporter/actions/runs/48367835019). npm integrity: `sha512-Cvn2qHzFw5+5kVLOEzC1u6z08FzPl6x8WTQzsUSExNT7LddAArQEBZmXTrUDJD82Fme8811PTic7+SFPLhvc5A==`.
+
+## [0.17.2] - 2026-12-05
+
+**Highlights:** Preserve MCP argument types and reuse OAuth credentials, recover rejected daemon transports, and patch Windows command injection and development dependency denial-of-service vulnerabilities.
 
 - Preserve schema-allowed argument types across composed schemas and string/numeric literal alternatives. Thanks @HengYangDS (#508).
+- Reuse cached OAuth tokens issued without an expiry until the server rejects them, avoiding repeated browser authorization. Thanks @JYunth (#521).
 - Reconnect a daemon transport on the next call after an HTTP rejection without replaying the failed request, and include its HTTP status. Thanks @zm2231 (#510).
+- Patch cross-spawn command and argument injection vulnerabilities on Windows, including the bundled MCP client runtime.
+- Ignore abandoned legacy daemon records only when process start and unchanged endpoint evidence establish PID reuse, without deleting files or signalling processes. Thanks @vitalijssilins (#529, #528).
+- Patch the development Glob and minimatch denial-of-service advisories and refresh compatible runtime, bundler, type, and test dependencies while retaining Node 24 support and the 48-hour cooldown.
+- Preserve separator semantics in single-token `key: value` arguments without trimming explicit string values. Thanks @JYunth (#520).
 - Keep the protected-resource identifier verbatim during silent OAuth refresh so origin-only resources match their authorization grant. Thanks @zm2231 (#511).
 - Name missing or non-executable generated artifacts without internal spawn stacks, and list config doctor and daemon migrate in top-level help. Thanks @KrasimirKralev (#517, #509).
+- Align call and resource help descriptions, and send opt-in hang diagnostics to stderr at the default log level. Thanks @KrasimirKralev (#523, #524).
+- Preserve fenced code, nested content, and explicit line breaks inside documentation lists. Thanks @uc4w6c (#527).
 - Document numeric precision limits and the exact string-ID workaround for JSON output (#515).
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.17.2), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.17.2.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/47564052550), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/47562477411), and [native assets](https://github.com/openclaw/mcporter/actions/runs/47563456733). npm integrity: `sha512-/WJX5bKyvrW1PEdy58dUyBBCkG7zISUdiUWBEclBxavC34R88G8omtTPLPCxSmm40mccnIvHdUKWITd1HYCtJA==`.
 
 ## [0.17.1] - 2026-11-15
 

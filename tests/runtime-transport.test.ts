@@ -60,6 +60,12 @@ const logger = createLogger();
 const STDIO_NEGOTIATION_FIXTURE = fileURLToPath(new URL('./servers/stdio-negotiation.mjs', import.meta.url));
 const AUTO_CONNECT_ARGS = ['-y', 'chrome-devtools-mcp@latest', '--autoConnect'];
 
+// The SDK's SseError requires an ErrorEvent in its type signature; the selection
+// logic only reads its numeric `code`, so model it with a code-bearing Error.
+function sseStatusError(status: number, message?: string): Error {
+  return Object.assign(new Error(message ?? `SSE error: Non-200 status code (${status})`), { code: status });
+}
+
 beforeEach(() => {
   resetLogger(logger);
   mocks.connectWithAuth.mockReset();
@@ -250,6 +256,65 @@ describe('createClientContext (HTTP)', () => {
       })
       .mockImplementationOnce(async (transport) => {
         expect(transport).toBeInstanceOf(SSEClientTransport);
+        throw sse;
+      });
+
+    await expect(createClientContext(definition, logger, clientInfo, { maxOAuthAttempts: 0 })).rejects.toBe(sse);
+    expect(clientConnect).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([404, 405])(
+    'preserves the primary 403 auth denial when the SSE fallback only reports a %s mismatch (#547)',
+    async (sseStatus) => {
+      const definition = stubHttpDefinition('https://example.com/mcp');
+      const primary = new SdkHttpError(SdkErrorCode.ClientHttpForbidden, 'Forbidden', { status: 403 });
+      const sse = sseStatusError(sseStatus);
+
+      const clientConnect = vi
+        .spyOn(Client.prototype, 'connect')
+        .mockImplementationOnce(async (transport) => {
+          expect(transport).toBeInstanceOf(StreamableHTTPClientTransport);
+          throw primary;
+        })
+        .mockImplementationOnce(async (transport) => {
+          expect(transport).toBeInstanceOf(SSEClientTransport);
+          throw sse;
+        });
+
+      // `--no-oauth`: promotion is disabled, so the primary denial is the final
+      // authoritative signal once the SSE GET proves not to be an SSE endpoint.
+      await expect(createClientContext(definition, logger, clientInfo, { disableOAuth: true })).rejects.toBe(primary);
+      expect(clientConnect).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('preserves a primary 401 auth denial when the SSE fallback reports a 405 mismatch (#547)', async () => {
+    const definition = stubHttpDefinition('https://example.com/mcp');
+    const primary = new SdkHttpError(SdkErrorCode.ClientHttpAuthentication, 'Unauthorized', { status: 401 });
+    const sse = sseStatusError(405);
+
+    vi.spyOn(Client.prototype, 'connect')
+      .mockImplementationOnce(async () => {
+        throw primary;
+      })
+      .mockImplementationOnce(async () => {
+        throw sse;
+      });
+
+    await expect(createClientContext(definition, logger, clientInfo, { maxOAuthAttempts: 0 })).rejects.toBe(primary);
+  });
+
+  it('still surfaces a non-mismatch SSE failure after a primary auth denial', async () => {
+    const definition = stubHttpDefinition('https://example.com/mcp');
+    const primary = new SdkHttpError(SdkErrorCode.ClientHttpForbidden, 'Forbidden', { status: 403 });
+    const sse = sseStatusError(500, 'Internal Server Error');
+
+    const clientConnect = vi
+      .spyOn(Client.prototype, 'connect')
+      .mockImplementationOnce(async () => {
+        throw primary;
+      })
+      .mockImplementationOnce(async () => {
         throw sse;
       });
 

@@ -16,6 +16,11 @@ export { loadServerDefinitions } from './config.js';
 export type { ConnectionIssueKind } from './error-classifier.js';
 export type { CallResult, ConnectionIssue, ImageContent } from './result-utils.js';
 export { createCallResult, describeConnectionIssue, wrapCallResult } from './result-utils.js';
+export {
+  parseJsonWithPrecision,
+  parseNumberWithPrecision,
+  UnsupportedNumericPrecisionError,
+} from './json-precision.js';
 export type {
   CallOptions,
   ConnectionInfo,

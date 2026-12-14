@@ -8,7 +8,20 @@ it('registers generated definitions in memory without writing secret-bearing con
   try {
     const base = await createRuntime({ servers: [f.definition] });
     const context = await createGeneratedKeepAliveRuntime(base, f.definition);
-    const first = fixtureResult(await context.runtime.callTool('fixture', 'identity'));
+    let serializations = 0;
+    const first = fixtureResult(
+      await context.runtime.callTool('fixture', 'identity', {
+        args: {
+          custom: {
+            toJSON: () => {
+              serializations++;
+              return 1;
+            },
+          },
+        },
+      })
+    );
+    expect(serializations).toBe(1);
     await context.close();
     expect(fixtureResult(await f.client().callTool({ server: 'fixture', tool: 'identity' })).id).toBe(first.id);
     const custom = await createGeneratedKeepAliveRuntime(

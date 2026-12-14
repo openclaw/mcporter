@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { parseJsonWithPrecision } from '../json-precision.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { JSONRPCMessage, Transport, TransportSendOptions } from '@modelcontextprotocol/client';
 import type { RecordedMessage } from './record-transport.js';
@@ -91,7 +92,7 @@ function readRecordedMessages(recordPath: string): RecordedMessage[] {
       .filter((line) => line.length > 0)
       .map((line, index) => {
         try {
-          return JSON.parse(line) as RecordedMessage;
+          return parseJsonWithPrecision(line) as RecordedMessage;
         } catch (error) {
           throw new Error(
             `Invalid JSON on recording line ${index + 1} in ${recordPath}: ${

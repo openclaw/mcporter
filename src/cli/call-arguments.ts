@@ -1,9 +1,11 @@
 import fs from 'node:fs';
+import { parseJsonWithPrecision } from '../json-precision.js';
 import type { EphemeralServerSpec } from './adhoc-server.js';
 import { parseLeadingCallExpression } from './call-argument-expression.js';
 import {
   type CoercionMode,
   coerceValue,
+  DeferredNumericLiteral,
   parseKeyValueToken,
   shouldPromoteSelectorToCommand,
 } from './call-argument-values.js';
@@ -323,7 +325,7 @@ function consumeJsonArgsFlag(context: FlagHandlerContext, flagName: string, miss
   const raw = rawFlagValue === '-' ? fs.readFileSync(0, 'utf8') : rawFlagValue;
   let decoded: unknown;
   try {
-    decoded = JSON.parse(raw);
+    decoded = parseJsonWithPrecision(raw);
   } catch (error) {
     throw new Error(`Unable to parse ${flagName}: ${(error as Error).message}`, { cause: error });
   }
@@ -361,7 +363,11 @@ function handleNamedArgumentFlag(context: FlagHandlerContext): number {
   if (typeof value !== 'string') {
     context.result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
     context.result.schemaStringCoercionCandidates[key] = schemaValue;
-  } else if (context.state.coercionMode === 'default' && typeof value === 'string') {
+  }
+  if (
+    context.state.coercionMode === 'default' &&
+    (typeof value === 'string' || (value instanceof DeferredNumericLiteral && value.wasLiteralString))
+  ) {
     context.result.schemaArrayCoercionCandidates ??= Object.create(null) as Record<string, string>;
     context.result.schemaArrayCoercionCandidates[key] = schemaValue;
   }

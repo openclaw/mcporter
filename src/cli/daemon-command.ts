@@ -25,6 +25,9 @@ interface DaemonLoggingOptions {
   readonly serverFilter: Set<string>;
 }
 
+// Migration stdout stays machine-readable; ignored stale metadata is reported on stderr.
+const reportStale = (notice: string) => console.warn(`[mcporter] ${notice}`);
+
 export async function handleDaemonCli(args: string[], options: DaemonCliOptions): Promise<void> {
   const subcommand = args.shift();
   if (!subcommand || isHelpToken(subcommand) || hasDaemonHelp(args, subcommand)) {
@@ -42,9 +45,10 @@ export async function handleDaemonCli(args: string[], options: DaemonCliOptions)
     if (args.includes('--stop-legacy')) {
       if (!args.includes('--confirmed-drained'))
         throw new CliUsageError('Drain all legacy clients first, then pass --confirmed-drained.');
-      await stopVerifiedLegacyDaemons();
+      await stopVerifiedLegacyDaemons(reportStale);
       console.log('Daemon directory permissions verified; legacy daemons and observed owned children have retired.');
-    } else console.log(JSON.stringify((await legacyDaemons()).map(({ pid, verified }) => ({ pid, verified }))));
+    } else
+      console.log(JSON.stringify((await legacyDaemons(reportStale)).map(({ pid, verified }) => ({ pid, verified }))));
     return;
   }
   if (subcommand === 'start') {

@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { logInfo, logWarn } from './logger-context.js';
+import { logWarn } from './logger-context.js';
 
 export const DEBUG_HANG = process.env.MCPORTER_DEBUG_HANG === '1';
 
@@ -66,6 +66,16 @@ function describeHandle(handle: unknown): string {
   return ctor;
 }
 
+function describeChildExit(child: ChildProcess): string | undefined {
+  if (typeof child.exitCode === 'number') {
+    return `code ${child.exitCode}`;
+  }
+  if (typeof child.signalCode === 'string') {
+    return `signal ${child.signalCode}`;
+  }
+  return undefined;
+}
+
 export function dumpActiveHandles(label: string): void {
   if (!DEBUG_HANG) {
     return;
@@ -73,12 +83,12 @@ export function dumpActiveHandles(label: string): void {
   const proc = process as ProcessWithHandles;
   const activeHandles = proc._getActiveHandles?.() ?? [];
   const activeRequests = proc._getActiveRequests?.() ?? [];
-  logInfo(`[debug] ${label}: ${activeHandles.length} active handle(s), ${activeRequests.length} request(s)`);
+  logWarn(`[debug] ${label}: ${activeHandles.length} active handle(s), ${activeRequests.length} request(s)`);
   for (const handle of activeHandles) {
-    logInfo(`[debug] handle => ${describeHandle(handle)}`);
+    logWarn(`[debug] handle => ${describeHandle(handle)}`);
   }
   for (const request of activeRequests) {
-    logInfo(`[debug] request => ${describeHandle(request)}`);
+    logWarn(`[debug] request => ${describeHandle(request)}`);
   }
 }
 
@@ -125,6 +135,14 @@ export function terminateChildProcesses(label: string): void {
     // When DEBUG_HANG is enabled we leave extra breadcrumbs so developers can see
     // which transports required forceful teardown before Node would exit.
     if (DEBUG_HANG) {
+      // kill() returns false for a child that has already exited; that is not a failed kill.
+      const exit = describeChildExit(candidate);
+      if (exit) {
+        if (candidate.pid) {
+          logWarn(`[debug] child pid=${candidate.pid} already exited with ${exit} (${label})`);
+        }
+        continue;
+      }
       const killed = candidate.kill?.('SIGKILL') ?? false;
       if (candidate.pid) {
         const outcome = killed ? 'killed' : 'kill-failed';

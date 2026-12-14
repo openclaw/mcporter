@@ -1,4 +1,5 @@
 import { validateBrokerRequestAuthority } from './daemon/transport-authority.js';
+import { normalizeSupportedJson } from './json-precision.js';
 import type { ServerMetadata } from './daemon/protocol.js';
 import {
   type CallToolRequest,
@@ -313,6 +314,7 @@ class McpRuntime implements Runtime {
 
   // callTool executes a tool using the args provided by the caller.
   async callTool(server: string, toolName: string, options: CallOptions = {}): Promise<unknown> {
+    const args = normalizeSupportedJson(options.args, 'arguments');
     const definition = this.definitions.get(server.trim());
     if (definition && !isToolAllowed(toolName, definition)) {
       throw new Error(
@@ -329,7 +331,7 @@ class McpRuntime implements Runtime {
       const { client } = context;
       const params: CallToolRequest['params'] = {
         name: toolName,
-        arguments: options.args ?? {},
+        arguments: args ?? {},
       };
       // Forward the requested timeout to the MCP client so server-side requests don't hit the SDK's
       // default 60s cap. Keep our own outer race as a second guard.

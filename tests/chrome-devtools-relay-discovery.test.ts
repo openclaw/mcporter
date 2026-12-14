@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
   BROWSER_RELAY_AUTH_CHALLENGE_PATH,
   BROWSER_RELAY_AUTH_COMPLETE_PATH,
@@ -644,7 +643,7 @@ function fakeChildProcess(pid: number): {
   child: ChildProcessWithoutNullStreams & { stdout: PassThrough; stderr: PassThrough };
   unref: ReturnType<typeof vi.fn>;
 } {
-  const child = new EventEmitter() as ChildProcessWithoutNullStreams & {
+  const child = new ChildProcess() as ChildProcessWithoutNullStreams & {
     stdout: PassThrough;
     stderr: PassThrough;
   };

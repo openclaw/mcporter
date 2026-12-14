@@ -64,7 +64,11 @@ export async function createRelayFixture(): Promise<{
     });
   });
   server.on('upgrade', (request, socket) => {
-    const relaySocket = socket as net.Socket;
+    if (!(socket instanceof net.Socket)) {
+      socket.destroy();
+      return;
+    }
+    const relaySocket = socket;
     if (request.url !== '/cdp' || !states.has(relaySocket)) {
       relaySocket.destroy();
       return;

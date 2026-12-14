@@ -1,19 +1,26 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 76d647d..1bf8556 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -5,6 +5,12 @@
- let eventsource = require("eventsource");
+@@ -1,3 +1,4 @@
++const { parseMcpJson } = require("./precision.cjs");
+ const require_chunk = require('./chunk-Bnu9O96Y.cjs');
+ const require_src = require('./src-ohtppAR3.cjs');
+ const require_public = require('./public-C-9H-ftO.cjs');
+@@ -6,6 +7,12 @@ let eventsource = require("eventsource");
  let eventsource_parser_stream = require("eventsource-parser/stream");
  let _modelcontextprotocol_core_internal = require("@modelcontextprotocol/core/internal");
-+
+ 
 +function presentedBearerToken(headers) {
 +	const authorization = headers.get("authorization");
 +	const match = authorization?.match(/^Bearer\s+(.+)$/i);
 +	return match?.[1];
 +}
- 
++
  //#region src/client/authExtensions.ts
  /**
-@@ -1069,6 +1075,7 @@
+ * Helper to produce a `private_key_jwt` client authentication function.
+@@ -1069,6 +1076,7 @@ var SSEClientTransport = class {
  		if (this._redirectPolicy === "follow") this._fetchWithInit = require_src.fetchLeavingRedirects(this._fetchWithInit);
  	}
  	_last401Response;
@@ -21,7 +28,7 @@
  	_connectAuthRetried = false;
  	/** `baseFetch` with redirects handled as `redirectPolicy` says. */
  	_redirects(baseFetch) {
-@@ -1108,6 +1115,7 @@
+@@ -1108,6 +1116,7 @@ var SSEClientTransport = class {
  					redirect = this._unfollowedRedirect(url, response);
  					if (response.status === 401) {
  						this._last401Response = response;
@@ -29,7 +36,7 @@
  						if (response.headers.has("www-authenticate")) {
  							const { resourceMetadataUrl, scope } = require_public.extractWWWAuthenticateParams(response);
  							this._resourceMetadataUrl = resourceMetadataUrl;
-@@ -1122,13 +1130,16 @@
+@@ -1122,13 +1131,16 @@ var SSEClientTransport = class {
  				if (event.code === 401 && this._authProvider) {
  					if (this._authProvider.onUnauthorized && this._last401Response && !this._connectAuthRetried) {
  						const response = this._last401Response;
@@ -47,7 +54,16 @@
  						}).then(() => this._startOrAuth().then(resolve, reject), (error$2) => {
  							this._connectAuthRetried = false;
  							require_public.markAuthSeamEscape(error$2);
-@@ -1235,7 +1246,8 @@
+@@ -1173,7 +1185,7 @@ var SSEClientTransport = class {
+ 				const messageEvent = event;
+ 				let message;
+ 				try {
+-					message = _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(JSON.parse(messageEvent.data));
++					message = _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(parseMcpJson(messageEvent.data));
+ 				} catch (error) {
+ 					this.onerror?.(error);
+ 					return;
+@@ -1235,7 +1247,8 @@ var SSEClientTransport = class {
  							await this._authProvider.onUnauthorized({
  								response,
  								serverUrl: this._url,
@@ -57,7 +73,7 @@
  							});
  						} catch (error) {
  							throw require_public.markAuthSeamEscape(error);
-@@ -1499,7 +1511,8 @@
+@@ -1499,7 +1512,8 @@ var StreamableHTTPClientTransport = class {
  							await this._authProvider.onUnauthorized({
  								response,
  								serverUrl: this._url,
@@ -67,7 +83,16 @@
  							});
  						} catch (error) {
  							throw require_public.markAuthSeamEscape(error);
-@@ -1737,7 +1750,8 @@
+@@ -1618,7 +1632,7 @@ var StreamableHTTPClientTransport = class {
+ 					}
+ 					if (!event.data) continue;
+ 					if (!event.event || event.event === "message") try {
+-						const message = _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(JSON.parse(event.data));
++						const message = _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(parseMcpJson(event.data));
+ 						if (require_src.isJSONRPCResultResponse(message) || require_src.isJSONRPCErrorResponse(message)) {
+ 							receivedResponse = true;
+ 							if (replayMessageId !== void 0) message.id = replayMessageId;
+@@ -1737,7 +1751,8 @@ var StreamableHTTPClientTransport = class {
  							await this._authProvider.onUnauthorized({
  								response,
  								serverUrl: this._url,
@@ -77,78 +102,29 @@
  							});
  						} catch (error) {
  							throw require_public.markAuthSeamEscape(error);
---- a/dist/public-C-9H-ftO.cjs
-+++ b/dist/public-C-9H-ftO.cjs
-@@ -252,16 +252,17 @@
- * `WWW-Authenticate` parameters from the 401 response and runs {@linkcode auth}.
- * Used by {@linkcode adaptOAuthProvider} to bridge `OAuthClientProvider` to `AuthProvider`.
- */
--async function handleOAuthUnauthorized(provider, ctx, extraAuthOptions) {
-+async function handleOAuthUnauthorized(provider, ctx, extraAuthOptions, options) {
- 	const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(ctx.response);
- 	if (await auth(provider, {
- 		serverUrl: ctx.serverUrl,
- 		resourceMetadataUrl,
- 		scope,
--		fetchFn: ctx.fetchFn,
-+		fetchFn: options?.fetchFn ?? ctx.fetchFn,
- 		...extraAuthOptions
- 	}) !== "AUTHORIZED") throw new UnauthorizedError();
- }
-+
- /**
- * Adapts an `OAuthClientProvider` to the minimal `AuthProvider` interface that
- * transports consume. Called once at transport construction — the transport stores
-@@ -284,11 +285,33 @@
- * the one layer that sees the real method, URL and response of every request.
- */
- function adaptOAuthProvider(provider, extraAuthOptions) {
-+	const tokensByAccessToken = /* @__PURE__ */ new Map();
- 	return {
- 		token: async () => {
--			return (await provider.tokens())?.access_token;
-+			const tokens = await provider.tokens();
-+			if (tokens?.access_token) {
-+				if (!tokensByAccessToken.has(tokens.access_token) && tokensByAccessToken.size >= 8) {
-+					tokensByAccessToken.delete(tokensByAccessToken.keys().next().value);
-+				}
-+				tokensByAccessToken.set(tokens.access_token, tokens);
-+			}
-+			return tokens?.access_token;
- 		},
--		onUnauthorized: async (ctx) => handleOAuthUnauthorized(provider, ctx, extraAuthOptions)
-+		onUnauthorized: async (ctx) => {
-+			const presentedTokens = ctx.presentedToken ? tokensByAccessToken.get(ctx.presentedToken) : void 0;
-+			if (ctx.presentedToken) tokensByAccessToken.delete(ctx.presentedToken);
-+			const continueDefault = async (options) => handleOAuthUnauthorized(provider, ctx, extraAuthOptions, options);
-+			if (provider.onOAuthUnauthorized) {
-+				await provider.onOAuthUnauthorized({
-+					response: ctx.response,
-+					serverUrl: ctx.serverUrl,
-+					fetchFn: ctx.fetchFn,
-+					presentedTokens
-+				}, continueDefault);
-+				return;
-+			}
-+			await continueDefault();
-+		}
- 	};
- }
- var UnauthorizedError = class extends Error {
---- a/dist/src-ohtppAR3.cjs
-+++ b/dist/src-ohtppAR3.cjs
-@@ -6866,7 +6866,7 @@
- 			const target = redirectTarget(current, response);
- 			if (!target || followed === MAX_REDIRECTS) return response;
- 			const from = new URL(current);
--			const keepsMethod = method === "GET" || response.status === 307 || response.status === 308;
-+			const keepsMethod = method === "GET" || method === "HEAD" || response.status === 307 || response.status === 308 || ((response.status === 301 || response.status === 302) && method !== "POST");
- 			const keepsUserinfo = !(target.username || target.password) || target.username === from.username && target.password === from.password;
- 			if (!keepsMethod || !keepsUserinfo || !isWithinOrigin(from, target)) return response;
- 			await response.text?.().catch(() => {});
+@@ -1767,7 +1782,7 @@ var StreamableHTTPClientTransport = class {
+ 					}
+ 				}
+ 				if (response.status === 400 && typeof text === "string" && this._isModernEnvelopedRequest(message)) try {
+-					const parsed = _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(JSON.parse(text));
++					const parsed = _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(parseMcpJson(text));
+ 					const requests = (Array.isArray(message) ? message : [message]).filter((m) => require_src.isJSONRPCRequest(m));
+ 					if (require_src.isJSONRPCErrorResponse(parsed) && requests.some((r) => r.id === parsed.id)) {
+ 						this.onmessage?.(parsed);
+@@ -1795,7 +1810,7 @@ var StreamableHTTPClientTransport = class {
+ 				onRequestStreamEnd: options?.onRequestStreamEnd
+ 			}, false);
+ 			else if (responseMediaType === "application/json") {
+-				const data = await response.json();
++				const data = parseMcpJson(await response.text(), error => this.onerror?.(error));
+ 				const responseMessages = Array.isArray(data) ? data.map((msg) => _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(msg)) : [_modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(data)];
+ 				for (const msg of responseMessages) this.onmessage?.(msg);
+ 			} else {
+diff --git a/dist/index.d.cts b/dist/index.d.cts
+index 12ef746..1fbe931 100644
 --- a/dist/index.d.cts
 +++ b/dist/index.d.cts
-@@ -369,6 +369,13 @@
+@@ -369,6 +369,13 @@ interface UnauthorizedContext {
    /** Fetch function configured with the transport's `requestInit`, for making auth requests. */
    fetchFn: FetchLike;
  }
@@ -162,7 +138,7 @@
  /**
   * Minimal interface for authenticating MCP client transports with bearer tokens.
   *
-@@ -491,6 +498,11 @@
+@@ -491,6 +498,11 @@ interface OAuthClientProvider {
     *   keyed by `ctx.issuer`.
     */
    saveTokens(tokens: StoredOAuthTokens, ctx?: OAuthClientInformationContext): void | Promise<void>;
@@ -174,7 +150,7 @@
    /**
     * Invoked to redirect the user agent to the given URL to begin the authorization flow.
     */
-@@ -2138,6 +2150,7 @@
+@@ -2138,6 +2150,7 @@ declare class SSEClientTransport implements Transport {
    onmessage?: (message: JSONRPCMessage) => void;
    constructor(url: URL, opts?: SSEClientTransportOptions);
    private _last401Response?;
@@ -182,22 +158,67 @@
    private _connectAuthRetried;
    /** `baseFetch` with redirects handled as `redirectPolicy` says. */
    private _redirects;
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index 37d203d..cd31602 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -369,6 +369,13 @@ interface UnauthorizedContext {
+   /** Fetch function configured with the transport's `requestInit`, for making auth requests. */
+   fetchFn: FetchLike;
+ }
++/** Context for an OAuth provider's request-correlated 401 hook. */
++interface OAuthUnauthorizedContext extends UnauthorizedContext {
++  /** Exact token set used by the rejected request. Never log it. */
++  readonly presentedTokens?: Readonly<StoredOAuthTokens>;
++}
++/** Runs the SDK's existing OAuth 401 flow through token persistence. */
++type ContinueOAuthUnauthorized = (options?: { fetchFn?: FetchLike }) => Promise<void>;
+ /**
+  * Minimal interface for authenticating MCP client transports with bearer tokens.
+  *
+@@ -491,6 +498,11 @@ interface OAuthClientProvider {
+    *   keyed by `ctx.issuer`.
+    */
+   saveTokens(tokens: StoredOAuthTokens, ctx?: OAuthClientInformationContext): void | Promise<void>;
++  /**
++   * Optional request-correlated hook around the SDK's default post-401 OAuth flow.
++   * Calling `continueDefault()` performs discovery, refresh, and `saveTokens()`.
++   */
++  onOAuthUnauthorized?(context: OAuthUnauthorizedContext, continueDefault: ContinueOAuthUnauthorized): Promise<void>;
+   /**
+    * Invoked to redirect the user agent to the given URL to begin the authorization flow.
+    */
+@@ -2138,6 +2150,7 @@ declare class SSEClientTransport implements Transport {
+   onmessage?: (message: JSONRPCMessage) => void;
+   constructor(url: URL, opts?: SSEClientTransportOptions);
+   private _last401Response?;
++  private _last401PresentedToken?;
+   private _connectAuthRetried;
+   /** `baseFetch` with redirects handled as `redirectPolicy` says. */
+   private _redirects;
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 31254a5..3a6c4d0 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -3,6 +3,12 @@
+@@ -1,9 +1,17 @@
++import precision from "./precision.cjs";
++const { parseMcpJson } = precision;
+ import { $ as ProtocolErrorCode, A as assertCompleteRequestPrompt, B as isJSONRPCResultResponse, C as withInputRequired, Ct as checkResourceAllowed, E as mcpNameSource, Et as IdJagTokenExchangeResponseSchema, F as isInputRequiredResult, Ft as SdkHttpError, H as parseJSONRPCMessage, I as isJSONRPCErrorResponse, It as OAuthError, J as MissingRequiredClientCapabilityError, L as isJSONRPCNotification, Lt as OAuthErrorCode, M as isCallToolResult, N as isInitializeRequest, Nt as SdkError, O as encodeMcpParamValue, Ot as OAuthErrorResponseSchema, P as isInitializedNotification, Pt as SdkErrorCode, Q as UrlElicitationRequiredError, R as isJSONRPCRequest, Rt as brandedHasInstance, St as TRACESTATE_META_KEY, Tt as withoutIssuer, V as isTaskAugmentedRequestParams, W as JSONRPCMessageSchema, X as ResourceNotFoundError, Y as ProtocolError, Z as UnsupportedProtocolVersionError, _ as DEFAULT_REQUEST_TIMEOUT_MSEC, _t as RELATED_TASK_META_KEY, a as createFetchWithInit, at as CLIENT_CAPABILITIES_META_KEY, b as isSpecType, bt as SUPPORTED_PROTOCOL_VERSIONS, c as unfollowedRedirect, ct as INTERNAL_ERROR, d as deserializeMessage, dt as JSONRPC_VERSION, f as serializeMessage, ft as LATEST_PROTOCOL_VERSION, gt as PROTOCOL_VERSION_META_KEY, h as mediaTypeEssence, ht as PARSE_ERROR, i as UriTemplate, it as BAGGAGE_META_KEY, j as assertCompleteRequestResourceTemplate, jt as OAuthTokensSchema, l as ReadBuffer, lt as INVALID_PARAMS, m as isJsonContentType, mt as METHOD_NOT_FOUND, n as preloadSchemas, o as fetchLeavingRedirects, ot as CLIENT_INFO_META_KEY, p as getDisplayName, pt as LOG_LEVEL_META_KEY, r as InMemoryTransport, s as fetchWithinOrigin, st as DEFAULT_NEGOTIATED_PROTOCOL_VERSION, t as fromJsonSchema$1, tt as isModernProtocolVersion, u as STDIO_DEFAULT_MAX_BUFFER_SIZE, ut as INVALID_REQUEST, v as Protocol, vt as SERVER_INFO_META_KEY, wt as resourceUrlFromServerUrl, x as specTypeSchemas, xt as TRACEPARENT_META_KEY, y as mergeCapabilities, yt as SUBSCRIPTION_ID_META_KEY, z as isJSONRPCResponse, zt as stampErrorBrands } from "./src-CeKsbNLO.mjs";
+ import { A as resolveClientMetadata, B as OAuthClientFlowError, C as isOAuthClientProvider, D as refreshAuthorization, E as prepareAuthorizationCodeRequest, F as validateClientMetadataUrl, I as AuthorizationServerMismatchError, L as InsecureTokenEndpointError, M as selectResourceURL, N as startAuthorization, O as registerClient, P as validateAuthorizationResponseIssuer, R as InsufficientScopeError, S as isHttpsUrl, T as parseErrorResponse, V as RegistrationRejectedError, _ as discoverOAuthServerInfo, a as InMemoryResponseCacheStore, b as extractWWWAuthenticateParams, c as adaptOAuthProvider, d as auth, f as buildDiscoveryUrls, g as discoverOAuthProtectedResourceMetadata, h as discoverOAuthMetadata, i as markAuthSeamEscape, j as selectClientAuthMethod, k as resolveAuthorizationCallbackParams, l as applyClientAuthentication, m as discoverAuthorizationServerMetadata, o as MAX_CACHE_TTL_MS, p as computeScopeUnion, r as getSupportedElicitationModes, s as UnauthorizedError, t as Client, u as assertSecureTokenEndpoint, v as exchangeAuthorization, w as isStrictScopeSuperset, x as fetchToken, y as extractResourceMetadataUrl, z as IssuerMismatchError } from "./public-CvV4ZHkX.mjs";
  import { DefaultJsonSchemaValidator } from "@modelcontextprotocol/client/_shims";
  import { EventSource } from "eventsource";
  import { EventSourceParserStream } from "eventsource-parser/stream";
-+
+ 
 +function presentedBearerToken(headers) {
 +	const authorization = headers.get("authorization");
 +	const match = authorization?.match(/^Bearer\s+(.+)$/i);
 +	return match?.[1];
 +}
- 
++
  //#region src/client/authExtensions.ts
  /**
-@@ -1067,6 +1073,7 @@
+ * Helper to produce a `private_key_jwt` client authentication function.
+@@ -1067,6 +1075,7 @@ var SSEClientTransport = class {
  		if (this._redirectPolicy === "follow") this._fetchWithInit = fetchLeavingRedirects(this._fetchWithInit);
  	}
  	_last401Response;
@@ -205,7 +226,7 @@
  	_connectAuthRetried = false;
  	/** `baseFetch` with redirects handled as `redirectPolicy` says. */
  	_redirects(baseFetch) {
-@@ -1106,6 +1113,7 @@
+@@ -1106,6 +1115,7 @@ var SSEClientTransport = class {
  					redirect = this._unfollowedRedirect(url, response);
  					if (response.status === 401) {
  						this._last401Response = response;
@@ -213,7 +234,7 @@
  						if (response.headers.has("www-authenticate")) {
  							const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
  							this._resourceMetadataUrl = resourceMetadataUrl;
-@@ -1120,13 +1128,16 @@
+@@ -1120,13 +1130,16 @@ var SSEClientTransport = class {
  				if (event.code === 401 && this._authProvider) {
  					if (this._authProvider.onUnauthorized && this._last401Response && !this._connectAuthRetried) {
  						const response = this._last401Response;
@@ -231,7 +252,16 @@
  						}).then(() => this._startOrAuth().then(resolve, reject), (error$2) => {
  							this._connectAuthRetried = false;
  							markAuthSeamEscape(error$2);
-@@ -1233,7 +1244,8 @@
+@@ -1171,7 +1184,7 @@ var SSEClientTransport = class {
+ 				const messageEvent = event;
+ 				let message;
+ 				try {
+-					message = JSONRPCMessageSchema.parse(JSON.parse(messageEvent.data));
++					message = JSONRPCMessageSchema.parse(parseMcpJson(messageEvent.data));
+ 				} catch (error) {
+ 					this.onerror?.(error);
+ 					return;
+@@ -1233,7 +1246,8 @@ var SSEClientTransport = class {
  							await this._authProvider.onUnauthorized({
  								response,
  								serverUrl: this._url,
@@ -241,7 +271,7 @@
  							});
  						} catch (error) {
  							throw markAuthSeamEscape(error);
-@@ -1497,7 +1509,8 @@
+@@ -1497,7 +1511,8 @@ var StreamableHTTPClientTransport = class {
  							await this._authProvider.onUnauthorized({
  								response,
  								serverUrl: this._url,
@@ -251,7 +281,16 @@
  							});
  						} catch (error) {
  							throw markAuthSeamEscape(error);
-@@ -1735,7 +1748,8 @@
+@@ -1616,7 +1631,7 @@ var StreamableHTTPClientTransport = class {
+ 					}
+ 					if (!event.data) continue;
+ 					if (!event.event || event.event === "message") try {
+-						const message = JSONRPCMessageSchema.parse(JSON.parse(event.data));
++						const message = JSONRPCMessageSchema.parse(parseMcpJson(event.data));
+ 						if (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) {
+ 							receivedResponse = true;
+ 							if (replayMessageId !== void 0) message.id = replayMessageId;
+@@ -1735,7 +1750,8 @@ var StreamableHTTPClientTransport = class {
  							await this._authProvider.onUnauthorized({
  								response,
  								serverUrl: this._url,
@@ -261,9 +300,136 @@
  							});
  						} catch (error) {
  							throw markAuthSeamEscape(error);
---- a/dist/public-CvV4ZHkX.mjs
-+++ b/dist/public-CvV4ZHkX.mjs
-@@ -249,16 +249,17 @@
+@@ -1765,7 +1781,7 @@ var StreamableHTTPClientTransport = class {
+ 					}
+ 				}
+ 				if (response.status === 400 && typeof text === "string" && this._isModernEnvelopedRequest(message)) try {
+-					const parsed = JSONRPCMessageSchema.parse(JSON.parse(text));
++					const parsed = JSONRPCMessageSchema.parse(parseMcpJson(text));
+ 					const requests = (Array.isArray(message) ? message : [message]).filter((m) => isJSONRPCRequest(m));
+ 					if (isJSONRPCErrorResponse(parsed) && requests.some((r) => r.id === parsed.id)) {
+ 						this.onmessage?.(parsed);
+@@ -1793,7 +1809,7 @@ var StreamableHTTPClientTransport = class {
+ 				onRequestStreamEnd: options?.onRequestStreamEnd
+ 			}, false);
+ 			else if (responseMediaType === "application/json") {
+-				const data = await response.json();
++				const data = parseMcpJson(await response.text(), error => this.onerror?.(error));
+ 				const responseMessages = Array.isArray(data) ? data.map((msg) => JSONRPCMessageSchema.parse(msg)) : [JSONRPCMessageSchema.parse(data)];
+ 				for (const msg of responseMessages) this.onmessage?.(msg);
+ 			} else {
+diff --git a/dist/precision.cjs b/dist/precision.cjs
+new file mode 100644
+index 0000000..219795a
+--- /dev/null
++++ b/dist/precision.cjs
+@@ -0,0 +1,84 @@
++'use strict';
++
++class UnsupportedNumericPrecisionError extends Error {
++  constructor() {
++    super('Unsupported numeric precision. Use JSON strings for large integers or exact decimal values.');
++    this.name = 'UnsupportedNumericPrecisionError';
++    this.code = 'UNSUPPORTED_NUMERIC_PRECISION';
++  }
++}
++
++function decimalIdentity(source) {
++  const match = /^(-?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(source);
++  if (!match) throw new UnsupportedNumericPrecisionError();
++  let digits = (match[2] + (match[3] || '')).replace(/^0+/, '');
++  if (!digits) return '0';
++  let trailing = 0;
++  while (digits[digits.length - trailing - 1] === '0') trailing++;
++  digits = digits.slice(0, digits.length - trailing);
++  const exponent = BigInt(match[4] || '0') - BigInt((match[3] || '').length) + BigInt(trailing);
++  return `${match[1]}${digits}e${exponent}`;
++}
++
++function inspectJson(text) {
++  let unsupported = false;
++  const invalidIdOwners = new WeakSet();
++  const unsupportedOwners = new WeakSet();
++  const value = JSON.parse(text, function (key, value, context) {
++    if (typeof value === 'number' && (
++      !context || typeof context.source !== 'string' || !Number.isFinite(value) ||
++      (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
++      decimalIdentity(context.source) !== decimalIdentity(String(value))
++    )) {
++      unsupported = true;
++      if (key === "id") invalidIdOwners.add(this);
++      unsupportedOwners.add(this);
++    }
++    if (value !== null && typeof value === 'object' && unsupportedOwners.has(value)) unsupportedOwners.add(this);
++    return value;
++  });
++  return { value, unsupported, invalidIdOwners, unsupportedOwners };
++}
++
++function parseJsonWithPrecision(text) {
++  const parsed = inspectJson(text);
++  if (parsed.unsupported) throw new UnsupportedNumericPrecisionError();
++  return parsed.value;
++}
++
++function parseNumberWithPrecision(text) {
++  const source = text.trim().replace(/^\+/, '').replace(/^(-?)\./, '$10.');
++  const value = Number(source);
++  if (!source || !Number.isFinite(value)) throw new UnsupportedNumericPrecisionError();
++  if (Number.isInteger(value) && !Number.isSafeInteger(value)) throw new UnsupportedNumericPrecisionError();
++  if (!/^0[xob][\da-f]+$/i.test(source) && decimalIdentity(source) !== decimalIdentity(String(value))) {
++    throw new UnsupportedNumericPrecisionError();
++  }
++  return value;
++}
++
++function parseMcpJson(text, onError) {
++  const parsed = inspectJson(text);
++  if (!parsed.unsupported) return parsed.value;
++  const errorResponse = (message, batch) => {
++    const identified = message && message.jsonrpc === '2.0' && !('method' in message) &&
++      !parsed.invalidIdOwners.has(message) && (typeof message.id === 'string' || Number.isSafeInteger(message.id));
++    if (!identified) {
++      const error = new UnsupportedNumericPrecisionError();
++      if (!batch || !onError) throw error;
++      onError(error);
++      return undefined;
++    }
++    return { jsonrpc: '2.0', id: message.id, error: {
++      code: -32099, message: new UnsupportedNumericPrecisionError().message,
++      data: { code: 'UNSUPPORTED_NUMERIC_PRECISION' }
++    } };
++  };
++  // Preserve valid siblings; route unidentifiable members to the transport error callback.
++  if (Array.isArray(parsed.value)) return parsed.value.map(message =>
++    message !== null && typeof message === 'object' && !parsed.unsupportedOwners.has(message)
++      ? message : errorResponse(message, true)).filter(message => message !== undefined);
++  return errorResponse(parsed.value, false);
++}
++
++module.exports = { parseJsonWithPrecision, parseNumberWithPrecision, parseMcpJson, UnsupportedNumericPrecisionError };
+diff --git a/dist/precision.d.ts b/dist/precision.d.ts
+new file mode 100644
+index 0000000..f031dbd
+--- /dev/null
++++ b/dist/precision.d.ts
+@@ -0,0 +1,6 @@
++export declare class UnsupportedNumericPrecisionError extends Error {
++  readonly code: 'UNSUPPORTED_NUMERIC_PRECISION';
++}
++export declare function parseJsonWithPrecision(text: string): unknown;
++export declare function parseNumberWithPrecision(text: string): number;
++export declare function parseMcpJson(text: string, onError?: (error: Error) => void): unknown;
+diff --git a/dist/public-C-9H-ftO.cjs b/dist/public-C-9H-ftO.cjs
+index 2427ea1..5a4e744 100644
+--- a/dist/public-C-9H-ftO.cjs
++++ b/dist/public-C-9H-ftO.cjs
+@@ -1,3 +1,4 @@
++const { UnsupportedNumericPrecisionError, parseJsonWithPrecision } = require("./precision.cjs");
+ const require_chunk = require('./chunk-Bnu9O96Y.cjs');
+ const require_src = require('./src-ohtppAR3.cjs');
+ let _modelcontextprotocol_client__shims = require("@modelcontextprotocol/client/_shims");
+@@ -252,16 +253,17 @@ function isOAuthClientProvider(provider) {
  * `WWW-Authenticate` parameters from the 401 response and runs {@linkcode auth}.
  * Used by {@linkcode adaptOAuthProvider} to bridge `OAuthClientProvider` to `AuthProvider`.
  */
@@ -283,7 +449,7 @@
  /**
  * Adapts an `OAuthClientProvider` to the minimal `AuthProvider` interface that
  * transports consume. Called once at transport construction — the transport stores
-@@ -281,11 +282,33 @@
+@@ -284,11 +286,33 @@ async function handleOAuthUnauthorized(provider, ctx, extraAuthOptions) {
  * the one layer that sees the real method, URL and response of every request.
  */
  function adaptOAuthProvider(provider, extraAuthOptions) {
@@ -319,9 +485,128 @@
  	};
  }
  var UnauthorizedError = class extends Error {
+@@ -2167,6 +2191,7 @@ function parseJsonRpcErrorBody(body) {
+ 	if (typeof error !== "object" || error === null) return void 0;
+ 	const { code, message, data } = error;
+ 	if (typeof code !== "number") return void 0;
++	if (code === UNSUPPORTED_PROTOCOL_VERSION || (parsed.jsonrpc === "2.0" && (typeof parsed.id === "string" || typeof parsed.id === "number" || parsed.id === null))) parseJsonWithPrecision(body);
+ 	return {
+ 		code,
+ 		message: typeof message === "string" ? message : "",
+@@ -2449,6 +2474,9 @@ async function negotiateEra(negotiation, deps) {
+ 				timeoutRetriesRemaining--;
+ 				continue;
+ 			}
++			if ((reply.kind === "response" && reply.error?.data?.code === "UNSUPPORTED_NUMERIC_PRECISION") ||
++				(reply.kind === "send-error" && reply.error?.code === "UNSUPPORTED_NUMERIC_PRECISION"))
++				throw new UnsupportedNumericPrecisionError();
+ 			const outcome = normalizeReply(reply, timeoutMs);
+ 			const verdict = classifyProbeOutcome(outcome, {
+ 				clientModernVersions,
+diff --git a/dist/public-CvV4ZHkX.mjs b/dist/public-CvV4ZHkX.mjs
+index fdb69ef..c9cfc49 100644
+--- a/dist/public-CvV4ZHkX.mjs
++++ b/dist/public-CvV4ZHkX.mjs
+@@ -1,3 +1,5 @@
++import precision from "./precision.cjs";
++const { UnsupportedNumericPrecisionError, parseJsonWithPrecision } = precision;
+ import { $ as ProtocolErrorCode, At as OAuthProtectedResourceMetadataSchema, B as isJSONRPCResultResponse, Ct as checkResourceAllowed, D as buildMcpParamHeaders, Dt as OAuthClientInformationFullSchema, Ft as SdkHttpError, G as ListChangedOptionsBaseSchema, I as isJSONRPCErrorResponse, It as OAuthError, K as MODERN_WIRE_REVISION, Lt as OAuthErrorCode, Mt as OpenIdProviderDiscoveryMetadataSchema, Nt as SdkError, Ot as OAuthErrorResponseSchema, Pt as SdkErrorCode, R as isJSONRPCRequest, Rt as brandedHasInstance, S as resolveInputRequiredDriverConfig, T as HEADER_MISMATCH_ERROR_CODE, Tt as withoutIssuer, U as DiscoverResultSchema, Y as ProtocolError, Z as UnsupportedProtocolVersionError, _ as DEFAULT_REQUEST_TIMEOUT_MSEC, b as isSpecType, et as SUPPORTED_MODERN_PROTOCOL_VERSIONS, ft as LATEST_PROTOCOL_VERSION, g as runInputRequiredFlow, jt as OAuthTokensSchema, k as scanXMcpHeaderDeclarations, kt as OAuthMetadataSchema, nt as legacyProtocolVersions, q as codecForVersion, rt as modernProtocolVersions, s as fetchWithinOrigin, tt as isModernProtocolVersion, v as Protocol, vt as SERVER_INFO_META_KEY, w as parseSchema, wt as resourceUrlFromServerUrl, y as mergeCapabilities, yt as SUBSCRIPTION_ID_META_KEY, zt as stampErrorBrands } from "./src-CeKsbNLO.mjs";
+ import { CORS_IS_POSSIBLE, DefaultJsonSchemaValidator } from "@modelcontextprotocol/client/_shims";
+ import pkceChallenge from "pkce-challenge";
+@@ -249,16 +251,17 @@ function isOAuthClientProvider(provider) {
+ * `WWW-Authenticate` parameters from the 401 response and runs {@linkcode auth}.
+ * Used by {@linkcode adaptOAuthProvider} to bridge `OAuthClientProvider` to `AuthProvider`.
+ */
+-async function handleOAuthUnauthorized(provider, ctx, extraAuthOptions) {
++async function handleOAuthUnauthorized(provider, ctx, extraAuthOptions, options) {
+ 	const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(ctx.response);
+ 	if (await auth(provider, {
+ 		serverUrl: ctx.serverUrl,
+ 		resourceMetadataUrl,
+ 		scope,
+-		fetchFn: ctx.fetchFn,
++		fetchFn: options?.fetchFn ?? ctx.fetchFn,
+ 		...extraAuthOptions
+ 	}) !== "AUTHORIZED") throw new UnauthorizedError();
+ }
++
+ /**
+ * Adapts an `OAuthClientProvider` to the minimal `AuthProvider` interface that
+ * transports consume. Called once at transport construction — the transport stores
+@@ -281,11 +284,33 @@ async function handleOAuthUnauthorized(provider, ctx, extraAuthOptions) {
+ * the one layer that sees the real method, URL and response of every request.
+ */
+ function adaptOAuthProvider(provider, extraAuthOptions) {
++	const tokensByAccessToken = /* @__PURE__ */ new Map();
+ 	return {
+ 		token: async () => {
+-			return (await provider.tokens())?.access_token;
++			const tokens = await provider.tokens();
++			if (tokens?.access_token) {
++				if (!tokensByAccessToken.has(tokens.access_token) && tokensByAccessToken.size >= 8) {
++					tokensByAccessToken.delete(tokensByAccessToken.keys().next().value);
++				}
++				tokensByAccessToken.set(tokens.access_token, tokens);
++			}
++			return tokens?.access_token;
+ 		},
+-		onUnauthorized: async (ctx) => handleOAuthUnauthorized(provider, ctx, extraAuthOptions)
++		onUnauthorized: async (ctx) => {
++			const presentedTokens = ctx.presentedToken ? tokensByAccessToken.get(ctx.presentedToken) : void 0;
++			if (ctx.presentedToken) tokensByAccessToken.delete(ctx.presentedToken);
++			const continueDefault = async (options) => handleOAuthUnauthorized(provider, ctx, extraAuthOptions, options);
++			if (provider.onOAuthUnauthorized) {
++				await provider.onOAuthUnauthorized({
++					response: ctx.response,
++					serverUrl: ctx.serverUrl,
++					fetchFn: ctx.fetchFn,
++					presentedTokens
++				}, continueDefault);
++				return;
++			}
++			await continueDefault();
++		}
+ 	};
+ }
+ var UnauthorizedError = class extends Error {
+@@ -2164,6 +2189,7 @@ function parseJsonRpcErrorBody(body) {
+ 	if (typeof error !== "object" || error === null) return void 0;
+ 	const { code, message, data } = error;
+ 	if (typeof code !== "number") return void 0;
++	if (code === UNSUPPORTED_PROTOCOL_VERSION || (parsed.jsonrpc === "2.0" && (typeof parsed.id === "string" || typeof parsed.id === "number" || parsed.id === null))) parseJsonWithPrecision(body);
+ 	return {
+ 		code,
+ 		message: typeof message === "string" ? message : "",
+@@ -2446,6 +2472,9 @@ async function negotiateEra(negotiation, deps) {
+ 				timeoutRetriesRemaining--;
+ 				continue;
+ 			}
++			if ((reply.kind === "response" && reply.error?.data?.code === "UNSUPPORTED_NUMERIC_PRECISION") ||
++				(reply.kind === "send-error" && reply.error?.code === "UNSUPPORTED_NUMERIC_PRECISION"))
++				throw new UnsupportedNumericPrecisionError();
+ 			const outcome = normalizeReply(reply, timeoutMs);
+ 			const verdict = classifyProbeOutcome(outcome, {
+ 				clientModernVersions,
+diff --git a/dist/src-CeKsbNLO.mjs b/dist/src-CeKsbNLO.mjs
+index 4d39018..ba93524 100644
 --- a/dist/src-CeKsbNLO.mjs
 +++ b/dist/src-CeKsbNLO.mjs
-@@ -6865,7 +6865,7 @@
+@@ -1,3 +1,5 @@
++import precision from "./precision.cjs";
++const { parseMcpJson } = precision;
+ import { n as __exportAll, r as __toESM, t as __commonJSMin } from "./chunk-DYPzFuB5.mjs";
+ import { n as declares2019Dialect } from "./dialects-BAIiebX0.mjs";
+ import { AnnotationsSchema, AudioContentSchema, BAGGAGE_META_KEY, BaseMetadataSchema, BaseRequestParamsSchema, BlobResourceContentsSchema, BooleanSchemaSchema, CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, CallToolRequestParamsSchema, CallToolRequestSchema, CallToolResultSchema, CancelTaskRequestSchema, CancelTaskResultSchema, CancelledNotificationParamsSchema, CancelledNotificationSchema, ClientCapabilitiesSchema, ClientNotificationSchema, ClientRequestSchema, ClientResultSchema, ClientTasksCapabilitySchema, CompatibilityCallToolResultSchema, CompleteRequestParamsSchema, CompleteRequestSchema, CompleteResultSchema, ContentBlockSchema, CreateMessageRequestParamsSchema, CreateMessageRequestSchema, CreateMessageResultSchema, CreateMessageResultWithToolsSchema, CreateTaskResultSchema, CursorSchema, DEFAULT_NEGOTIATED_PROTOCOL_VERSION, DiscoverRequestSchema, DiscoverResultSchema, ElicitRequestFormParamsSchema, ElicitRequestParamsSchema, ElicitRequestSchema, ElicitRequestURLParamsSchema, ElicitResultSchema, ElicitationCompleteNotificationParamsSchema, ElicitationCompleteNotificationSchema, EmbeddedResourceSchema, EmptyResultSchema, EnumSchemaSchema, GetPromptRequestParamsSchema, GetPromptRequestSchema, GetPromptResultSchema, GetTaskPayloadRequestSchema, GetTaskPayloadResultSchema, GetTaskRequestSchema, GetTaskResultSchema, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, IconSchema, IconsSchema, IdJagTokenExchangeResponseSchema, ImageContentSchema, ImplementationSchema, InitializeRequestParamsSchema, InitializeRequestSchema, InitializeResultSchema, InitializedNotificationSchema, JSONArraySchema, JSONObjectSchema, JSONRPCErrorResponseSchema, JSONRPCMessageSchema, JSONRPCNotificationSchema, JSONRPCRequestSchema, JSONRPCResponseSchema, JSONRPCResultResponseSchema, JSONRPC_VERSION, JSONValueSchema, LATEST_PROTOCOL_VERSION, LOG_LEVEL_META_KEY, LegacyTitledEnumSchemaSchema, ListChangedOptionsBaseSchema, ListPromptsRequestSchema, ListPromptsResultSchema, ListResourceTemplatesRequestSchema, ListResourceTemplatesResultSchema, ListResourcesRequestSchema, ListResourcesResultSchema, ListRootsRequestSchema, ListRootsResultSchema, ListTasksRequestSchema, ListTasksResultSchema, ListToolsRequestSchema, ListToolsResultSchema, LoggingLevelSchema, LoggingMessageNotificationParamsSchema, LoggingMessageNotificationSchema, METHOD_NOT_FOUND, ModelHintSchema, ModelPreferencesSchema, MultiSelectEnumSchemaSchema, NotificationSchema, NotificationsParamsSchema, NumberSchemaSchema, OAuthClientInformationFullSchema, OAuthClientInformationSchema, OAuthClientMetadataSchema, OAuthClientRegistrationErrorSchema, OAuthErrorResponseSchema, OAuthMetadataSchema, OAuthProtectedResourceMetadataSchema, OAuthTokenRevocationRequestSchema, OAuthTokensSchema, OpenIdProviderDiscoveryMetadataSchema, OpenIdProviderMetadataSchema, PARSE_ERROR, PROTOCOL_VERSION_META_KEY, PaginatedRequestParamsSchema, PaginatedRequestSchema, PaginatedResultSchema, PingRequestSchema, PrimitiveSchemaDefinitionSchema, ProgressNotificationParamsSchema, ProgressNotificationSchema, ProgressSchema, ProgressTokenSchema, PromptArgumentSchema, PromptListChangedNotificationSchema, PromptMessageSchema, PromptReferenceSchema, PromptSchema, RELATED_TASK_META_KEY, ReadResourceRequestParamsSchema, ReadResourceRequestSchema, ReadResourceResultSchema, RelatedTaskMetadataSchema, RequestIdSchema, RequestMetaSchema, RequestSchema, ResourceContentsSchema, ResourceLinkSchema, ResourceListChangedNotificationSchema, ResourceRequestParamsSchema, ResourceSchema, ResourceTemplateReferenceSchema, ResourceTemplateSchema, ResourceUpdatedNotificationParamsSchema, ResourceUpdatedNotificationSchema, ResultMetaObjectSchema, ResultSchema, RoleSchema, RootSchema, RootsListChangedNotificationSchema, SERVER_INFO_META_KEY, SUBSCRIPTION_ID_META_KEY, SUPPORTED_PROTOCOL_VERSIONS, SamplingContentSchema, SamplingMessageContentBlockSchema, SamplingMessageSchema, ServerCapabilitiesSchema, ServerNotificationSchema, ServerRequestSchema, ServerResultSchema, ServerTasksCapabilitySchema, SetLevelRequestParamsSchema, SetLevelRequestSchema, SingleSelectEnumSchemaSchema, StringSchemaSchema, SubscribeRequestParamsSchema, SubscribeRequestSchema, SubscriptionFilterSchema, SubscriptionsAcknowledgedNotificationParamsSchema, SubscriptionsAcknowledgedNotificationSchema, SubscriptionsListenRequestParamsSchema, SubscriptionsListenRequestSchema, SubscriptionsListenResultMetaSchema, SubscriptionsListenResultSchema, TRACEPARENT_META_KEY, TRACESTATE_META_KEY, TaskAugmentedRequestParamsSchema, TaskCreationParamsSchema, TaskMetadataSchema, TaskSchema, TaskStatusNotificationParamsSchema, TaskStatusNotificationSchema, TaskStatusSchema, TextContentSchema, TextResourceContentsSchema, TitledMultiSelectEnumSchemaSchema, TitledSingleSelectEnumSchemaSchema, ToolAnnotationsSchema, ToolChoiceSchema, ToolExecutionSchema, ToolListChangedNotificationSchema, ToolResultContentSchema, ToolSchema, ToolUseContentSchema, UnsubscribeRequestParamsSchema, UnsubscribeRequestSchema, UntitledMultiSelectEnumSchemaSchema, UntitledSingleSelectEnumSchemaSchema } from "@modelcontextprotocol/core/internal";
+@@ -6781,7 +6783,7 @@ var ReadBuffer = class {
+ 	}
+ };
+ function deserializeMessage(line) {
+-	return JSONRPCMessageSchema.parse(JSON.parse(line));
++	return JSONRPCMessageSchema.parse(parseMcpJson(line));
+ }
+ function serializeMessage(message) {
+ 	return JSON.stringify(message) + "\n";
+@@ -6865,7 +6867,7 @@ function fetchWithinOrigin(baseFetch) {
  			const target = redirectTarget(current, response);
  			if (!target || followed === MAX_REDIRECTS) return response;
  			const from = new URL(current);
@@ -330,39 +615,42 @@
  			const keepsUserinfo = !(target.username || target.password) || target.username === from.username && target.password === from.password;
  			if (!keepsMethod || !keepsUserinfo || !isWithinOrigin(from, target)) return response;
  			await response.text?.().catch(() => {});
---- a/dist/index.d.mts
-+++ b/dist/index.d.mts
-@@ -369,6 +369,13 @@
-   /** Fetch function configured with the transport's `requestInit`, for making auth requests. */
-   fetchFn: FetchLike;
+diff --git a/dist/src-ohtppAR3.cjs b/dist/src-ohtppAR3.cjs
+index 7d93144..6503bb8 100644
+--- a/dist/src-ohtppAR3.cjs
++++ b/dist/src-ohtppAR3.cjs
+@@ -1,3 +1,4 @@
++const { parseMcpJson } = require("./precision.cjs");
+ const require_chunk = require('./chunk-Bnu9O96Y.cjs');
+ const require_dialects = require('./dialects-BGO_ZrYF.cjs');
+ let _modelcontextprotocol_core_internal = require("@modelcontextprotocol/core/internal");
+@@ -6782,7 +6783,7 @@ var ReadBuffer = class {
+ 	}
+ };
+ function deserializeMessage(line) {
+-	return _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(JSON.parse(line));
++	return _modelcontextprotocol_core_internal.JSONRPCMessageSchema.parse(parseMcpJson(line));
  }
-+/** Context for an OAuth provider's request-correlated 401 hook. */
-+interface OAuthUnauthorizedContext extends UnauthorizedContext {
-+  /** Exact token set used by the rejected request. Never log it. */
-+  readonly presentedTokens?: Readonly<StoredOAuthTokens>;
-+}
-+/** Runs the SDK's existing OAuth 401 flow through token persistence. */
-+type ContinueOAuthUnauthorized = (options?: { fetchFn?: FetchLike }) => Promise<void>;
- /**
-  * Minimal interface for authenticating MCP client transports with bearer tokens.
-  *
-@@ -491,6 +498,11 @@
-    *   keyed by `ctx.issuer`.
-    */
-   saveTokens(tokens: StoredOAuthTokens, ctx?: OAuthClientInformationContext): void | Promise<void>;
-+  /**
-+   * Optional request-correlated hook around the SDK's default post-401 OAuth flow.
-+   * Calling `continueDefault()` performs discovery, refresh, and `saveTokens()`.
-+   */
-+  onOAuthUnauthorized?(context: OAuthUnauthorizedContext, continueDefault: ContinueOAuthUnauthorized): Promise<void>;
-   /**
-    * Invoked to redirect the user agent to the given URL to begin the authorization flow.
-    */
-@@ -2138,6 +2150,7 @@
-   onmessage?: (message: JSONRPCMessage) => void;
-   constructor(url: URL, opts?: SSEClientTransportOptions);
-   private _last401Response?;
-+  private _last401PresentedToken?;
-   private _connectAuthRetried;
-   /** `baseFetch` with redirects handled as `redirectPolicy` says. */
-   private _redirects;
+ function serializeMessage(message) {
+ 	return JSON.stringify(message) + "\n";
+@@ -6866,7 +6867,7 @@ function fetchWithinOrigin(baseFetch) {
+ 			const target = redirectTarget(current, response);
+ 			if (!target || followed === MAX_REDIRECTS) return response;
+ 			const from = new URL(current);
+-			const keepsMethod = method === "GET" || response.status === 307 || response.status === 308;
++			const keepsMethod = method === "GET" || method === "HEAD" || response.status === 307 || response.status === 308 || ((response.status === 301 || response.status === 302) && method !== "POST");
+ 			const keepsUserinfo = !(target.username || target.password) || target.username === from.username && target.password === from.password;
+ 			if (!keepsMethod || !keepsUserinfo || !isWithinOrigin(from, target)) return response;
+ 			await response.text?.().catch(() => {});
+diff --git a/package.json b/package.json
+index 6a77a83..ac7b284 100644
+--- a/package.json
++++ b/package.json
+@@ -20,6 +20,7 @@
+     "client"
+   ],
+   "exports": {
++    "./precision": {"types": "./dist/precision.d.ts", "default": "./dist/precision.cjs"},
+     ".": {
+       "import": {
+         "types": "./dist/index.d.mts",

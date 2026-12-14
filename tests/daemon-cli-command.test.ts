@@ -306,6 +306,28 @@ describe('daemon CLI restart', () => {
     );
   });
 
+  it('reports ignored stale legacy metadata on stderr and keeps migrate stdout machine-readable', async () => {
+    legacyDaemonsMock.mockImplementation(async (onStale?: (notice: string) => void) => {
+      onStale?.('Ignoring stale legacy daemon metadata a.json');
+      return [{ pid: 7, socketPath: '/tmp/daemon-b.sock', verified: false }];
+    });
+    stopVerifiedLegacyDaemonsMock.mockImplementation(async (onStale?: (notice: string) => void) => {
+      onStale?.('Ignoring stale legacy daemon metadata c.json');
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await handleDaemonCli(['migrate'], { configPath: '/tmp/config.json' });
+      expect(log.mock.calls).toEqual([['[{"pid":7,"verified":false}]']]);
+      expect(warn).toHaveBeenCalledWith('[mcporter] Ignoring stale legacy daemon metadata a.json');
+      await handleDaemonCli(['migrate', '--stop-legacy', '--confirmed-drained'], { configPath: '/tmp/config.json' });
+      expect(warn).toHaveBeenCalledWith('[mcporter] Ignoring stale legacy daemon metadata c.json');
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it('reports a legacy stop without the drain confirmation as a usage error', async () => {
     await expect(handleDaemonCli(['migrate', '--stop-legacy'], { configPath: '/tmp/config.json' })).rejects.toThrow(
       new CliUsageError('Drain all legacy clients first, then pass --confirmed-drained.')

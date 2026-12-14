@@ -7,6 +7,7 @@ export async function startOAuthFixture(
     redirectUris?: (requested: string[]) => string[];
     scopes?: string[];
     challengeScope?: string;
+    acceptAuthenticatedMcp?: boolean;
   } = {}
 ) {
   let origin = '';
@@ -19,6 +20,34 @@ export async function startOAuthFixture(
       response.end(JSON.stringify(body));
     };
     if (url.pathname === '/mcp') {
+      if (options.acceptAuthenticatedMcp && request.headers.authorization === 'Bearer synthetic-access-token') {
+        if (request.method !== 'POST') {
+          response.writeHead(405).end();
+          return;
+        }
+        const message = JSON.parse(await readBody(request)) as {
+          id?: string | number;
+          method: string;
+          params?: { protocolVersion?: string };
+        };
+        if (message.id === undefined) {
+          response.writeHead(202).end();
+        } else {
+          json({
+            jsonrpc: '2.0',
+            id: message.id,
+            result:
+              message.method === 'initialize'
+                ? {
+                    protocolVersion: message.params?.protocolVersion,
+                    capabilities: { tools: {} },
+                    serverInfo: { name: 'synthetic-oauth', version: '1' },
+                  }
+                : { tools: [] },
+          });
+        }
+        return;
+      }
       response.setHeader(
         'www-authenticate',
         `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"${options.challengeScope ? `, scope="${options.challengeScope}"` : ''}`

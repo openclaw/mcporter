@@ -1,16 +1,20 @@
 import { analyzeConnectionError, type ConnectionIssue } from '../error-classifier.js';
 import { wrapCallResult } from '../result-utils.js';
+import { UnsupportedNumericPrecisionError } from '../json-precision.js';
+import { DeferredNumericLiteral } from './call-argument-values.js';
 import type { ServerDefinition } from '../config.js';
 import type { Runtime } from '../runtime.js';
 import { type CallArgsParseResult, type GenericLongFlagArgument, parseCallArguments } from './call-arguments.js';
 import {
   buildUnknownCallFlagMessage,
   buildUnvalidatedCallFlagMessage,
-  CALL_HELP_ARGUMENT_LINES,
+  CALL_HELP_ARGUMENT_ROWS,
   CALL_HELP_EXAMPLE_LINES,
-  CALL_HELP_RUNTIME_FLAG_LINES,
+  CALL_HELP_RUNTIME_FLAG_ROWS,
+  CALL_HELP_SELECTOR_ROWS,
 } from './call-help.js';
-import { renderAdhocServerHelpLines } from './adhoc-help.js';
+import { formatHelpRows, type HelpRow, helpFlagWidth } from './help-rows.js';
+import { ADHOC_SERVER_HELP_ENTRIES } from './adhoc-help.js';
 import { CliUsageError } from './errors.js';
 import {
   persistPreparedEphemeralServer,
@@ -232,23 +236,27 @@ function isErrorCallResult(result: unknown): boolean {
 }
 
 export function printCallHelp(): void {
+  const adhocRows = ADHOC_SERVER_HELP_ENTRIES.map((entry): HelpRow => [entry.flag, entry.description]);
+  const flagWidth = helpFlagWidth(
+    CALL_HELP_SELECTOR_ROWS,
+    CALL_HELP_ARGUMENT_ROWS,
+    CALL_HELP_RUNTIME_FLAG_ROWS,
+    adhocRows
+  );
   const lines = [
     'Usage: mcporter call <server.tool | url> [arguments] [flags]',
     '',
     'Selectors:',
-    '  server.tool            Use a configured server and tool (e.g., linear.list_issues).',
-    '  https://host/mcp.tool  Call a tool by full HTTP URL (auto-registers ad-hoc).',
-    '  --server <name>        Override the server name.',
-    '  --tool <name>          Override the tool name.',
+    ...formatHelpRows(CALL_HELP_SELECTOR_ROWS, flagWidth),
     '',
     'Arguments:',
-    ...CALL_HELP_ARGUMENT_LINES,
+    ...formatHelpRows(CALL_HELP_ARGUMENT_ROWS, flagWidth),
     '',
     'Runtime flags:',
-    ...CALL_HELP_RUNTIME_FLAG_LINES,
+    ...formatHelpRows(CALL_HELP_RUNTIME_FLAG_ROWS, flagWidth),
     '',
     'Ad-hoc servers:',
-    ...renderAdhocServerHelpLines(),
+    ...formatHelpRows(adhocRows, flagWidth),
     '',
     'Examples:',
     ...CALL_HELP_EXAMPLE_LINES,
@@ -360,8 +368,12 @@ async function enforceSchemaAwareArgumentTypes(
   disableOAuth: boolean | undefined
 ): Promise<Record<string, unknown>> {
   const requiresFlagValidation = (genericLongFlagArguments?.length ?? 0) > 0;
+  const precisionEntries = Object.entries(args).filter(
+    (entry): entry is [string, DeferredNumericLiteral] => entry[1] instanceof DeferredNumericLiteral
+  );
   if (
     !requiresFlagValidation &&
+    precisionEntries.length === 0 &&
     (!stringCandidates || Object.keys(stringCandidates).length === 0) &&
     (!arrayCandidates || Object.keys(arrayCandidates).length === 0)
   ) {
@@ -379,7 +391,10 @@ async function enforceSchemaAwareArgumentTypes(
     }
   }
   if (!tools) {
-    return args;
+    if (precisionEntries.some(([, literal]) => !literal.wasLiteralString)) throw new UnsupportedNumericPrecisionError();
+    return Object.fromEntries(
+      Object.entries(args).map(([key, value]) => [key, value instanceof DeferredNumericLiteral ? value.raw : value])
+    );
   }
   const toolInfo = tools.find((entry) => entry.tool.name === tool);
   const schema = toolInfo?.tool.inputSchema;
@@ -398,17 +413,34 @@ async function enforceSchemaAwareArgumentTypes(
       throw new CliUsageError(buildUnknownCallFlagMessage(flag.token));
     }
   }
-  if (!schemaProperties) {
-    return args;
-  }
+  const propertySchema = (key: string): unknown => readPropertySchema(schema, key);
 
   let corrected: Record<string, unknown> | undefined;
+  for (const [key, literal] of precisionEntries) {
+    const descriptor = propertySchema(key);
+    const allowsString = schemaAllowsType(descriptor, 'string', literal.raw);
+    if (
+      literal.wasLiteralString &&
+      arrayCandidates?.[key] !== undefined &&
+      allowsString === false &&
+      schemaAllowsType(descriptor, 'array') === true
+    ) {
+      corrected ??= { ...args };
+      corrected[key] = [literal.raw];
+      continue;
+    }
+    if (allowsString !== true && !(allowsString === undefined && literal.wasLiteralString))
+      throw new UnsupportedNumericPrecisionError();
+    corrected ??= { ...args };
+    corrected[key] = literal.raw;
+  }
+  args = corrected ?? args;
   for (const [key, rawValue] of Object.entries(stringCandidates ?? {})) {
     const value = args[key];
     if (typeof value === 'string') {
       continue;
     }
-    const descriptor = schemaProperties[key];
+    const descriptor = propertySchema(key);
     if (!schemaAllowsType(descriptor, 'string', rawValue)) {
       continue;
     }
@@ -424,7 +456,7 @@ async function enforceSchemaAwareArgumentTypes(
     if (typeof args[key] !== 'string') {
       continue;
     }
-    const descriptor = schemaProperties[key];
+    const descriptor = propertySchema(key);
     if (!schemaAllowsType(descriptor, 'array') || schemaAllowsType(descriptor, 'string') !== false) {
       continue;
     }
@@ -443,6 +475,33 @@ function readSchemaProperties(schema: unknown): Record<string, unknown> | undefi
     return undefined;
   }
   return properties as Record<string, unknown>;
+}
+
+function readPropertySchema(schema: unknown, key: string): unknown {
+  if (schema === false) return false;
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return undefined;
+  const record = schema as Record<string, unknown>;
+  const matching: unknown[] = [];
+  const properties = readSchemaProperties(schema);
+  if (properties && Object.hasOwn(properties, key)) matching.push(properties[key]);
+  const patterns = record.patternProperties;
+  if (patterns && typeof patterns === 'object' && !Array.isArray(patterns)) {
+    for (const [pattern, descriptor] of Object.entries(patterns)) {
+      try {
+        if (new RegExp(pattern).test(key)) matching.push(descriptor);
+      } catch {
+        /* Invalid schema patterns cannot establish a supported type. */
+      }
+    }
+  }
+  if (!matching.length) matching.push(record.additionalProperties);
+  for (const combinator of ['allOf', 'anyOf', 'oneOf'] as const) {
+    const branches = record[combinator];
+    if (Array.isArray(branches)) {
+      matching.push({ [combinator]: branches.map((branch) => readPropertySchema(branch, key)) });
+    }
+  }
+  return { allOf: matching };
 }
 
 function schemaAllowsType(descriptor: unknown, expected: string, rawString?: string): boolean | undefined {
