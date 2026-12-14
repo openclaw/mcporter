@@ -227,6 +227,7 @@ function applyTrailingArguments(positional: string[], result: CallArgsParseResul
       result.server = value as string;
       continue;
     }
+    clearCoercionCandidates(result, [parsed.key]);
     if (typeof value !== 'string') {
       result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
       result.schemaStringCoercionCandidates[parsed.key] = schemaValue;
@@ -337,7 +338,7 @@ function consumeJsonArgsFlag(context: FlagHandlerContext, flagName: string, miss
   return context.index + 2;
 }
 
-// Explicitly typed values (JSON flags, call expressions) replace earlier raw text, so drop its schema-repair hints.
+// Schema repair hints belong to the value that supplied them. Discard them when a key is overwritten.
 function clearCoercionCandidates(result: CallArgsParseResult, keys: string[]): void {
   for (const key of keys) {
     delete result.schemaStringCoercionCandidates?.[key];
@@ -360,6 +361,7 @@ function handleNamedArgumentFlag(context: FlagHandlerContext): number {
       ? consumeFlagValue(context.args, context.index, token, `Flag '${token}' requires a value.`)
       : body.slice(eqIndex + 1);
   const { value, schemaValue } = resolveNamedArgumentValue(rawValue, context.state.coercionMode);
+  clearCoercionCandidates(context.result, [key]);
   if (typeof value !== 'string') {
     context.result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
     context.result.schemaStringCoercionCandidates[key] = schemaValue;
