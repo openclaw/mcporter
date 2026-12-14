@@ -176,6 +176,10 @@ describe('command string parsing', () => {
       command: String.raw`node "say \"hi\"" "a\\b" "\$HOME" plain\ value`,
       expected: { command: 'node', args: ['say "hi"', String.raw`a\b`, '$HOME', 'plain value'] },
     },
+    {
+      command: String.raw`node 'it\'s ready' tail`,
+      expected: { command: 'node', args: ["it's ready", 'tail'] },
+    },
   ])('keeps literal backslashes inside quotes in $command', async ({ command, expected }) => {
     tmpDir = await fs.mkdtemp(TMP_PREFIX);
     const configPath = path.join(tmpDir, 'mcporter.json');
@@ -198,6 +202,19 @@ describe('command string parsing', () => {
     const servers = await loadServerDefinitions({ configPath, rootDir: tmpDir });
 
     expect(servers[0]?.command).toMatchObject({ kind: 'stdio', command: executable, args: [] });
+  });
+
+  it('does not take a relative path without spaces as written just because it exists beside the config', async () => {
+    tmpDir = await fs.mkdtemp(TMP_PREFIX);
+    await fs.mkdir(path.join(tmpDir, 'bin'));
+    const configPath = path.join(tmpDir, 'mcporter.json');
+    const command = String.raw`./bin/ser\ver`;
+    await fs.writeFile(configPath, JSON.stringify({ imports: [], mcpServers: { local: { command } } }));
+    if (process.platform !== 'win32') await fs.writeFile(path.join(tmpDir, 'bin', 'ser\\ver'), '');
+
+    const servers = await loadServerDefinitions({ configPath, rootDir: tmpDir });
+
+    expect(servers[0]?.command).toMatchObject({ kind: 'stdio', command: './bin/server', args: [] });
   });
 
   it('trims padding around an existing executable path', async () => {

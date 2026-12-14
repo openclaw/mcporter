@@ -244,6 +244,10 @@ function isExistingCommandPath(value: string, baseDir: string, home?: string): b
     return false;
   }
   const expanded = expandHome(trimmed, home);
+  // A relative path without spaces is launched from `cwd`, which may differ from `baseDir`, so leave it to the parser.
+  if (!trimmed.includes(' ') && !path.isAbsolute(expanded)) {
+    return false;
+  }
   const resolved = path.isAbsolute(expanded) ? expanded : path.resolve(baseDir, expanded);
   try {
     return fs.statSync(resolved).isFile();
@@ -308,13 +312,15 @@ function parseCommandString(value: string): string[] {
 
   for (const char of value.trim()) {
     if (escapeNext) {
-      // Inside double quotes only `"`, `\` and `$` are escapable; other backslashes are literal (Windows paths).
-      current += inDoubleQuote && !'"\\$'.includes(char) ? `\\${char}` : char;
+      // Inside quotes most backslashes are literal (Windows paths). Only `"`, `\` and `$` are escapable inside
+      // double quotes, and only `'` inside single quotes.
+      const literal = (inDoubleQuote && !'"\\$'.includes(char)) || (inSingleQuote && char !== "'");
+      current += literal ? `\\${char}` : char;
       escapeNext = false;
       continue;
     }
 
-    if (char === '\\' && !inSingleQuote) {
+    if (char === '\\') {
       escapeNext = true;
       continue;
     }
