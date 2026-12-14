@@ -78,6 +78,15 @@ describe('config import helpers', () => {
     expect(entries?.get('test')?.baseUrl).toBe('https://codex.local/mcp');
   });
 
+  // parseJsonBuffer removes one BOM and rejects the second; TOML BOM handling must not change that.
+  it('still ignores a JSON import that starts with two UTF-8 BOMs', async () => {
+    await fs.mkdir(TEMP_DIR, { recursive: true });
+    const jsonPath = path.join(TEMP_DIR, 'double-bom.json');
+    await fs.writeFile(jsonPath, '\uFEFF\uFEFF{"mcpServers":{"a":{"baseUrl":"https://a.local/mcp"}}}', 'utf8');
+    const entries = await readExternalEntries(jsonPath);
+    expect(entries?.size ?? 0).toBe(0);
+  });
+
   it('treats empty JSON import files as having no entries', async () => {
     await fs.mkdir(TEMP_DIR, { recursive: true });
     const jsonPath = path.join(TEMP_DIR, 'claude.json');
