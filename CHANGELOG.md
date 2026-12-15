@@ -8,6 +8,7 @@
 - Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).
 - Share generic stdio connections across caller shell history changes while preserving explicit environment inputs. Thanks @machineyearningengineer (#536).
 - Update JOSE, Ora, Vite and lint/format tooling within the dependency cooldown policy.
+- Add a Sofya example: search the web and fetch pages over hosted HTTP MCP with an API key. Thanks @yusufgurdogan.
 
 ## [0.18.0] - 2026-12-09
 
