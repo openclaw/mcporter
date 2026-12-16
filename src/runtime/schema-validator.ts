@@ -35,7 +35,7 @@ function normalizeSchema(schema: unknown): unknown {
     Object.entries(schema).flatMap(([key, value]) => {
       // Rust schema generators emit these as annotations. Ajv already ignores
       // them; omit them from its compilation copy without changing validation.
-      if (key === 'format' && (value === 'uint32' || value === 'uint64')) return [];
+      if (key === 'format' && (value === 'uint' || value === 'uint32' || value === 'uint64')) return [];
       if (schemaMaps.has(key) && isRecord(value)) {
         return [
           [key, Object.fromEntries(Object.entries(value).map(([name, child]) => [name, normalizeSchema(child)]))],

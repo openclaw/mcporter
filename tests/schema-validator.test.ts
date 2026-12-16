@@ -36,6 +36,18 @@ describe('output schema format compatibility', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('accepts the Rust uint annotation without weakening integer validation', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const validate = createOutputSchemaValidator().getValidator({
+      type: 'object',
+      properties: { body_bytes: { type: 'integer', format: 'uint', minimum: 0 } },
+    });
+    expect(validate({ body_bytes: 0 }).valid).toBe(true);
+    expect(validate({ body_bytes: -1 }).valid).toBe(false);
+    expect(validate({ body_bytes: 1.5 }).valid).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('normalizes referenced definitions and conditional subschemas', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const validate = createOutputSchemaValidator().getValidator({
