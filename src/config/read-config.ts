@@ -69,7 +69,6 @@ const CONFIG_ACCESS_PROBLEMS: Record<string, string> = {
 };
 
 class ConfigFileAccessError extends CliUsageError {
-  // Keeps the errno code so callers such as `config add` still create a missing explicit file.
   readonly code: string;
 
   constructor(message: string, code: string, cause: unknown) {

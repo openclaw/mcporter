@@ -81,7 +81,6 @@ describe('loadServerDefinitions when config is optional', () => {
   it.each([
     { name: 'missing', target: 'does-not-exist.json', code: 'ENOENT', problem: 'does not exist' },
     { name: 'a directory', target: 'config-dir', code: 'EISDIR', problem: 'is a directory, not a file' },
-    // Windows reports a path below a regular file as ENOENT.
     process.platform === 'win32'
       ? { name: 'under a file', target: 'plain-file/mcporter.json', code: 'ENOENT', problem: 'does not exist' }
       : {
