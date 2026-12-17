@@ -6,6 +6,11 @@ import { legacyDaemons, stopVerifiedLegacyDaemons } from '../src/daemon/migratio
 import { daemonRunDir, secureDaemonDirectory, upgradeLegacyDaemonDirectory } from '../src/daemon/paths.js';
 import { privateFixtureDirectory } from './helpers/private-directory.js';
 
+async function publicDirectory(target: string): Promise<void> {
+  await fs.mkdir(target);
+  await fs.chmod(target, 0o755);
+}
+
 async function mode(target: string): Promise<number> {
   return (await fs.lstat(target)).mode & 0o7777;
 }
@@ -40,7 +45,7 @@ describe.skipIf(process.platform === 'win32')('POSIX legacy directory upgrade', 
   it('upgrades empty legacy state explicitly, leaves parent and unrelated directories unchanged, and is idempotent', async () => {
     await legacyDirectory();
     const unrelated = path.join(root, 'other');
-    await fs.mkdir(unrelated, { mode: 0o755 });
+    await publicDirectory(unrelated);
     const parentMode = await mode(root);
     expect(await legacyDaemons()).toEqual([]);
     expect(await mode(directory)).toBe(0o755);
@@ -79,9 +84,12 @@ describe.skipIf(process.platform === 'win32')('POSIX legacy directory upgrade', 
 
   it.each(['symlink', 'file'])('refuses a %s without changing its target', async (kind) => {
     const target = path.join(root, 'target');
-    await fs.mkdir(target, { mode: 0o755 });
+    await publicDirectory(target);
     if (kind === 'symlink') await fs.symlink(target, directory);
-    else await fs.writeFile(directory, 'unchanged', { mode: 0o755 });
+    else {
+      await fs.writeFile(directory, 'unchanged');
+      await fs.chmod(directory, 0o755);
+    }
     await expect(legacyDaemons()).rejects.toThrow('current-user-owned directory');
     await expect(stopVerifiedLegacyDaemons()).rejects.toThrow('current-user-owned directory');
     expect(await mode(target)).toBe(0o755);
@@ -95,12 +103,12 @@ describe.skipIf(process.platform === 'win32')('POSIX legacy directory upgrade', 
     await legacyDirectory();
     const moved = path.join(root, 'original');
     const target = path.join(root, 'target');
-    await fs.mkdir(target, { mode: 0o755 });
+    await publicDirectory(target);
     const open = fs.open.bind(fs);
     vi.spyOn(fs, 'open').mockImplementationOnce(async (...args) => {
       await fs.rename(directory, moved);
       if (kind === 'symlink') await fs.symlink(target, directory);
-      else await fs.mkdir(directory, { mode: 0o755 });
+      else await publicDirectory(directory);
       return open(...args);
     });
     await expect(upgradeLegacyDaemonDirectory(directory)).rejects.toThrow();
@@ -118,7 +126,7 @@ describe.skipIf(process.platform === 'win32')('POSIX legacy directory upgrade', 
       const chmod = handle.chmod.bind(handle);
       vi.spyOn(handle, 'chmod').mockImplementationOnce(async (permissions) => {
         await fs.rename(directory, moved);
-        await fs.mkdir(directory, { mode: 0o755 });
+        await publicDirectory(directory);
         return chmod(permissions);
       });
       return handle;

@@ -108,39 +108,42 @@ it('authenticates a reserved owner upgrade when initial discovery created no Chr
   }
 });
 
-it('drains a known Chrome call and upgrades the same authenticated listener without replay', async () => {
-  const f = await chromeRecoveryFixture({ hostUpgrade: true });
-  try {
-    const first = fixtureResult(await f.call('one', 'identity'));
-    await f.generic('create_entities', { entities: ['retained-session'] });
-    const held = outcome(f.call('one', 'held_known_write'));
-    await f.waitForFile('known-held');
-    f.relay.upgradeToV3();
-    const queued = outcome(f.call('two', 'identity'));
-    await vi.waitFor(() => {
-      const status = f.host.status();
-      expect(
-        status.servers.find((server) => server.connectionId === status.browserOwner?.connectionId)?.activeCalls
-      ).toBe(2);
-    });
-    await f.releaseKnownCall();
-    expect((await held).ok).toBe(true);
-    const result = await queued;
-    if (!result.ok) throw result.error;
-    const replacement = fixtureResult(result.result);
-    expect(replacement.id).not.toBe(first.id);
-    expect(fixtureResult(await f.call('one', 'identity')).id).toBe(replacement.id);
-    expect(await f.lines('effects')).toEqual(['known-write']);
-    expect(await f.lines('requests')).toEqual(['identity', 'identity', 'identity']);
-    expect(await f.launches()).toHaveLength(2);
-    expect(f.host.status().servers[0]?.connectionGeneration).toBe(2);
-    expect(await f.generic('list_entities', {})).toMatchObject({
-      structuredContent: { entities: ['retained-session'] },
-    });
-  } finally {
-    await f.close();
+it.each([false, true])(
+  'drains a known Chrome call and upgrades the same listener without replay (explicit URL %s)',
+  async (explicitUrl) => {
+    const f = await chromeRecoveryFixture({ hostUpgrade: true, explicitUrl });
+    try {
+      const first = fixtureResult(await f.call('one', 'identity'));
+      await f.generic('create_entities', { entities: ['retained-session'] });
+      const held = outcome(f.call('one', 'held_known_write'));
+      await f.waitForFile('known-held');
+      f.relay.upgradeToV3();
+      const queued = outcome(f.call('two', 'identity'));
+      await vi.waitFor(() => {
+        const status = f.host.status();
+        expect(
+          status.servers.find((server) => server.connectionId === status.browserOwner?.connectionId)?.activeCalls
+        ).toBe(2);
+      });
+      await f.releaseKnownCall();
+      expect((await held).ok).toBe(true);
+      const result = await queued;
+      if (!result.ok) throw result.error;
+      const replacement = fixtureResult(result.result);
+      expect(replacement.id).not.toBe(first.id);
+      expect(fixtureResult(await f.call('one', 'identity')).id).toBe(replacement.id);
+      expect(await f.lines('effects')).toEqual(['known-write']);
+      expect(await f.lines('requests')).toEqual(['identity', 'identity', 'identity']);
+      expect(await f.launches()).toHaveLength(2);
+      expect(f.host.status().servers[0]?.connectionGeneration).toBe(2);
+      expect(await f.generic('list_entities', {})).toMatchObject({
+        structuredContent: { entities: ['retained-session'] },
+      });
+    } finally {
+      await f.close();
+    }
   }
-});
+);
 
 it('keeps a warm prefer-policy replacement on authenticated v3 when CDP setup fails', async () => {
   const f = await chromeRecoveryFixture({ hostUpgrade: true, relayPolicy: 'prefer' });
@@ -432,6 +435,7 @@ async function chromeRecoveryFixture(
     holdSetup?: boolean;
     protocolVersion?: 'legacy' | 'auto';
     hostUpgrade?: boolean;
+    explicitUrl?: boolean;
     failSecondDiscovery?: boolean;
     holdSecondDiscovery?: boolean;
     relayPolicy?: 'prefer' | 'require';
@@ -516,7 +520,7 @@ async function chromeRecoveryFixture(
     const env: Record<string, string> = { ...relay.definition.env, HOME: root, USERPROFILE: root };
     if (options.hostUpgrade) {
       delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR;
-      delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_URL;
+      if (!options.explicitUrl) delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_URL;
     }
     const definition: ServerDefinition = {
       name: 'chrome-devtools',

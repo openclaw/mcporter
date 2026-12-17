@@ -65,7 +65,8 @@ child process, which mcporter will now terminate during shutdown.
 
 - The diagnostics only appear when `MCPORTER_DEBUG_HANG=1` is set. They are written to stderr, so `--output json` on stdout stays parseable.
 - Killing residual children is best-effort; if you see repeated `kill-failed`
-  messages, manually terminate the PID listed in the log.
+  messages, manually terminate the PID listed in the log. A child reported as
+  `already exited with code N` (or `signal …`) has already ended and needs no action.
 - Always keep tmux sessions tidy after debugging: `tmux kill-session -t
   <session>`.
 - The CLI now forces `process.exit(0)` after cleanup by default so Node never

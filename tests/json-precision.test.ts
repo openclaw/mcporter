@@ -84,7 +84,7 @@ describe('supported numeric precision', () => {
   );
 
   it('never interprets digits inside strings and leaves malformed JSON as a syntax error', () => {
-    expect(parseJsonWithPrecision('{"id":"730027840032501799","quote":"\\\"12345678901234567890"}')).toEqual({
+    expect(parseJsonWithPrecision('{"id":"730027840032501799","quote":"\\"12345678901234567890"}')).toEqual({
       id: '730027840032501799',
       quote: '"12345678901234567890',
     });

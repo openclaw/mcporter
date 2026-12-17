@@ -1,6 +1,6 @@
 {
   "name": "mcporter",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "description": "TypeScript runtime and CLI for connecting to configured Model Context Protocol servers.",
   "keywords": [
     "cli",
@@ -41,7 +41,7 @@
   "scripts": {
     "mcporter": "tsx src/cli.ts",
     "mcp": "pnpm exec tsx src/cli.ts",
-    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').chmodSync('dist/cli.js', 0o755)\"",
+    "build": "pnpm clean && tsc -p tsconfig.build.json && node -e \"require('fs').chmodSync('dist/cli.js', 0o755)\"",
     "build:bun": "bun scripts/build-bun.ts",
     "check": "pnpm format:check && pnpm lint:oxlint && pnpm typecheck",
     "format": "oxfmt .",
@@ -56,7 +56,7 @@
     "test:live": "MCP_LIVE_TESTS=1 vitest run tests/live",
     "test:coverage": "pnpm build && cross-env MCPORTER_TEST_REPORTER=quiet vitest run --coverage",
     "clean": "rimraf dist",
-    "dev": "tsc -w -p tsconfig.build.json",
+    "dev": "tsc -w -p tsconfig.build.json --sourceMap --declarationMap",
     "prepublishOnly": "pnpm check && pnpm test && pnpm build",
     "docs:list": "pnpm exec tsx scripts/docs-list.ts",
     "docs:site": "node scripts/build-docs-site.mjs",
@@ -77,9 +77,9 @@
     "acorn": "^8.19.0",
     "commander": "^15.1.0",
     "es-toolkit": "^1.53.2",
-    "jose": "^6.2.19",
+    "jose": "^6.3.1",
     "jsonc-parser": "^3.3.1",
-    "ora": "^9.4.1",
+    "ora": "^10.0.0",
     "rolldown": "1.4.0",
     "zod": "^4.6.7"
   },
@@ -93,13 +93,13 @@
     "bun-types": "^1.4.5",
     "cross-env": "^10.1.0",
     "express": "^5.3.0",
-    "oxfmt": "^0.78.0",
-    "oxlint": "^1.93.0",
-    "oxlint-tsgolint": "^7.0.2006",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "rimraf": "^6.1.4",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "8.4.1",
+    "vite": "8.4.2",
     "vitest": "^5.1.2"
   },
   "bundleDependencies": [

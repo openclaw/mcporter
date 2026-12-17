@@ -155,7 +155,8 @@ async function discoverRelayBaseUrl(
   keyId: string,
   timeoutMs: number,
   policy: ChromeDevtoolsRelayPolicy,
-  options: ChromeDevtoolsRelayIdentityOptions
+  options: ChromeDevtoolsRelayIdentityOptions,
+  explicit?: URL
 ): Promise<OpenClawRelayDescriptor> {
   const configured = env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR?.trim();
   const discovered = configured
@@ -169,6 +170,14 @@ async function discoverRelayBaseUrl(
         isFile: options.discovery?.isFile,
         cwd: options.discovery?.cwd,
       }).catch((): OpenClawRelayDiscoveryResult => ({ reason: 'unavailable' }));
+  if (
+    explicit &&
+    (discovered.reason === 'unavailable' ||
+      discovered.reason === 'key-id-mismatch' ||
+      discovered.descriptor?.protocol.version === 2)
+  ) {
+    return { url: explicit, keyId, listener: `relay:${explicit.port || 80}`, protocol: { version: 2 } };
+  }
   if (discovered.reason === 'success' && discovered.descriptor) return discovered.descriptor;
   throw new ChromeDevtoolsRelayDiscoveryError(
     discovered.reason === 'success' ? 'malformed' : discovered.reason,
@@ -185,13 +194,14 @@ async function selectRelayDescriptor(
   policy: ChromeDevtoolsRelayPolicy,
   options: ChromeDevtoolsRelayIdentityOptions
 ): Promise<RetainedChromeDevtoolsRelayDescriptor> {
-  const descriptor = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options);
   const explicit = explicitRelayBaseUrl(env);
   if (explicit.explicit && !explicit.url) throw new ChromeDevtoolsRelayDiscoveryError('unsafe', policy, timeoutMs);
   const configuredOwner = env.MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER?.trim();
+  const direct = explicit.url && !env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR?.trim() ? explicit.url : undefined;
+  const descriptor = await discoverRelayBaseUrl(env, keyId, timeoutMs, policy, options, direct);
   if (
     explicit.url &&
-    explicit.url.origin !== descriptor.url.origin &&
+    explicit.url.port !== descriptor.url.port &&
     (!env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR?.trim() || (!descriptor.owner && !configuredOwner))
   )
     throw new ChromeDevtoolsRelayDiscoveryError('incompatible', policy, timeoutMs);
@@ -203,13 +213,16 @@ async function selectRelayDescriptor(
       normalizeOpenClawProfile(env.OPENCLAW_PROFILE) ?? 'default',
     ]);
   const profile = descriptor.profile ?? 'default';
+  const url = explicit.url ?? descriptor.url;
   const aliases = [
+    browserProtocolAlias(['transport-owner', owner, url.origin]),
+    browserProtocolAlias(['transport-key', keyId, url.origin]),
     browserProtocolAlias(['owner', owner, descriptor.listener]),
     browserProtocolAlias(['key', keyId, descriptor.listener]),
     ...(descriptor.owner ? [browserProtocolAlias(['host', descriptor.owner, profile, descriptor.listener])] : []),
   ];
   await retainBrowserProtocolMinimum(aliases, descriptor.protocol.version);
-  return { ...descriptor, url: explicit.url ?? descriptor.url, minimumAliases: aliases };
+  return { ...descriptor, url, minimumAliases: aliases };
 }
 
 const lastDecisions = new Map<string, ChromeDevtoolsRelayDecision>();

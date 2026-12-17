@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { parseTree, type Node as JsonNode, type ParseError } from 'jsonc-parser';
+import { parseStrictJson } from './chrome-devtools-relay-client.js';
 import {
   BROWSER_RELAY_AUTH_CHALLENGE_PATH,
   BROWSER_RELAY_AUTH_COMPLETE_PATH,
@@ -21,8 +21,10 @@ import {
   BROWSER_RELAY_CDP_TRANSPORT,
 } from './browser-relay-auth-v2.js';
 
-const OPENCLAW_CDP_ARGS = ['browser', 'extension', 'cdp', '--json'] as const;
-const OPENCLAW_WINDOWS_COMMAND_SUFFIX = 'browser extension cdp --json';
+const OPENCLAW_CDP_ARGS = ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'] as const;
+const OPENCLAW_WINDOWS_COMMAND_SUFFIX = 'browser extension cdp --json --auth-version 3';
+const OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION =
+  'OpenClaw does not recognize option "--auth-version".\nTry: openclaw browser extension cdp --help';
 const OPENCLAW_WINDOWS_DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 const OPENCLAW_WINDOWS_TREE_KILL_TIMEOUT_MS = 1_000;
 // Mirrors OpenClaw's root CLI profile contract; keep ASCII case-folding and the 64-byte limit exact.
@@ -58,7 +60,12 @@ export const OPENCLAW_RELAY_DISCOVERY_ENV_KEYS = [
   'XDG_STATE_HOME',
 ] as const;
 
-export type OpenClawRelayDiscoveryCommandFailure = 'unavailable' | 'timeout' | 'overflow' | 'nonzero';
+export type OpenClawRelayDiscoveryCommandFailure =
+  | 'unavailable'
+  | 'timeout'
+  | 'overflow'
+  | 'nonzero'
+  | 'unsupported-auth-version';
 
 export type OpenClawRelayDiscoveryCommandResult =
   | { readonly kind: 'success'; readonly stdout: Buffer }
@@ -132,6 +139,7 @@ export type OpenClawRelayDiscoveryReason =
   | 'success';
 
 export interface OpenClawRelayDescriptor {
+  readonly olderHost?: boolean;
   readonly url: URL;
   readonly protocol: BrowserRelayAuthProtocol;
   readonly keyId: string;
@@ -161,14 +169,42 @@ export async function discoverOpenClawRelayUrl(options: {
   const command = resolveOpenClawRelayDiscoveryCommandPlan(filteredEnv, platform, options.isFile, cwd);
   if (!command) return { reason: 'unavailable' };
   const env = sanitizeOpenClawDiscoveryCommandEnvironment(filteredEnv, command, platform, cwd);
-  const result = await (options.run ?? runOpenClawRelayDiscovery)({
+  const run = options.run ?? runOpenClawRelayDiscovery;
+  const commandOptions = {
     ...command,
     env,
     timeoutMs: options.timeoutMs,
     maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
-    shell: false,
+    shell: false as const,
+  };
+  const started = performance.now();
+  const result = await run(commandOptions);
+  if (result.kind !== 'unsupported-auth-version') {
+    const validated = validateDiscoveryCommandResult(result, options.keyId, true);
+    return validated.descriptor?.protocol.version === 2 && !validated.descriptor.olderHost
+      ? { reason: 'incompatible' }
+      : validated;
+  }
+  const remaining = Math.floor(options.timeoutMs - (performance.now() - started));
+  if (remaining <= 0) return { reason: 'timeout' };
+  const legacy = await run({
+    ...commandOptions,
+    timeoutMs: remaining,
+    args:
+      platform === 'win32'
+        ? command.args.map((arg, index) =>
+            index === 3 && arg.endsWith(` ${OPENCLAW_WINDOWS_COMMAND_SUFFIX}"`)
+              ? `${arg.slice(0, -' --auth-version 3"'.length)}"`
+              : arg
+          )
+        : command.args.slice(0, -2),
   });
-  return validateDiscoveryCommandResult(result, options.keyId);
+  const validated = validateDiscoveryCommandResult(legacy, options.keyId);
+  return validated.descriptor?.protocol.version === 3
+    ? { reason: 'incompatible' }
+    : validated.descriptor
+      ? { ...validated, descriptor: { ...validated.descriptor, olderHost: true } }
+      : validated;
 }
 
 export function runOpenClawRelayDiscovery(
@@ -185,6 +221,7 @@ export function runOpenClawRelayDiscovery(
       windowsHide: true,
     });
     const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
     let outputBytes = 0;
     let settled = false;
     let terminating = false;
@@ -222,7 +259,7 @@ export function runOpenClawRelayDiscovery(
         terminate('overflow');
         return;
       }
-      if (keep) stdout.push(chunk);
+      (keep ? stdout : stderr).push(chunk);
     };
     child.stdout.on('data', (chunk: Buffer) => collect(chunk, true));
     child.stderr.on('data', (chunk: Buffer) => collect(chunk, false));
@@ -231,12 +268,48 @@ export function runOpenClawRelayDiscovery(
     });
     child.once('close', (code) => {
       if (!terminating) {
-        finish(code === 0 ? { kind: 'success', stdout: Buffer.concat(stdout) } : { kind: 'nonzero' });
+        const output = Buffer.concat(stdout);
+        const unsupported = code === 1 && isUnsupportedAuthVersion(options, output, Buffer.concat(stderr));
+        finish(
+          code === 0
+            ? { kind: 'success', stdout: output }
+            : { kind: unsupported ? 'unsupported-auth-version' : 'nonzero' }
+        );
       }
     });
     timer = setTimeout(() => terminate('timeout'), options.timeoutMs);
     timer.unref();
   });
+}
+
+function isUnsupportedAuthVersion(
+  options: OpenClawRelayDiscoveryCommandOptions,
+  stdout: Buffer,
+  stderr: Buffer
+): boolean {
+  const explicitV3 =
+    options.platform === 'win32'
+      ? options.args.length === 4 &&
+        options.args[0] === '/d' &&
+        options.args[1] === '/s' &&
+        options.args[2] === '/c' &&
+        options.args[3]?.endsWith(`" ${OPENCLAW_WINDOWS_COMMAND_SUFFIX}"`)
+      : options.args.length === OPENCLAW_CDP_ARGS.length &&
+        options.args.every((arg, index) => arg === OPENCLAW_CDP_ARGS[index]);
+  if (!explicitV3) return false;
+  const diagnostic = stderr.toString('utf8').trim();
+  if (stdout.byteLength === 0) return diagnostic === "error: unknown option '--auth-version'";
+  if (diagnostic !== OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION) return false;
+  const envelope = readDiscoveryJson(stdout);
+  return (
+    isPlainObject(envelope) &&
+    hasExactKeys(envelope, ['ok', 'error']) &&
+    envelope.ok === false &&
+    isPlainObject(envelope.error) &&
+    hasExactKeys(envelope.error, ['type', 'message']) &&
+    envelope.error.type === 'cli_error' &&
+    envelope.error.message === OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION
+  );
 }
 
 export function resolveOpenClawRelayDiscoveryCommandPlan(
@@ -489,30 +562,32 @@ function classifyCommandError(error: unknown): OpenClawRelayDiscoveryCommandFail
   return 'nonzero';
 }
 
+function readDiscoveryJson(stdout: Buffer): unknown {
+  try {
+    return parseStrictJson(stdout);
+  } catch {
+    return undefined;
+  }
+}
+
 export function validateDiscoveryCommandResult(
   result: OpenClawRelayDiscoveryCommandResult,
-  expectedKeyId: string
+  expectedKeyId: string,
+  versionedCli = false
 ): OpenClawRelayDiscoveryResult {
   if (result.kind !== 'success') return { reason: result.kind };
   if (result.stdout.byteLength > OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES) return { reason: 'overflow' };
-  const encoded = result.stdout.toString('utf8').trim();
-  const parseErrors: ParseError[] = [];
-  const tree = parseTree(encoded, parseErrors, { allowTrailingComma: false, disallowComments: true });
-  if (!tree || parseErrors.length > 0 || hasDuplicateObjectKeys(tree)) return { reason: 'malformed' };
-  let metadata: unknown;
-  try {
-    metadata = JSON.parse(encoded) as unknown;
-  } catch {
-    return { reason: 'malformed' };
-  }
+  const metadata = readDiscoveryJson(result.stdout);
+  if (metadata === undefined) return { reason: 'malformed' };
   if (!isPlainObject(metadata)) return { reason: 'incompatible' };
   const modern = metadata.schemaVersion === 1;
+  const servingV2 = versionedCli && metadata.servingAuthVersion === 2;
   if (
     !hasExactKeys(
       metadata,
       modern
         ? ['schemaVersion', 'owner', 'profile', 'minimumAuthVersion', 'auth', 'browserUrl', 'wsEndpoint']
-        : ['auth', 'browserUrl', 'wsEndpoint']
+        : ['auth', 'browserUrl', 'wsEndpoint', ...(servingV2 ? ['servingAuthVersion'] : [])]
     )
   )
     return { reason: 'incompatible' };
@@ -575,6 +650,7 @@ export function validateDiscoveryCommandResult(
     url: browserUrl,
     descriptor: {
       url: browserUrl,
+      ...(servingV2 && { olderHost: true }),
       protocol,
       keyId: expectedKeyId,
       listener,
@@ -651,18 +727,6 @@ function hasExactKeys(value: Record<string, unknown>, expected: readonly string[
   const actual = Object.keys(value).toSorted();
   const sortedExpected = expected.toSorted();
   return actual.length === sortedExpected.length && actual.every((key, index) => key === sortedExpected[index]);
-}
-
-function hasDuplicateObjectKeys(node: JsonNode): boolean {
-  if (node.type === 'object') {
-    const seen = new Set<string>();
-    for (const property of node.children ?? []) {
-      const key = property.children?.[0]?.value;
-      if (typeof key !== 'string' || seen.has(key)) return true;
-      seen.add(key);
-    }
-  }
-  return (node.children ?? []).some(hasDuplicateObjectKeys);
 }
 
 function openClawDiscoveryEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

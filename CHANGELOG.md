@@ -1,12 +1,26 @@
 # mcporter Changelog
 
-## [0.17.3] - Unreleased
+## [0.18.1] - Unreleased
 
-- Reject unsupported numeric precision before MCP response/schema decoding and JSON output instead of silently rounding identifiers; preserve exact string IDs and opaque text. Thanks @pawpawya (#515).
+- Reduce the npm download by omitting mcporter’s JavaScript and declaration maps. `pnpm dev` still generates both maps for local debugging.
 
-- Recheck Windows process exit after a termination `EPERM` race and retain live-process permission failures during transport cleanup.
+- Confirm Windows stdio process exit during the existing shutdown grace period, while preserving permission errors for processes that remain alive.
+- Preserve HTTP 401/403 access denials when legacy SSE fallback only reports an absent endpoint. Thanks @lx3133584 (#548).
+- Discover stdio descendants on FreeBSD with separate pid and ppid ps columns. Thanks @SebTardif (#546).
+- Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).
+- Share generic stdio connections across caller shell history changes while preserving explicit environment inputs. Thanks @machineyearningengineer (#536).
+- Update JOSE, Ora, Vite and lint/format tooling within the dependency cooldown policy.
+
+## [0.18.0] - 2026-12-09
+
+**Highlights:** Support forwarded OAuth callbacks with an independent local listener, reject unsupported numeric precision before it can silently round identifiers, and fix a Windows process-cleanup race.
+
 - Allow OAuth callbacks to listen on an independent local address with `oauthCallbackListen`, preserving the exact forwarded redirect URI and existing state/PKCE checks. Thanks @simonepri (#502).
+- Reject unsupported numeric precision before MCP response/schema decoding and JSON output instead of silently rounding identifiers; preserve exact string IDs and opaque text. Thanks @pawpawya (#515).
+- Recheck Windows process exit after a termination `EPERM` race and retain live-process permission failures during transport cleanup.
 - Add a Mobilebox example: start a cloud Android phone, act on its screen and delete it over hosted HTTP MCP with an API key. Thanks @Musti7even (#526).
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.18.0), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.18.0.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/48368913059), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/48362386006), and [native assets](https://github.com/openclaw/mcporter/actions/runs/48367835019). npm integrity: `sha512-Cvn2qHzFw5+5kVLOEzC1u6z08FzPl6x8WTQzsUSExNT7LddAArQEBZmXTrUDJD82Fme8811PTic7+SFPLhvc5A==`.
 
 ## [0.17.2] - 2026-12-05
 

@@ -74,10 +74,11 @@ function successfulOptions(overrides: ChromeDevtoolsRelayProbeOptions = {}): Chr
   };
 }
 
-function relayMetadata(keyId: string, port = 18_799): Buffer {
+function relayMetadata(keyId: string, port = 18_799, versioned = true): Buffer {
   const browserUrl = `http://127.0.0.1:${port}`;
   return Buffer.from(
     JSON.stringify({
+      ...(versioned ? { servingAuthVersion: 2 } : {}),
       browserUrl,
       wsEndpoint: `ws://127.0.0.1:${port}/cdp`,
       auth: {
@@ -125,7 +126,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
 
   it('refuses a retained v2 descriptor after its relationship minimum advances', async () => {
     const selected = validateDiscoveryCommandResult(
-      { kind: 'success', stdout: relayMetadata(TOKEN_KEY_ID, 28_913) },
+      { kind: 'success', stdout: relayMetadata(TOKEN_KEY_ID, 28_913, false) },
       TOKEN_KEY_ID
     );
     if (!selected.descriptor) throw new Error('Missing test descriptor');
@@ -884,7 +885,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
       AUTO_ARGS,
       {
         MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://localhost:18798',
-        MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: relayMetadata(TOKEN_KEY_ID, 18798).toString(),
+        MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR: relayMetadata(TOKEN_KEY_ID, 18798, false).toString(),
         MCPORTER_CHROME_DEVTOOLS_RELAY_OWNER: 'explicit-old-host',
       },
       successfulOptions()

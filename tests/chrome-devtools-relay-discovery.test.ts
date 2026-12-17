@@ -1,11 +1,10 @@
 import { privateFixtureDirectory, removePrivateFixtureDirectory } from './helpers/private-directory.js';
 import { describe, expect, it, vi } from 'vitest';
-import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
   BROWSER_RELAY_AUTH_CHALLENGE_PATH,
   BROWSER_RELAY_AUTH_COMPLETE_PATH,
@@ -43,13 +42,16 @@ describe('OpenClaw relay metadata discovery', () => {
   it('requests only the canonical non-legacy OpenClaw command with bounded output and time', async () => {
     const env = { PATH: '/test/bin', OPENCLAW_STATE_DIR: '/test/state' };
     const sourceEnv = { ...env, MCPORTER_TEST_UNRELATED_VALUE: 'not-forwarded' };
-    const run = vi.fn<OpenClawRelayDiscoveryRunner>(async () => ({ kind: 'success', stdout: metadata() }));
+    const run = vi.fn<OpenClawRelayDiscoveryRunner>(async () => ({
+      kind: 'success',
+      stdout: metadata({ extra: { servingAuthVersion: 2 } }),
+    }));
     await expect(
       discoverOpenClawRelayUrl({ env: sourceEnv, keyId: RELAY_KEY_ID, timeoutMs: 5_000, run, platform: 'linux' })
     ).resolves.toMatchObject({ reason: 'success' });
     expect(run).toHaveBeenCalledWith({
       executable: 'openclaw',
-      args: ['browser', 'extension', 'cdp', '--json'],
+      args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
       env,
       timeoutMs: 5_000,
       maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
@@ -57,6 +59,22 @@ describe('OpenClaw relay metadata discovery', () => {
       shell: false,
     });
     expect(run.mock.calls[0]?.[0].args).not.toContain('--legacy-bearer');
+  });
+
+  it('keeps an explicit nonempty URL authoritative when the CLI is unavailable', async () => {
+    const discoveryRunner = vi.fn<OpenClawRelayDiscoveryRunner>().mockResolvedValue({ kind: 'unavailable' });
+    const observed: string[] = [];
+    const connect = vi.fn(async (url: URL) => {
+      observed.push(url.toString());
+      return { reason: 'network-error' as const, durationMs: 1 };
+    });
+    await rewriteChromeDevtoolsArgsForRelay(
+      'npx',
+      AUTO_ARGS,
+      { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:18888' },
+      relayOptions({ discover: discoveryRunner, connect })
+    );
+    expect(observed).toEqual(['http://127.0.0.1:18888/']);
   });
 
   it('keeps an explicitly configured tunnel transport with a trusted old-host descriptor', async () => {
@@ -242,12 +260,12 @@ describe('OpenClaw discovery command planning', () => {
   it('keeps the POSIX executable and argv exact', () => {
     expect(resolveOpenClawRelayDiscoveryCommandPlan({}, 'darwin')).toEqual({
       executable: 'openclaw',
-      args: ['browser', 'extension', 'cdp', '--json'],
+      args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
       platform: 'darwin',
     });
     expect(resolveOpenClawRelayDiscoveryCommandPlan({}, 'linux')).toEqual({
       executable: 'openclaw',
-      args: ['browser', 'extension', 'cdp', '--json'],
+      args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
       platform: 'linux',
     });
   });
@@ -264,7 +282,7 @@ describe('OpenClaw discovery command planning', () => {
       )
     ).toEqual({
       executable: WINDOWS_CMD,
-      args: ['/d', '/s', '/c', String.raw`""C:\OpenClaw\openclaw.CMD" browser extension cdp --json"`],
+      args: ['/d', '/s', '/c', String.raw`""C:\OpenClaw\openclaw.CMD" browser extension cdp --json --auth-version 3"`],
       cwd: String.raw`C:\OpenClaw`,
       platform: 'win32',
       taskkillExecutable: WINDOWS_TASKKILL,
@@ -276,7 +294,12 @@ describe('OpenClaw discovery command planning', () => {
   it('quotes a Program Files shim with exact constant command bytes', () => {
     expect(resolveWindowsPlan()).toEqual({
       executable: WINDOWS_CMD,
-      args: ['/d', '/s', '/c', String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json"`],
+      args: [
+        '/d',
+        '/s',
+        '/c',
+        String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json --auth-version 3"`,
+      ],
       cwd: WINDOWS_SHIM_DIR,
       platform: 'win32',
       taskkillExecutable: WINDOWS_TASKKILL,
@@ -405,7 +428,7 @@ describe('OpenClaw discovery command planning', () => {
           '/d',
           '/s',
           '/c',
-          String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json"`,
+          String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json --auth-version 3"`,
         ],
         cwd: WINDOWS_SHIM_DIR,
         env: expect.objectContaining({ ComSpec: WINDOWS_CMD, Path: WINDOWS_SHIM_DIR, OPENCLAW_PROFILE: 'Work' }),
@@ -482,7 +505,12 @@ describe('bounded Windows OpenClaw discovery process trees', () => {
     await expect(result).resolves.toEqual({ kind: 'success', stdout: Buffer.alloc(0) });
     expect(spawnProcess).toHaveBeenCalledWith(
       WINDOWS_CMD,
-      ['/d', '/s', '/c', String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json"`],
+      [
+        '/d',
+        '/s',
+        '/c',
+        String.raw`""C:\Program Files\OpenClaw\bin\openclaw.CMD" browser extension cdp --json --auth-version 3"`,
+      ],
       expect.objectContaining({
         cwd: WINDOWS_SHIM_DIR,
         shell: false,
@@ -554,7 +582,10 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
     const directory = await privateFixtureDirectory('mcporter-openclaw-success-');
     try {
       const stdout = metadata().toString('utf8');
-      await writeFakeOpenClaw(directory, `process.stdout.write(${JSON.stringify(stdout)});`);
+      await writeFakeOpenClaw(
+        directory,
+        `if(process.argv.includes('--auth-version')){console.error("error: unknown option '--auth-version'");process.exit(1)}process.stdout.write(${JSON.stringify(stdout)});`
+      );
       await expect(
         discoverOpenClawRelayUrl({
           env: { PATH: directory },
@@ -578,7 +609,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
       await expect(
         runOpenClawRelayDiscovery({
           executable: 'openclaw',
-          args: ['browser', 'extension', 'cdp', '--json'],
+          args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
           env: { PATH: directory },
           timeoutMs,
           maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
@@ -597,7 +628,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
       await expect(
         runOpenClawRelayDiscovery({
           executable: 'openclaw',
-          args: ['browser', 'extension', 'cdp', '--json'],
+          args: ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'],
           env: { PATH: directory },
           timeoutMs: 5_000,
           maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
@@ -648,7 +679,7 @@ function fakeChildProcess(pid: number): {
   child: ChildProcessWithoutNullStreams & { stdout: PassThrough; stderr: PassThrough };
   unref: ReturnType<typeof vi.fn>;
 } {
-  const child = new EventEmitter() as ChildProcessWithoutNullStreams & {
+  const child = new ChildProcess() as ChildProcessWithoutNullStreams & {
     stdout: PassThrough;
     stderr: PassThrough;
   };
@@ -669,7 +700,10 @@ function relayOptions(overrides: Partial<ChromeDevtoolsRelayProbeOptions>): Chro
 }
 
 function runner(stdout: Buffer): OpenClawRelayDiscoveryRunner {
-  return async () => ({ kind: 'success', stdout });
+  return async ({ args }) =>
+    args.includes('--auth-version') && !stdout.includes('schemaVersion')
+      ? { kind: 'unsupported-auth-version' }
+      : { kind: 'success', stdout };
 }
 
 async function discover(stdout: Buffer) {
@@ -768,7 +802,7 @@ it('does not connect through a bare different-target URL or use failed v3 as dow
     'npx',
     AUTO_ARGS,
     { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:20111' },
-    relayOptions({ discover: runner(metadata()), connect })
+    relayOptions({ discover: runner(modernMetadata()), connect })
   );
   expect(connect).not.toHaveBeenCalled();
   const env = {
@@ -808,4 +842,53 @@ it('does not connect through a bare different-target URL or use failed v3 as dow
   );
   expect(connect).toHaveBeenCalledTimes(2);
   expect(connect.mock.calls[1]?.[3]).toEqual({ version: 2 });
+});
+
+it('keeps a URL-only relationship pinned after an upgrade when discovery goes offline', async () => {
+  const env = { OPENCLAW_STATE_DIR: '/test/url-upgrade', MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:20116' };
+  const connect = vi.fn<NonNullable<ChromeDevtoolsRelayProbeOptions['connect']>>(async () => ({
+    reason: 'network-error',
+    durationMs: 1,
+  }));
+  const request = (run: OpenClawRelayDiscoveryRunner) =>
+    rewriteChromeDevtoolsArgsForRelay('npx', AUTO_ARGS, env, relayOptions({ discover: run, connect }));
+  await request(runner(metadata()));
+  await request(runner(modernMetadata(20116)));
+  await expect(request(async () => ({ kind: 'unavailable' }))).rejects.toMatchObject({
+    code: 'browser_protocol_minimum',
+  });
+  expect(connect.mock.calls.map((call) => call[3]?.version)).toEqual([2, 3]);
+});
+
+it.each(['localhost', '[::1]'])('retains the configured %s address for a matching v3 listener', async (host) => {
+  const url = `http://${host}:20400`;
+  const env = { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: url };
+  const connect = vi.fn<NonNullable<ChromeDevtoolsRelayProbeOptions['connect']>>(async () => ({
+    reason: 'network-error',
+    durationMs: 1,
+  }));
+  await rewriteChromeDevtoolsArgsForRelay(
+    'npx',
+    AUTO_ARGS,
+    env,
+    relayOptions({ discover: runner(modernMetadata(20400)), connect })
+  );
+  expect(connect.mock.calls[0]?.[0].href).toBe(url + '/');
+  expect(connect.mock.calls[0]?.[3]).toEqual({ version: 3, audience: 'relay:20400' });
+});
+
+it('retains an explicit old tunnel when discovery describes a different credential', async () => {
+  const env = { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:20401' };
+  const connect = vi.fn<NonNullable<ChromeDevtoolsRelayProbeOptions['connect']>>(async () => ({
+    reason: 'network-error',
+    durationMs: 1,
+  }));
+  await rewriteChromeDevtoolsArgsForRelay(
+    'npx',
+    AUTO_ARGS,
+    env,
+    relayOptions({ discover: runner(metadata({ keyId: 'unrelated' })), connect })
+  );
+  expect(connect.mock.calls[0]?.[0].port).toBe('20401');
+  expect(connect.mock.calls[0]?.[3]).toEqual({ version: 2 });
 });

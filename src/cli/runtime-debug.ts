@@ -66,6 +66,16 @@ function describeHandle(handle: unknown): string {
   return ctor;
 }
 
+function describeChildExit(child: ChildProcess): string | undefined {
+  if (typeof child.exitCode === 'number') {
+    return `code ${child.exitCode}`;
+  }
+  if (typeof child.signalCode === 'string') {
+    return `signal ${child.signalCode}`;
+  }
+  return undefined;
+}
+
 export function dumpActiveHandles(label: string): void {
   if (!DEBUG_HANG) {
     return;
@@ -125,6 +135,14 @@ export function terminateChildProcesses(label: string): void {
     // When DEBUG_HANG is enabled we leave extra breadcrumbs so developers can see
     // which transports required forceful teardown before Node would exit.
     if (DEBUG_HANG) {
+      // kill() returns false for a child that has already exited; that is not a failed kill.
+      const exit = describeChildExit(candidate);
+      if (exit) {
+        if (candidate.pid) {
+          logWarn(`[debug] child pid=${candidate.pid} already exited with ${exit} (${label})`);
+        }
+        continue;
+      }
       const killed = candidate.kill?.('SIGKILL') ?? false;
       if (candidate.pid) {
         const outcome = killed ? 'killed' : 'kill-failed';

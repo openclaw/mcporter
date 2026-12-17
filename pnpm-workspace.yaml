@@ -17,6 +17,6 @@ overrides:
   nanoid: 6.0.1
   qs: 6.16.1
   source-map-js: 1.2.2
-  vite: 8.4.1
+  vite: 8.4.2
 patchedDependencies:
   '@modelcontextprotocol/client@2.4.0': patches/@modelcontextprotocol__client@2.4.0.patch
