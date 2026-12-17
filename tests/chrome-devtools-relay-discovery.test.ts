@@ -578,6 +578,47 @@ describe('bounded Windows OpenClaw discovery process trees', () => {
 });
 
 describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery process', () => {
+  const optionError =
+    'OpenClaw does not recognize option "--auth-version".\nTry: openclaw browser extension cdp --help';
+  const patchWarning =
+    'openclaw: SECURITY WARNING: Node.js 26.10.0 is below the recommended security patch level. ' +
+    'TLS may trust certificates signed with keys compromised in the October 2026 eMudhra incident. ' +
+    'Upgrade to Node 24.22.1+ on the 24.x line or Node 26.12.1+.\n';
+
+  it.each([
+    ['no warning', '', optionError, 'success'],
+    ['Node patch warning', patchWarning, optionError, 'success'],
+    ['another diagnostic', 'openclaw: configuration error\n', optionError, 'nonzero'],
+    ['additional error', patchWarning + 'configuration error\n', optionError, 'nonzero'],
+    ['different JSON error', patchWarning, 'configuration error', 'nonzero'],
+  ])('handles the released CLI option error with %s', async (_case, prefix, message, reason) => {
+    const directory = await privateFixtureDirectory('mcporter-openclaw-option-');
+    try {
+      const error = { ok: false, error: { type: 'cli_error', message } };
+      await writeFakeOpenClaw(
+        directory,
+        `if (process.argv.includes('--auth-version')) {
+          console.error(${JSON.stringify(prefix + optionError)});
+          console.log(JSON.stringify(${JSON.stringify(error)}));
+          process.exitCode = 1;
+        } else {
+          process.stdout.write(${JSON.stringify(metadata().toString('utf8'))});
+        }`
+      );
+      const result = await discoverOpenClawRelayUrl({
+        env: { PATH: directory },
+        keyId: RELAY_KEY_ID,
+        timeoutMs: 5_000,
+      });
+      expect(result.reason).toBe(reason);
+      if (reason === 'success') {
+        expect(result.descriptor).toMatchObject({ olderHost: true, protocol: { version: 2 } });
+      }
+    } finally {
+      await removePrivateFixtureDirectory(directory);
+    }
+  });
+
   it('discovers strict metadata through a built fake openclaw launcher', async () => {
     const directory = await privateFixtureDirectory('mcporter-openclaw-success-');
     try {

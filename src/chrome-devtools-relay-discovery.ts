@@ -25,6 +25,8 @@ const OPENCLAW_CDP_ARGS = ['browser', 'extension', 'cdp', '--json', '--auth-vers
 const OPENCLAW_WINDOWS_COMMAND_SUFFIX = 'browser extension cdp --json --auth-version 3';
 const OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION =
   'OpenClaw does not recognize option "--auth-version".\nTry: openclaw browser extension cdp --help';
+const OPENCLAW_NODE_PATCH_WARNING =
+  /^openclaw: SECURITY WARNING: Node\.js \d+\.\d+\.\d+ is below the recommended security patch level\. [^\r\n]+\r?\n/u;
 const OPENCLAW_WINDOWS_DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 const OPENCLAW_WINDOWS_TREE_KILL_TIMEOUT_MS = 1_000;
 // Mirrors OpenClaw's root CLI profile contract; keep ASCII case-folding and the 64-byte limit exact.
@@ -299,7 +301,7 @@ function isUnsupportedAuthVersion(
   if (!explicitV3) return false;
   const diagnostic = stderr.toString('utf8').trim();
   if (stdout.byteLength === 0) return diagnostic === "error: unknown option '--auth-version'";
-  if (diagnostic !== OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION) return false;
+  if (diagnostic.replace(OPENCLAW_NODE_PATCH_WARNING, '') !== OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION) return false;
   const envelope = readDiscoveryJson(stdout);
   return (
     isPlainObject(envelope) &&
