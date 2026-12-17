@@ -8,6 +8,7 @@
 - Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).
 - Share generic stdio connections across caller shell history changes while preserving explicit environment inputs. Thanks @machineyearningengineer (#536).
 - Update JOSE, Ora, Vite and lint/format tooling within the dependency cooldown policy.
+- Name the path in one line when the `--config` or `MCPORTER_CONFIG` file is missing, a directory, or unreadable, instead of printing the raw ENOENT/EISDIR error twice with a stack trace. Thanks @KrasimirKralev.
 
 ## [0.18.0] - 2026-12-09
 

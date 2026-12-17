@@ -38,7 +38,7 @@ JSON and JSONC config files, including editor imports, accept a leading UTF-8 BO
 mcporter now merges home and project config files by default so global servers stay available inside repos. The order depends on how you invoke the CLI:
 
 1. If you pass `--config <file>` (or set `--config` programmatically), only that file is used—no merging. Quoted home-relative paths such as `--config '~/.mcporter/mcporter.json'` expand consistently for reads and writes.
-2. If `MCPORTER_CONFIG` is set, only that file is used—no merging.
+2. If `MCPORTER_CONFIG` is set, only that file is used—no merging. When an explicit file from either source is missing, a directory, or unreadable, commands that read servers stop with one line naming the path (`Config file /path/mcporter.json does not exist. Check the --config path or MCPORTER_CONFIG.`); `mcporter config add` still creates a missing file.
 3. Otherwise, mcporter loads both of these layers (when present):
    - `$XDG_CONFIG_HOME/mcporter/mcporter.json[c]` when `XDG_CONFIG_HOME` is set, falling back to `~/.mcporter/mcporter.json[c]` when no XDG mcporter config exists
    - `<root>/config/mcporter.json`

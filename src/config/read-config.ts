@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { CliUsageError } from '../cli/errors.js';
 import { type LoadConfigOptions, type RawConfig, RawConfigSchema } from '../config-schema.js';
 import { expandHome } from '../env.js';
 import { parseJsonBuffer } from './imports/shared.js';
@@ -55,8 +56,40 @@ export async function readConfigFile(configPath: string, explicit: boolean): Pro
       warnConfigFallback(configPath, error);
       return { mcpServers: {} };
     }
-    throw error;
+    throw explicit ? (explicitConfigAccessError(configPath, error) ?? error) : error;
   }
+}
+
+const CONFIG_ACCESS_PROBLEMS: Record<string, string> = {
+  ENOENT: 'does not exist',
+  ENOTDIR: 'does not exist (a parent path is not a directory)',
+  EISDIR: 'is a directory, not a file',
+  EACCES: 'cannot be read (permission denied)',
+  EPERM: 'cannot be read (permission denied)',
+};
+
+class ConfigFileAccessError extends CliUsageError {
+  // Keeps the errno code so callers such as `config add` still create a missing explicit file.
+  readonly code: string;
+
+  constructor(message: string, code: string, cause: unknown) {
+    super(message);
+    this.code = code;
+    this.cause = cause;
+  }
+}
+
+function explicitConfigAccessError(configPath: string, error: unknown): ConfigFileAccessError | undefined {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const problem = typeof code === 'string' ? CONFIG_ACCESS_PROBLEMS[code] : undefined;
+  if (!code || !problem) {
+    return undefined;
+  }
+  return new ConfigFileAccessError(
+    `Config file ${configPath} ${problem}. Check the --config path or MCPORTER_CONFIG.`,
+    code,
+    error
+  );
 }
 
 function isErrno(error: unknown, code: string): error is NodeJS.ErrnoException {
