@@ -21,7 +21,11 @@ printf '{"private":true}\n' >"$WORK/consumer/package.json"
   [[ "$(node node_modules/mcporter/dist/cli.js --version)" == "$version" ]]
   node node_modules/mcporter/dist/cli.js --help >/dev/null
   node --input-type=module <<'NODE'
+import { readdirSync } from 'node:fs';
 import * as library from 'mcporter';
+for (const file of readdirSync('node_modules/mcporter/dist', { recursive: true })) {
+  if (file.endsWith('.map')) throw new Error(`Unexpected source map in mcporter: ${file}`);
+}
 for (const name of ['callOnce', 'createRuntime', 'createServerProxy']) {
   if (typeof library[name] !== 'function') throw new Error(`Missing public export: ${name}`);
 }
