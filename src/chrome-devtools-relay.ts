@@ -173,6 +173,8 @@ async function discoverRelayBaseUrl(
   if (
     explicit &&
     (discovered.reason === 'unavailable' ||
+      discovered.reason === 'timeout' ||
+      discovered.reason === 'nonzero' ||
       discovered.reason === 'key-id-mismatch' ||
       discovered.descriptor?.protocol.version === 2)
   ) {

@@ -61,21 +61,24 @@ describe('OpenClaw relay metadata discovery', () => {
     expect(run.mock.calls[0]?.[0].args).not.toContain('--legacy-bearer');
   });
 
-  it('keeps an explicit nonempty URL authoritative when the CLI is unavailable', async () => {
-    const discoveryRunner = vi.fn<OpenClawRelayDiscoveryRunner>().mockResolvedValue({ kind: 'unavailable' });
-    const observed: string[] = [];
-    const connect = vi.fn(async (url: URL) => {
-      observed.push(url.toString());
-      return { reason: 'network-error' as const, durationMs: 1 };
-    });
-    await rewriteChromeDevtoolsArgsForRelay(
-      'npx',
-      AUTO_ARGS,
-      { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:18888' },
-      relayOptions({ discover: discoveryRunner, connect })
-    );
-    expect(observed).toEqual(['http://127.0.0.1:18888/']);
-  });
+  it.each(['unavailable', 'timeout', 'nonzero'] as const)(
+    'uses the explicit URL when CLI discovery reports %s',
+    async (kind) => {
+      const discoveryRunner = vi.fn<OpenClawRelayDiscoveryRunner>().mockResolvedValue({ kind });
+      const observed: string[] = [];
+      const connect = vi.fn(async (url: URL) => {
+        observed.push(url.toString());
+        return { reason: 'network-error' as const, durationMs: 1 };
+      });
+      await rewriteChromeDevtoolsArgsForRelay(
+        'npx',
+        AUTO_ARGS,
+        { MCPORTER_CHROME_DEVTOOLS_RELAY_URL: 'http://127.0.0.1:18888' },
+        relayOptions({ discover: discoveryRunner, connect })
+      );
+      expect(observed).toEqual(['http://127.0.0.1:18888/']);
+    }
+  );
 
   it('keeps an explicitly configured tunnel transport with a trusted old-host descriptor', async () => {
     const discoveryRunner = vi.fn<OpenClawRelayDiscoveryRunner>();
@@ -895,9 +898,11 @@ it('keeps a URL-only relationship pinned after an upgrade when discovery goes of
     rewriteChromeDevtoolsArgsForRelay('npx', AUTO_ARGS, env, relayOptions({ discover: run, connect }));
   await request(runner(metadata()));
   await request(runner(modernMetadata(20116)));
-  await expect(request(async () => ({ kind: 'unavailable' }))).rejects.toMatchObject({
-    code: 'browser_protocol_minimum',
-  });
+  for (const kind of ['unavailable', 'timeout', 'nonzero'] as const) {
+    await expect(request(async () => ({ kind }))).rejects.toMatchObject({
+      code: 'browser_protocol_minimum',
+    });
+  }
   expect(connect.mock.calls.map((call) => call[3]?.version)).toEqual([2, 3]);
 });
 
