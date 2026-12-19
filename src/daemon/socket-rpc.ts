@@ -35,8 +35,11 @@ class DaemonConnectionEndedError extends Error {
   }
 }
 
+const FRAME_FRAGMENT_BATCH_SIZE = 1024;
+
 export class SocketFrames {
   private buffer = '';
+  private readonly fragments: string[] = [];
   private queue: unknown[] = [];
   private pending?: { resolve(value: unknown): void; reject(error: Error): void };
   private failure?: Error;
@@ -49,7 +52,14 @@ export class SocketFrames {
         this.fail(new Error('Daemon frame limit exceeded.'));
         return;
       }
-      this.buffer += chunk;
+      const hasNewline = chunk.includes('\n');
+      this.fragments.push(chunk);
+      if (!hasNewline && this.fragments.length < FRAME_FRAGMENT_BATCH_SIZE) return;
+
+      this.buffer += this.fragments.join('');
+      this.fragments.length = 0;
+      if (!hasNewline) return;
+
       let newline: number;
       while ((newline = this.buffer.indexOf('\n')) !== -1) {
         const line = this.buffer.slice(0, newline);

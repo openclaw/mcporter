@@ -4,6 +4,7 @@
 
 - Reduce the npm download by omitting mcporter’s JavaScript and declaration maps. `pnpm dev` still generates both maps for local debugging.
 - Keep literal backslashes in quoted config `command` strings, so quoted Windows paths are no longer mangled, and use an existing executable path without spaces as written.
+- Reduce CPU use when large daemon replies arrive in many socket reads.
 - Confirm Windows stdio process exit during the existing shutdown grace period, while preserving permission errors for processes that remain alive.
 - Preserve HTTP 401/403 access denials when legacy SSE fallback only reports an absent endpoint. Thanks @lx3133584 (#548).
 - Discover stdio descendants on FreeBSD with separate pid and ppid ps columns. Thanks @SebTardif (#546).
