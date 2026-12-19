@@ -24,7 +24,11 @@ import {
   rewriteChromeDevtoolsArgsForRelay,
 } from '../chrome-devtools-relay.js';
 import type { ServerDefinition } from '../config.js';
-import { assertChromeBrokerAuthority, isBrokerDefinition } from '../daemon/transport-authority.js';
+import {
+  assertChromeBrokerAuthority,
+  isBrokerDefinition,
+  resolveBrokerRelayDescriptor,
+} from '../daemon/transport-authority.js';
 import type { Logger } from '../logging.js';
 import {
   captureTransportProcessTree,
@@ -171,7 +175,10 @@ async function createStdioClientContext(
       command,
       resolvedArgs,
       mergedEnv as NodeJS.ProcessEnv,
-      { onDecision: (decision) => (relayDecision = decision) },
+      {
+        onDecision: (decision) => (relayDecision = decision),
+        descriptor: await resolveBrokerRelayDescriptor(definition),
+      },
       isBrokerDefinition(definition) &&
         isExistingChromeDefinition(definition) &&
         resolveChromeDevtoolsRelayPolicy(definition.chromeDevtoolsRelay, definition.env) !== 'off'

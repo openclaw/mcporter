@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { makeShortTempDir } from './fixtures/test-helpers.js';
+import { createChromeDevtoolsRelayHandoff, resolveSystemPowerShellPath } from '../src/chrome-devtools-relay-handoff.js';
+import { makeShortTempDir, removeShortTempDir } from './fixtures/test-helpers.js';
 import {
   assertSyntheticRelayCredentialPath,
   isolateChromeRelayTestEnvironment,
@@ -48,8 +49,9 @@ describe('Chrome relay fixture isolation', () => {
       expect(env.Path).toBeUndefined();
       expect(env.COMSPEC).toBeUndefined();
       expect(env.ComSpec).toBeUndefined();
-      expect(env.SYSTEMROOT).toBeUndefined();
-      expect(env.SystemRoot).toBeUndefined();
+      for (const key of ['SYSTEMROOT', 'SystemRoot', 'WINDIR']) {
+        expect(env[key]).toBe(kind === 'case-insensitive' ? before[key.toUpperCase()] : before[key]);
+      }
       for (const key of ['XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME']) {
         expect(env[key]).toBe(before[key]);
       }
@@ -63,23 +65,43 @@ describe('Chrome relay fixture isolation', () => {
 
   it('keeps Windows recursive temp fixtures inside the isolated home with discovery env cleared', async () => {
     const home = os.homedir();
+    const systemRoot = process.env.SystemRoot;
     const restore = isolateChromeRelayTestEnvironment(home);
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
     let directory: string | undefined;
     try {
       expect(os.tmpdir()).toBe(home);
-      expect(process.env.SystemRoot).toBeUndefined();
+      expect(process.env.SystemRoot).toBe(systemRoot);
       Object.defineProperty(process, 'platform', { value: 'win32' });
       directory = await makeShortTempDir('relay-fixture');
       expect(path.isAbsolute(directory)).toBe(true);
-      expect(path.dirname(directory)).toBe(home);
+      expect(path.dirname(directory)).toBe(process.env.MCPORTER_TEST_TEMP_ROOT ?? home);
       expect((await fs.stat(directory)).isDirectory()).toBe(true);
     } finally {
       Object.defineProperty(process, 'platform', platform);
       restore();
-      if (directory) await fs.rm(directory, { recursive: true, force: true });
+      if (directory) await removeShortTempDir(directory);
     }
   });
+
+  it.skipIf(process.platform !== 'win32')(
+    'keeps the genuine Windows ACL executable available inside isolation',
+    async () => {
+      const executable = resolveSystemPowerShellPath();
+      const home = os.homedir();
+      const restore = isolateChromeRelayTestEnvironment(home);
+      let handoff: ReturnType<typeof createChromeDevtoolsRelayHandoff> | undefined;
+      try {
+        expect(resolveSystemPowerShellPath()).toBe(executable);
+        handoff = createChromeDevtoolsRelayHandoff({}, `Bearer ${'a'.repeat(43)}`);
+        expect(path.dirname(path.dirname(handoff.handoffPath))).toBe(home);
+        expect((await fs.stat(handoff.handoffPath)).isFile()).toBe(true);
+      } finally {
+        await handoff?.close();
+        restore();
+      }
+    }
+  );
 
   it.each([
     [path.posix, '/synthetic/home', '/synthetic/home/credentials/browser-extension-relay.secret'],
