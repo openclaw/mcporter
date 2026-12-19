@@ -259,6 +259,9 @@ describe('parseCallArguments', () => {
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining("[mcporter] Argument 'command' was provided without a value.")
     );
+    const example = /e\.g\., '([^']+)'/.exec(String(warnSpy.mock.calls[0]?.[0]))?.[1];
+    expect(example).toBeDefined();
+    expect(parseCallArguments(['iterm-mcp.write_to_terminal', example ?? '']).args.command).toBe('echo hi');
     warnSpy.mockRestore();
   });
 

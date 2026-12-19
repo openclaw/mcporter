@@ -11,6 +11,7 @@
 - Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).
 - Share generic stdio connections across caller shell history changes while preserving explicit environment inputs. Thanks @machineyearningengineer (#536).
 - Update JOSE, Ora, Vite and lint/format tooling within the dependency cooldown policy.
+- Stop the missing-value hint and the tool-calling docs from suggesting `key: "value"` tokens, which send the quotes as part of the value. Thanks @KrasimirKralev.
 
 ## [0.18.0] - 2026-12-09
 
