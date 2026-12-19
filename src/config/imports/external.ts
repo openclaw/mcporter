@@ -27,7 +27,8 @@ export async function readExternalEntries(
 
   try {
     if (filePath.endsWith('.toml')) {
-      const parsed = parseToml(buffer) as Record<string, unknown>;
+      // Windows editors may save a UTF-8 BOM, which the TOML parser rejects. JSON removes its own in parseJsonBuffer.
+      const parsed = parseToml(buffer.replace(/^\uFEFF/, '')) as Record<string, unknown>;
       return extractFromCodexConfig(parsed);
     }
 

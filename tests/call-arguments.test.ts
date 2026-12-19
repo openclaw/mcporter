@@ -127,6 +127,16 @@ describe('parseCallArguments', () => {
     }
   });
 
+  it('accepts a UTF-8 BOM at the start of JSON read from stdin', () => {
+    const readFileSync = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce('\uFEFF{"subject":"Test"}\r\n');
+    try {
+      const parsed = parseCallArguments(['email.send_email', '--args', '-']);
+      expect(parsed.args).toEqual({ subject: 'Test' });
+    } finally {
+      readFileSync.mockRestore();
+    }
+  });
+
   it('reads exact UTF-8 text from @path named argument values', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcporter-call-args-'));
     const payloadPath = path.join(tempDir, 'payload.txt');
