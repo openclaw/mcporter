@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CliUsageError } from '../src/cli/errors.js';
 import { loadServerDefinitions } from '../src/config.js';
 
 describe('loadServerDefinitions when config is optional', () => {
@@ -77,12 +78,36 @@ describe('loadServerDefinitions when config is optional', () => {
     }
   });
 
-  it('still throws when an explicit config path is missing', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-config-explicit-'));
-    const explicitPath = path.join(tempDir, 'does-not-exist.json');
-    await expect(loadServerDefinitions({ configPath: explicitPath })).rejects.toThrow();
-    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-  });
+  it.each([
+    { name: 'missing', target: 'does-not-exist.json', code: 'ENOENT', problem: 'does not exist' },
+    { name: 'a directory', target: 'config-dir', code: 'EISDIR', problem: 'is a directory, not a file' },
+    process.platform === 'win32'
+      ? { name: 'under a file', target: 'plain-file/mcporter.json', code: 'ENOENT', problem: 'does not exist' }
+      : {
+          name: 'under a file',
+          target: 'plain-file/mcporter.json',
+          code: 'ENOTDIR',
+          problem: 'does not exist (a parent path is not a directory)',
+        },
+  ])(
+    'throws a usage error naming the path when an explicit config path is $name',
+    async ({ target, code, problem }) => {
+      const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-config-explicit-'));
+      try {
+        await fs.mkdir(path.join(tempDir, 'config-dir'));
+        await fs.writeFile(path.join(tempDir, 'plain-file'), '', 'utf8');
+        const explicitPath = path.join(tempDir, target);
+        const error = await loadServerDefinitions({ configPath: explicitPath }).catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(CliUsageError);
+        expect(error).toMatchObject({ code });
+        expect((error as Error).message).toBe(
+          `Config file ${explicitPath} ${problem}. Check the --config path or MCPORTER_CONFIG.`
+        );
+      } finally {
+        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  );
 
   it('loads project config files that contain JSONC comments and trailing commas', async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-config-jsonc-project-'));
