@@ -22,6 +22,23 @@ describe('createCallResult text extraction', () => {
     expect(result.text()).toBe('Hello World');
   });
 
+  it('preserves empty blocks when joining text and markdown', () => {
+    const result = createCallResult({
+      content: [
+        { type: 'text', text: 'first' },
+        { type: 'markdown', text: '' },
+        { type: 'text', text: 'last' },
+      ],
+    });
+    expect(result.text()).toBe('first\n\nlast');
+    expect(result.markdown()).toBe('');
+  });
+
+  it('distinguishes an empty resource from missing text', () => {
+    expect(createCallResult({ contents: [{ uri: 'file:///empty', text: '' }] }).text()).toBe('');
+    expect(createCallResult({ content: [] }).text()).toBeNull();
+  });
+
   it('treats a modern complete result like the legacy result shape', () => {
     const result = createCallResult({
       resultType: 'complete',

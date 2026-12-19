@@ -135,7 +135,7 @@ function collectCallContent(raw: unknown): CollectedCallContent {
     }
 
     const text = asString(entry);
-    if (!text) {
+    if (text === null) {
       continue;
     }
     textEntries.push(text);
@@ -264,7 +264,7 @@ export function createCallResult<T = unknown>(raw: T): CallResult<T> {
 
       const collected = getCollectedContent();
       const combinedText = collectText(collected.textEntries, joiner);
-      if (combinedText) {
+      if (combinedText !== null) {
         return combinedText;
       }
       return asString(collected.structuredContent);

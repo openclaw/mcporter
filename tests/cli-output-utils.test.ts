@@ -12,6 +12,14 @@ function demo() {}
 describe('printCallOutput format selection', () => {
   it.each([
     [
+      'text prints an empty tool response as a blank line',
+      'text',
+      { content: [{ type: 'text', text: '' }] },
+      (logged: unknown) => {
+        expect(logged).toBe('');
+      },
+    ],
+    [
       'auto prefers json payloads when available',
       'auto',
       {
