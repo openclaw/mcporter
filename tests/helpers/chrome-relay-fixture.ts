@@ -4,13 +4,12 @@ import { CHROME_DEVTOOLS_RELAY_RUNTIME_ENV_KEYS } from '../../src/chrome-devtool
 export function isolateChromeRelayTestEnvironment(home: string, env: NodeJS.ProcessEnv = process.env): () => void {
   // Snapshot every alias before deleting any: Windows env keys are case-insensitive.
   const original = CHROME_DEVTOOLS_RELAY_RUNTIME_ENV_KEYS.map((key) => [key, env[key]] as const);
-  const preserved = new Set(['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME']);
+  const preserved = new Set(['home', 'userprofile', 'xdg_config_home', 'xdg_state_home', 'systemroot', 'windir']);
   for (const key of CHROME_DEVTOOLS_RELAY_RUNTIME_ENV_KEYS) {
-    if (!preserved.has(key)) delete env[key];
+    if (!preserved.has(key.toLowerCase())) delete env[key];
   }
   env.HOME = home;
   env.USERPROFILE = home;
-  // os.tmpdir() must stay inside the isolated home even without SystemRoot on Windows.
   env.TEMP = home;
   env.TMP = home;
   env.TMPDIR = home;

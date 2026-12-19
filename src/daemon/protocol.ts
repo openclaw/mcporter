@@ -165,6 +165,7 @@ export interface CloseServerParams {
 }
 
 export interface StatusResult {
+  readonly browserRelayDiscovery?: 'explicit-v3';
   readonly numericPrecision?: 'reject-unsupported';
   readonly generation?: string;
   readonly views?: number;

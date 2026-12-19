@@ -5,6 +5,8 @@ import {
   chromeDevtoolsRelayEnvironmentKeys,
   ChromeDevtoolsRelayDiscoveryError,
   type ChromeDevtoolsRelayDecision,
+  type ChromeRelayIdentity,
+  verifyChromeRelayUpgrade,
   resolveChromeDevtoolsRelayRuntimeIdentity,
   resolveChromeDevtoolsRelayPolicy,
 } from '../chrome-devtools-relay.js';
@@ -86,7 +88,7 @@ function supportedOwner(definition: ServerDefinition): boolean {
 /** The synchronous reservation also owns asynchronous discovery and every later generation. */
 export class BrowserOwner {
   private identity?: string;
-  private logicalIdentity?: Promise<string>;
+  private logicalIdentity?: Promise<ChromeRelayIdentity>;
   private discoveryFailure?: ChromeDevtoolsRelayDecision;
   get discoveryDecision(): ChromeDevtoolsRelayDecision | undefined {
     return this.discoveryFailure;
@@ -139,7 +141,7 @@ export class BrowserOwner {
     return configured;
   }
 
-  async resolveIdentity(definition: ServerDefinition): Promise<string> {
+  async resolveIdentity(definition: ServerDefinition, retireForUpgrade?: () => Promise<void>): Promise<string> {
     const resolve = () =>
       resolveChromeDevtoolsRelayRuntimeIdentity(
         chromeDevtoolsRelayEnvironmentKeys([definition], definition.env),
@@ -151,8 +153,8 @@ export class BrowserOwner {
         throw error;
       });
     }
-    let retained: string;
-    let current: string;
+    let retained: ChromeRelayIdentity;
+    let current: ChromeRelayIdentity;
     try {
       retained = await this.logicalIdentity;
       current = await resolve();
@@ -162,11 +164,19 @@ export class BrowserOwner {
       }
       throw error;
     }
-    if (retained !== current)
-      throw new BrowserOwnerConflict(
-        'relay endpoint, credential generation or security context changed; explicit retirement is required'
-      );
+    const changed = retained.hash !== current.hash;
+    if (changed) {
+      if (!retireForUpgrade || !(await verifyChromeRelayUpgrade(retained, current, definition.env ?? {}))) {
+        throw new BrowserOwnerConflict(
+          'relay endpoint, credential generation or security context changed; explicit retirement is required'
+        );
+      }
+      await retireForUpgrade();
+    }
+    if (changed || (!retained.target && current.target)) {
+      this.logicalIdentity = Promise.resolve(current);
+    }
     this.discoveryFailure = undefined;
-    return retained;
+    return current.hash;
   }
 }

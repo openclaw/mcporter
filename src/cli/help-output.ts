@@ -120,7 +120,7 @@ function buildCommandSections(colorize: boolean): string[] {
       entries: [
         {
           name: 'daemon',
-          summary: 'Manage the keep-alive daemon (start | status | stop | restart | migrate)',
+          summary: 'Manage the keep-alive daemon (start | status | stop | restart | migrate | relay-rollback)',
           usage: 'mcporter daemon <subcommand>',
         },
         {

@@ -158,7 +158,6 @@ export class DaemonBroker {
     view.active++;
     this.activeRequests++;
     try {
-      const relay = chrome ? await this.owner.resolveIdentity(definition) : '';
       const policy =
         definition.command.kind === 'stdio'
           ? { allowCachedAuth: true, disableOAuth: false }
@@ -169,7 +168,7 @@ export class DaemonBroker {
                 ((request.method === 'listTools' || request.method === 'getServerMetadata') &&
                   params.autoAuthorize === false),
             };
-      const key = `${identity}:${relay}:${JSON.stringify(policy)}:${JSON.stringify(view.clientInfo)}`;
+      const key = `${identity}:${JSON.stringify(policy)}:${JSON.stringify(view.clientInfo)}`;
       let entry = this.entries.get(key);
       // Each caller environment gets its own transport, so callers that have gone away leave theirs
       // behind; at capacity, retire an unused one rather than refusing every new caller.
@@ -206,24 +205,29 @@ export class DaemonBroker {
       const run = () =>
         withRuntimeEnvironment(target.definition.env ?? {}, async () => {
           // Queued requests must still hold authority before any connection/recovery I/O.
-          if (chrome) await this.owner.resolveIdentity(definition);
           // Reconnect is owned by this serialized generation, only after all old calls settle.
           if (target.state === 'retirement-failed')
             throw new BrokerError(
               'transport_retirement_failed',
               'Old transport retirement is unverified; no replacement was launched.'
             );
-          if (target.state === 'disconnected' || target.state === 'idle') {
-            try {
+          if (chrome) {
+            await this.owner.resolveIdentity(definition, async () => {
+              if (target.uncertain) throw new BrowserOwnerConflict('previous Chrome call outcome is unknown');
+              if (target.connection && !target.processes)
+                throw new BrokerError(
+                  'transport_retirement_failed',
+                  'Previous Chrome transport ownership is unverified.'
+                );
               if (target.state !== 'idle') await this.retire(target);
-            } catch (error) {
-              target.state = 'retirement-failed';
-              throw error;
-            }
+            });
+          }
+          if (target.state === 'disconnected' || target.state === 'idle') {
+            if (target.state !== 'idle') await this.retire(target);
             target.runtime = this.makeRuntime(target.definition, target.clientInfo);
             target.connection = undefined;
             target.processes = undefined;
-            target.uncertain = false;
+            if (!chrome) target.uncertain = false;
             target.generation++;
             target.state = 'pending';
           }
@@ -242,12 +246,7 @@ export class DaemonBroker {
                       target.serial = target.serial.then(async () => {
                         if (this.draining || target.generation !== generation || target.state !== 'disconnected')
                           return;
-                        try {
-                          await this.retire(target);
-                          target.state = 'idle';
-                        } catch {
-                          target.state = 'retirement-failed';
-                        }
+                        await this.retire(target).catch(() => {});
                       });
                     }
                   }
@@ -324,6 +323,7 @@ export class DaemonBroker {
               error instanceof SdkHttpError
             ) {
               target.state = 'disconnected';
+              if (chrome && request.method === 'callTool') target.uncertain = true;
             }
             if (code === SdkErrorCode.RequestTimeout || (error instanceof Error && error.message === 'Timeout')) {
               target.uncertain = true;
@@ -445,10 +445,8 @@ export class DaemonBroker {
             try {
               await this.retire(entry);
             } catch {
-              entry.state = 'retirement-failed';
               return false;
             }
-            entry.state = 'idle';
           }
           if (entry.active || this.entries.get(key) !== entry) return false;
           this.entries.delete(key);
@@ -461,10 +459,20 @@ export class DaemonBroker {
     return admitted();
   }
   private async retire(entry: Entry): Promise<void> {
-    await withRuntimeEnvironment(entry.definition.env ?? {}, async () => {
-      await (await entry.runtime).close();
-      if (entry.processes) await awaitRetirement(entry.processes);
-    });
+    try {
+      await withRuntimeEnvironment(entry.definition.env ?? {}, async () => {
+        await (await entry.runtime).close();
+        if (entry.processes) await awaitRetirement(entry.processes);
+      });
+      entry.state = 'idle';
+    } catch (error) {
+      entry.state = 'retirement-failed';
+      if (error instanceof ProcessObservationError) throw error;
+      throw new BrokerError(
+        'transport_retirement_failed',
+        'Old transport retirement is unverified; inspect it before reconnecting.'
+      );
+    }
   }
   private scheduleIdle(entry: Entry): void {
     if (this.draining || entry.chrome || entry.active || entry.uncertain || entry.state === 'retirement-failed') return;
@@ -481,12 +489,7 @@ export class DaemonBroker {
         entry.serial = entry.serial.then(async () => {
           if (entry.active || this.draining) return;
           entry.state = 'disconnected';
-          try {
-            await this.retire(entry);
-            entry.state = 'idle';
-          } catch {
-            entry.state = 'retirement-failed';
-          }
+          await this.retire(entry).catch(() => {});
         });
       },
       idleTimerDelay(timeout, entry.lastUsed)
