@@ -372,8 +372,12 @@ describe('CLI call execution behavior', () => {
     [['demo.echo', '--value', '5', '--args', '{"value":42}'], { value: 42 }],
     [['demo.echo', '--args', '{"value":42}', '--value', 'none'], { value: 'none' }],
     [['demo.echo', '--tags', 'x', '--args', '{"tags":"y"}'], { tags: 'y' }],
+    [['demo.echo', '--tags=x', 'tags=y'], { tags: 'y' }],
+    [['demo.echo', '--tags=x', '--no-coerce', '--tags=y'], { tags: 'y' }],
+    [['demo.echo', '--tags=x', '--raw-strings', '--tags=y'], { tags: 'y' }],
+    [['demo.echo', '--tags=x', '--tags=y'], { tags: ['y'] }],
     [['--value', 'none', 'demo.echo(value: 42)'], { value: 42 }],
-  ])('keeps explicitly typed values over earlier raw text: %j', async (argv, expected) => {
+  ])('uses the replacement argument without stale schema hints: %j', async (argv, expected) => {
     const { handleCall } = await cliModulePromise;
     const { runtime, callTool } = createRuntimeStub({
       demo: [
