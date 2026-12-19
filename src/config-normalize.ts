@@ -223,7 +223,7 @@ function getCommand(raw: RawEntry, baseDir: string, home?: string): { command: s
       return { command: commandValue, args };
     }
     if (isExistingCommandPath(commandValue, baseDir, home)) {
-      return { command: commandValue, args: [] };
+      return { command: commandValue.trim(), args: [] };
     }
     const tokens = parseCommandString(commandValue);
     if (tokens.length === 0) {
@@ -240,13 +240,14 @@ function getCommand(raw: RawEntry, baseDir: string, home?: string): { command: s
 
 function isExistingCommandPath(value: string, baseDir: string, home?: string): boolean {
   const trimmed = value.trim();
-  if (!trimmed.includes(' ')) {
-    return false;
-  }
   if (!looksLikePath(trimmed)) {
     return false;
   }
   const expanded = expandHome(trimmed, home);
+  // A relative path without spaces is launched from `cwd`, which may differ from `baseDir`, so leave it to the parser.
+  if (!trimmed.includes(' ') && !path.isAbsolute(expanded)) {
+    return false;
+  }
   const resolved = path.isAbsolute(expanded) ? expanded : path.resolve(baseDir, expanded);
   try {
     return fs.statSync(resolved).isFile();
@@ -311,7 +312,10 @@ function parseCommandString(value: string): string[] {
 
   for (const char of value.trim()) {
     if (escapeNext) {
-      current += char;
+      // Inside quotes most backslashes are literal (Windows paths). Only `"`, `\` and `$` are escapable inside
+      // double quotes, and only `'` inside single quotes.
+      const literal = (inDoubleQuote && !'"\\$'.includes(char)) || (inSingleQuote && char !== "'");
+      current += literal ? `\\${char}` : char;
       escapeNext = false;
       continue;
     }
