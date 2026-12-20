@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "health-vietnam": {
+      "description": "Read-only clinical calculators (WHO Asia-Pacific), 12 medical & health tools, and Vietnamese healthcare directory without an API key.",
+      "baseUrl": "https://healthvietnam.com/mcp",
+      "headers": {
+        "User-Agent": "mcporter/0.18.0"
+      }
+    }
+  },
+  "imports": []
+}

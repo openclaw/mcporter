@@ -2,6 +2,7 @@
 
 ## [0.18.1] - Unreleased
 
+- Add [Health Vietnam medical MCP](docs/health-vietnam.md) documentation and isolated `examples/health-vietnam/mcporter.json` example.
 - Reduce the npm download by omitting mcporter’s JavaScript and declaration maps. `pnpm dev` still generates both maps for local debugging.
 - Reduce CPU use when large daemon replies arrive in many socket reads.
 
