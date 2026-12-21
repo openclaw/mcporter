@@ -1,14 +1,13 @@
 import { spawn } from 'node:child_process';
-import type { ServerDefinition } from '../config-schema.js';
+import type { ServerDefinition, StdioCommand } from '../config-schema.js';
+import type { OAuthAuthorizationRequest } from '../oauth.js';
 import { childEnvWithoutVaultSecrets } from '../oauth-vault-encryption.js';
-import type { OAuthAuthorizationRequest, OAuthSessionOptions } from '../oauth.js';
 import { suppressBrowserLaunchFromEnv } from '../oauth-browser-suppression.js';
 import { analyzeConnectionError } from '../error-classifier.js';
 import { clearOAuthCaches } from '../oauth-persistence.js';
 import type { Runtime } from '../runtime.js';
 import { isOAuthFlowError, resolveOAuthTimeoutFromEnv } from '../runtime/oauth.js';
 import { renderAdhocServerHelpLines } from './adhoc-help.js';
-import type { EphemeralServerSpec } from './adhoc-server.js';
 import { extractEphemeralServerFlags } from './ephemeral-flags.js';
 import { CliUsageError } from './errors.js';
 import { persistPreparedEphemeralServer, prepareEphemeralServerTarget } from './ephemeral-target.js';
@@ -23,49 +22,32 @@ import { getActiveLogger, logInfo, logWarn } from './logger-context.js';
 import { consumeTextOrJson } from './output-format.js';
 import { dimText, yellowText } from './terminal.js';
 
-type BrowserSuppression = 'default' | 'no-browser';
-
 export interface AuthCommandOptions {
   readonly oauthTimeoutMs?: number;
 }
 
 export async function handleAuth(runtime: Runtime, args: string[], options: AuthCommandOptions = {}): Promise<void> {
-  const browserSuppression = consumeBrowserSuppression(args, process.env);
-  const noBrowser = browserSuppression === 'no-browser';
+  const noBrowser = consumeBrowserSuppression(args);
   const oauthTimeoutMs = options.oauthTimeoutMs ?? resolveOAuthTimeoutFromEnv();
-  let authorizationOutputEmitted = false;
-  const markAuthorizationOutputEmitted = () => {
-    authorizationOutputEmitted = true;
-  };
   const resetIndex = args.indexOf('--reset');
   const shouldReset = resetIndex !== -1;
   if (shouldReset) {
     args.splice(resetIndex, 1);
   }
-  const ephemeralSpec: EphemeralServerSpec | undefined = extractEphemeralServerFlags(args);
+  const ephemeralSpec = extractEphemeralServerFlags(args);
   const format = consumeTextOrJson(args);
-  let target = args.shift();
-  const nameHints: string[] = [];
-  if (ephemeralSpec && target && !looksLikeHttpUrl(target)) {
-    nameHints.push(target);
-  }
-
+  const input = args.shift();
   const prepared = await prepareEphemeralServerTarget({
     runtime,
-    target,
+    target: input,
     ephemeral: ephemeralSpec,
-    nameHints,
+    nameHints: ephemeralSpec && input && !looksLikeHttpUrl(input) ? [input] : [],
     reuseFromSpec: true,
   });
-  target = prepared.target;
-
-  if (!target) {
+  if (!prepared.target) {
     throw new CliUsageError('Usage: mcporter auth <server | url> [--http-url <url> | --stdio <command>]');
   }
-
-  const resolved = resolveAuthDefinition(runtime, target);
-  target = resolved.name;
-  const definition = resolved.definition;
+  const { definition, name: target } = resolveAuthDefinition(runtime, prepared.target);
   if (shouldReset) {
     await clearOAuthCaches(definition);
     if (!noBrowser) {
@@ -76,7 +58,7 @@ export async function handleAuth(runtime: Runtime, args: string[], options: Auth
   if (definition.command.kind === 'stdio' && definition.oauthCommand) {
     logInfo(`Starting auth helper for '${target}' (stdio). Leave this running until the browser flow completes.`);
     try {
-      await runStdioAuth(definition, { noBrowser });
+      await runStdioAuth(definition.command, definition.oauthCommand.args, noBrowser);
       logInfo(`Auth helper for '${target}' finished. You can now call tools.`);
     } finally {
       await persistPreparedEphemeralServer(runtime, prepared);
@@ -84,6 +66,11 @@ export async function handleAuth(runtime: Runtime, args: string[], options: Auth
     return;
   }
 
+  let authorizationOutputEmitted = false;
+  const onAuthorizationUrl = ({ authorizationUrl, redirectUrl }: OAuthAuthorizationRequest) => {
+    authorizationOutputEmitted = true;
+    console.log(format === 'json' ? JSON.stringify({ authorizationUrl, redirectUrl }, null, 2) : authorizationUrl);
+  };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       if (!noBrowser) {
@@ -93,11 +80,7 @@ export async function handleAuth(runtime: Runtime, args: string[], options: Auth
         runtime.listTools(target, {
           autoAuthorize: true,
           timeoutMs: oauthTimeoutMs,
-          ...(noBrowser
-            ? {
-                oauthSessionOptions: buildNoBrowserOAuthOptions(format, markAuthorizationOutputEmitted),
-              }
-            : {}),
+          ...(noBrowser ? { oauthSessionOptions: { suppressBrowserLaunch: true, onAuthorizationUrl } } : {}),
         })
       );
       await persistPreparedEphemeralServer(runtime, prepared);
@@ -145,18 +128,12 @@ async function withInfoLogsSuppressed<T>(enabled: boolean, task: () => Promise<T
   }
 }
 
-async function runStdioAuth(definition: ServerDefinition, options: { noBrowser?: boolean } = {}): Promise<void> {
-  const authArgs = [...(definition.command.kind === 'stdio' ? (definition.command.args ?? []) : [])];
-  if (definition.oauthCommand) {
-    authArgs.push(...definition.oauthCommand.args);
-  }
-  const env = childEnvWithoutVaultSecrets(
-    options.noBrowser ? { ...process.env, MCPORTER_OAUTH_NO_BROWSER: '1' } : process.env
-  );
+async function runStdioAuth(command: StdioCommand, args: string[], noBrowser: boolean): Promise<void> {
+  const env = childEnvWithoutVaultSecrets(noBrowser ? { ...process.env, MCPORTER_OAUTH_NO_BROWSER: '1' } : process.env);
   return new Promise((resolve, reject) => {
-    const child = spawn(definition.command.kind === 'stdio' ? definition.command.command : '', authArgs, {
+    const child = spawn(command.command, [...command.args, ...args], {
       stdio: 'inherit',
-      cwd: definition.command.kind === 'stdio' ? definition.command.cwd : process.cwd(),
+      cwd: command.cwd,
       env,
     });
     child.on('error', reject);
@@ -168,32 +145,6 @@ async function runStdioAuth(definition: ServerDefinition, options: { noBrowser?:
       }
     });
   });
-}
-
-function buildNoBrowserOAuthOptions(
-  format: 'text' | 'json',
-  markAuthorizationOutputEmitted: () => void
-): OAuthSessionOptions {
-  return {
-    suppressBrowserLaunch: true,
-    onAuthorizationUrl(request: OAuthAuthorizationRequest) {
-      markAuthorizationOutputEmitted();
-      if (format === 'json') {
-        console.log(
-          JSON.stringify(
-            {
-              authorizationUrl: request.authorizationUrl,
-              redirectUrl: request.redirectUrl,
-            },
-            null,
-            2
-          )
-        );
-        return;
-      }
-      console.log(request.authorizationUrl);
-    },
-  };
 }
 
 // Same server-name heuristic as `mcporter list`; messages go to stderr so `--json` stdout stays parseable.
@@ -230,12 +181,11 @@ function resolveAuthDefinition(runtime: Runtime, name: string): { definition: Se
   }
 }
 
-function consumeBrowserSuppression(args: string[], env: NodeJS.ProcessEnv): BrowserSuppression {
-  let mode: BrowserSuppression = suppressBrowserLaunchFromEnv(env) ? 'no-browser' : 'default';
+function consumeBrowserSuppression(args: string[]): boolean {
+  const fromEnv = suppressBrowserLaunchFromEnv(process.env);
   const noBrowserIndex = args.indexOf('--no-browser');
   if (noBrowserIndex !== -1) {
     args.splice(noBrowserIndex, 1);
-    mode = 'no-browser';
   }
   const browserIndex = args.indexOf('--browser');
   if (browserIndex !== -1) {
@@ -247,9 +197,8 @@ function consumeBrowserSuppression(args: string[], env: NodeJS.ProcessEnv): Brow
       throw new CliUsageError("--browser must be 'none' when provided to mcporter auth.");
     }
     args.splice(browserIndex, 2);
-    mode = 'no-browser';
   }
-  return mode;
+  return fromEnv || noBrowserIndex !== -1 || browserIndex !== -1;
 }
 
 function shouldRetryAuthError(error: unknown): boolean {
