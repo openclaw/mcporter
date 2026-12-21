@@ -3,74 +3,28 @@ import { pickSharedDefinitionFields } from '../../definition-fields.js';
 import { boldText, dimText } from '../terminal.js';
 import { COLOR_ENABLED } from './shared.js';
 
-export type SerializedServerDefinition = {
-  name: string;
-  description?: string;
-  source: NonNullable<ServerDefinition['source']> | { kind: 'local'; path: string };
-  auth?: ServerDefinition['auth'];
-  tokenCacheDir?: string;
-  clientName?: string;
-  chromeDevtoolsRelay?: ServerDefinition['chromeDevtoolsRelay'];
-  oauthClientId?: string;
-  oauthClientSecretEnv?: string;
-  oauthTokenEndpointAuthMethod?: string;
-  oauthRedirectUrl?: string;
-  oauthCallbackListen?: string;
-  oauthClientMetadataUrl?: string;
-  oauthScope?: string;
-  oauthRequestedScope?: string;
-  refresh?: ServerDefinition['refresh'];
-  httpFetch?: ServerDefinition['httpFetch'];
-  allowedTools?: readonly string[];
-  blockedTools?: readonly string[];
-  env?: Record<string, string>;
-  transport: 'http' | 'stdio';
-  baseUrl?: string;
-  headers?: Record<string, string>;
-  command?: string;
-  args?: string[];
-  cwd?: string;
-};
-
-export function serializeDefinition(definition: ServerDefinition): SerializedServerDefinition {
-  const origin = definition.source ?? { kind: 'local', path: '' };
-  const sharedFields = pickSharedDefinitionFields(definition);
-  if (definition.command.kind === 'http') {
-    return {
-      name: definition.name,
-      description: definition.description,
-      source: origin,
-      ...sharedFields,
-      env: definition.env,
-      transport: 'http',
-      baseUrl: definition.command.url.href,
-      headers: definition.command.headers,
-    };
-  }
-  return {
-    name: definition.name,
-    description: definition.description,
-    source: origin,
-    ...sharedFields,
-    env: definition.env,
-    transport: 'stdio',
-    command: definition.command.command,
-    args: definition.command.args,
-    cwd: definition.command.cwd,
+export function serializeDefinition(definition: ServerDefinition) {
+  const { name, description, source, env, command } = definition;
+  const shared = {
+    name,
+    description,
+    source: source ?? { kind: 'local', path: '' },
+    ...pickSharedDefinitionFields(definition),
+    env,
+    transport: command.kind,
   };
+  return command.kind === 'http'
+    ? { ...shared, baseUrl: command.url.href, headers: command.headers }
+    : { ...shared, command: command.command, args: command.args, cwd: command.cwd };
 }
 
 export function printServerSummary(definition: ServerDefinition): void {
   const colorize = COLOR_ENABLED();
-  const origin = definition.source;
+  const origin = definition.source ?? { kind: 'local', path: '' };
   const header = colorize ? boldText(definition.name) : definition.name;
   const label = (text: string): string => (colorize ? dimText(text) : text);
   console.log(header);
-  if (origin) {
-    console.log(`  ${label('Source')}: ${origin.kind}${origin.path ? ` (${origin.path})` : ''}`);
-  } else {
-    console.log(`  ${label('Source')}: local`);
-  }
+  console.log(`  ${label('Source')}: ${origin.kind}${origin.path ? ` (${origin.path})` : ''}`);
   if (definition.command.kind === 'http') {
     console.log(`  ${label('Transport')}: http (${definition.command.url.href})`);
   } else {
@@ -121,12 +75,4 @@ export function printImportSummary(importServers: ServerDefinition[]): void {
   }
   const guidance = 'Use `mcporter config import <kind>` to copy them locally.';
   console.log(colorize ? dimText(guidance) : guidance);
-}
-
-export function printConfigUsageExamples(): string[] {
-  return [
-    'pnpm mcporter config list --json',
-    'pnpm mcporter config add linear https://mcp.linear.app/mcp',
-    'pnpm mcporter config import cursor --copy',
-  ];
 }

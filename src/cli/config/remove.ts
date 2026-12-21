@@ -1,7 +1,6 @@
-import { resolveConfigPath, writeRawConfig } from '../../config.js';
-import { withFileLock } from '../../fs-json.js';
+import { resolveConfigPath } from '../../config.js';
 import { CliUsageError } from '../errors.js';
-import { cloneConfig, findServerNameWithFuzzyMatch, loadOrCreateConfig } from './shared.js';
+import { findServerNameWithFuzzyMatch, updateServers } from './shared.js';
 import type { ConfigCliOptions } from './types.js';
 
 export async function handleRemoveCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
@@ -11,19 +10,14 @@ export async function handleRemoveCommand(options: ConfigCliOptions, args: strin
   }
   const rootDir = options.loadOptions.rootDir ?? process.cwd();
   const lockPath = resolveConfigPath(options.loadOptions.configPath, rootDir).path;
-  let configPath = lockPath;
   let targetName = name;
-  await withFileLock(lockPath, async () => {
-    const loaded = await loadOrCreateConfig({ ...options.loadOptions, configPath: lockPath });
-    configPath = loaded.path;
-    const matched = findServerNameWithFuzzyMatch(name, Object.keys(loaded.config.mcpServers ?? {}));
+  const configPath = await updateServers(options.loadOptions, lockPath, (servers, file) => {
+    const matched = findServerNameWithFuzzyMatch(name, Object.keys(servers));
     if (!matched) {
-      throw new CliUsageError(`Server '${name}' does not exist in ${configPath}.`);
+      throw new CliUsageError(`Server '${name}' does not exist in ${file}.`);
     }
     targetName = matched;
-    const nextConfig = cloneConfig(loaded.config);
-    delete nextConfig.mcpServers[targetName];
-    await writeRawConfig(configPath, nextConfig);
+    delete servers[matched];
   });
   console.log(`Removed '${targetName}' from ${configPath}`);
 }

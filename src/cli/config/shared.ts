@@ -1,8 +1,9 @@
 import path from 'node:path';
 import type { LoadConfigOptions, RawConfig } from '../../config.js';
-import { listConfigLayerPaths, loadRawConfig, resolveConfigPath } from '../../config.js';
+import { listConfigLayerPaths, loadRawConfig, resolveConfigPath, writeRawConfig } from '../../config.js';
 import type { ServerDefinition } from '../../config-schema.js';
 import { pathExistsAsync } from '../../config/path-discovery.js';
+import { withFileLock } from '../../fs-json.js';
 import { mcporterConfigCandidates } from '../../paths.js';
 import { CliUsageError } from '../errors.js';
 import { chooseClosestIdentifier, renderIdentifierResolutionMessages } from '../identifier-helpers.js';
@@ -19,25 +20,29 @@ export type ConfigLocationSummary = {
   systemExists: boolean;
 };
 
-export function cloneConfig(config: RawConfig): RawConfig {
-  return {
-    ...config,
-    mcpServers: config.mcpServers ? { ...config.mcpServers } : {},
-    imports: config.imports ? [...config.imports] : undefined,
-  };
+export async function updateServers(
+  options: LoadConfigOptions,
+  target: string,
+  edit: (servers: RawConfig['mcpServers'], configPath: string) => void
+): Promise<string> {
+  return withFileLock(target, async () => {
+    const { config, path: configPath } = await loadOrCreateConfig({ ...options, configPath: target });
+    const servers = { ...config.mcpServers };
+    edit(servers, configPath);
+    await writeRawConfig(configPath, { ...config, mcpServers: servers });
+    return configPath;
+  });
 }
 
-export async function loadOrCreateConfig(loadOptions: LoadConfigOptions): Promise<{ config: RawConfig; path: string }> {
+async function loadOrCreateConfig(loadOptions: LoadConfigOptions): Promise<{ config: RawConfig; path: string }> {
   try {
-    const { config, path: configPath } = await loadRawConfig(loadOptions);
-    return { config, path: configPath };
+    return await loadRawConfig(loadOptions);
   } catch (error) {
-    if (isErrno(error, 'ENOENT')) {
-      const rootDir = loadOptions.rootDir ?? process.cwd();
-      const resolved = resolveConfigPath(loadOptions.configPath, rootDir);
-      return { config: { mcpServers: {} }, path: resolved.path };
+    if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'ENOENT') {
+      throw error;
     }
-    throw error;
+    const resolved = resolveConfigPath(loadOptions.configPath, loadOptions.rootDir ?? process.cwd());
+    return { config: { mcpServers: {} }, path: resolved.path };
   }
 }
 
@@ -121,8 +126,4 @@ async function resolveFirstExisting(pathsToCheck: string[]): Promise<{ path: str
 
 function formatPath(targetPath: string, exists: boolean): string {
   return exists ? targetPath : `${targetPath} (missing)`;
-}
-
-function isErrno(error: unknown, code: string): error is NodeJS.ErrnoException {
-  return Boolean(error && typeof error === 'object' && (error as NodeJS.ErrnoException).code === code);
 }

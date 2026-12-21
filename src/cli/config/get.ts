@@ -1,18 +1,19 @@
 import { loadServerDefinitions } from '../../config.js';
+import { consumeMatchingTokens } from '../flag-utils.js';
 import { CliUsageError } from '../errors.js';
 import { printServerSummary, serializeDefinition } from './render.js';
 import { resolveServerDefinition } from './shared.js';
 import type { ConfigCliOptions } from './types.js';
 
 export async function handleGetCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
-  const flags = extractGetFlags(args);
+  const json = consumeMatchingTokens(args, (token) => token === '--json');
   const name = args.shift();
   if (!name) {
     throw new CliUsageError('Usage: mcporter config get <name>');
   }
   const servers = await loadServerDefinitions(options.loadOptions);
   const target = resolveServerDefinition(name, servers);
-  if (flags.format === 'json') {
+  if (json) {
     console.log(JSON.stringify(serializeDefinition(target), null, 2));
     return;
   }
@@ -29,19 +30,4 @@ export async function handleGetCommand(options: ConfigCliOptions, args: string[]
       console.log(`    ${key}=${value}`);
     }
   }
-}
-
-function extractGetFlags(args: string[]): { format: 'text' | 'json' } {
-  let format: 'text' | 'json' = 'text';
-  let index = 0;
-  while (index < args.length) {
-    const token = args[index];
-    if (token === '--json') {
-      format = 'json';
-      args.splice(index, 1);
-      continue;
-    }
-    index += 1;
-  }
-  return { format };
 }

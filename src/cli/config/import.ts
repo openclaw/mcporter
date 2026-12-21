@@ -1,13 +1,12 @@
 import path from 'node:path';
-import { resolveConfigPath, writeRawConfig, type RawEntry } from '../../config.js';
+import { resolveConfigPath, type ImportKind, type RawEntry } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
 import { expandHome } from '../../env.js';
-import { withFileLock } from '../../fs-json.js';
 import { CliUsageError } from '../errors.js';
-import { cloneConfig, loadOrCreateConfig } from './shared.js';
+import { updateServers } from './shared.js';
 import type { ConfigCliOptions } from './types.js';
 
-export interface ImportFlags {
+interface ImportFlags {
   path?: string;
   filter?: string;
   copy?: boolean;
@@ -21,12 +20,12 @@ export async function handleImportCommand(options: ConfigCliOptions, args: strin
   }
   const flags = extractImportFlags(args);
   const rootDir = options.loadOptions.rootDir ?? process.cwd();
-  const paths = flags.path ? [path.resolve(expandHome(flags.path))] : pathsForImport(kind as never, rootDir);
+  const paths = flags.path ? [path.resolve(expandHome(flags.path))] : pathsForImport(kind as ImportKind, rootDir);
   const entries: Array<{ name: string; entry: RawEntry; source: string }> = [];
   const seenNames = new Set<string>();
   for (const candidate of paths) {
     const resolved = expandHome(candidate);
-    const map = await readExternalEntries(resolved, { projectRoot: rootDir, importKind: kind as never });
+    const map = await readExternalEntries(resolved, { projectRoot: rootDir, importKind: kind as ImportKind });
     if (!map) {
       continue;
     }
@@ -54,18 +53,8 @@ export async function handleImportCommand(options: ConfigCliOptions, args: strin
   }
   if (flags.copy) {
     const lockPath = resolveImportCopyTarget(options.loadOptions.configPath, rootDir);
-    let configPath = lockPath;
-    await withFileLock(lockPath, async () => {
-      const loaded = await loadOrCreateConfig({ ...options.loadOptions, configPath: lockPath });
-      configPath = loaded.path;
-      const nextConfig = cloneConfig(loaded.config);
-      if (!nextConfig.mcpServers) {
-        nextConfig.mcpServers = {};
-      }
-      for (const item of entries) {
-        nextConfig.mcpServers[item.name] = structuredClone(item.entry);
-      }
-      await writeRawConfig(configPath, nextConfig);
+    const configPath = await updateServers(options.loadOptions, lockPath, (servers) => {
+      for (const { name, entry } of entries) servers[name] = entry;
     });
     console.log(`Copied ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} to ${configPath}`);
   }
