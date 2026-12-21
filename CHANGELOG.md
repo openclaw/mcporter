@@ -1,6 +1,6 @@
 # mcporter Changelog
 
-## [Unreleased]
+## [0.18.2] - Unreleased
 
 - Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
 
@@ -28,6 +28,8 @@
 - Add a Floo example that shares one server definition between the CLI and TypeScript. Thanks @pdonohoe02 (#542).
 - Show how to search the web and fetch a page with a Sofya API key. Thanks @yusufgurdogan (#555).
 - Demonstrate nested calculator inputs using synthetic data and the public Health Vietnam server. Thanks @pluginmd (#567).
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.18.1), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.18.1.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/50838678321), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/50832926287), and [native assets](https://github.com/openclaw/mcporter/actions/runs/50838058971). npm integrity: `sha512-Olx3TTfGk8T5hnS3BELCgQz9B5UAGbDBeesu78v1ujf3Gic1rW9xmr5Su2uBiyKD4zBW6n9UJmAl9qMRz5832Q==`.
 
 ## [0.18.0] - 2026-12-09
 
