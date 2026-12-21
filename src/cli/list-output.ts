@@ -8,15 +8,6 @@ import { classifyListError } from './list-format.js';
 import { boldText, extraDimText } from './terminal.js';
 import { formatTransportSummary } from './transport-utils.js';
 
-export interface ToolDetailResult {
-  examples: string[];
-  optionalOmitted: boolean;
-}
-
-export interface ToolBriefResult {
-  optionalOmitted: boolean;
-}
-
 export interface ListJsonServerEntry {
   name: string;
   status: StatusCategory;
@@ -94,10 +85,9 @@ function formatInstructionLines(instructions: string): string[] {
 export function printToolDetail(
   definition: ServerDefinition,
   metadata: ToolMetadata,
-  includeSchema: boolean,
-  requiredOnly: boolean
-): ToolDetailResult {
-  const exampleOptions = buildExampleOptions(definition);
+  { brief, schema, requiredOnly }: { brief: boolean; schema: boolean; requiredOnly: boolean }
+) {
+  const exampleOptions = brief ? undefined : buildExampleOptions(definition);
   const doc = buildToolDoc({
     serverName: definition.name,
     toolName: metadata.tool.name,
@@ -109,7 +99,7 @@ export function printToolDetail(
     callSelector: exampleOptions?.selector,
     wrapExampleExpression: exampleOptions?.wrapExpression,
   });
-  if (doc.docLines) {
+  if (!brief && doc.docLines) {
     for (const line of doc.docLines) {
       console.log(`  ${line}`);
     }
@@ -118,36 +108,12 @@ export function printToolDetail(
   if (doc.optionalSummary && requiredOnly) {
     console.log(`  ${doc.optionalSummary}`);
   }
-  if (includeSchema && metadata.tool.inputSchema) {
+  if (!brief && schema && metadata.tool.inputSchema) {
     console.log(indent(JSON.stringify(metadata.tool.inputSchema, null, 2), '      '));
   }
   console.log('');
   return {
-    examples: doc.examples,
-    optionalOmitted: doc.hiddenOptions.length > 0,
-  };
-}
-
-export function printBriefTool(
-  definition: ServerDefinition,
-  metadata: ToolMetadata,
-  requiredOnly: boolean
-): ToolBriefResult {
-  const doc = buildToolDoc({
-    serverName: definition.name,
-    toolName: metadata.tool.name,
-    description: metadata.tool.description,
-    outputSchema: metadata.tool.outputSchema,
-    options: metadata.options,
-    requiredOnly,
-    colorize: true,
-  });
-  console.log(`  ${doc.signature}`);
-  if (doc.optionalSummary && requiredOnly) {
-    console.log(`  ${doc.optionalSummary}`);
-  }
-  console.log('');
-  return {
+    examples: brief ? [] : doc.examples,
     optionalOmitted: doc.hiddenOptions.length > 0,
   };
 }

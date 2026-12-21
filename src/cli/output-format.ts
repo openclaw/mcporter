@@ -1,6 +1,8 @@
 import type { OutputFormat } from './output-utils.js';
 import { CliUsageError } from './errors.js';
 
+const OUTPUT_FORMATS: OutputFormat[] = ['auto', 'text', 'markdown', 'json', 'raw'];
+
 interface ConsumeOutputOptions {
   defaultFormat?: OutputFormat;
   allowed?: OutputFormat[];
@@ -9,12 +11,8 @@ interface ConsumeOutputOptions {
 }
 
 export function consumeOutputFormat(args: string[], options: ConsumeOutputOptions = {}): OutputFormat {
-  const allowed = options.allowed ?? ['auto', 'text', 'markdown', 'json', 'raw'];
-  const defaultFormat = options.defaultFormat ?? 'auto';
-  const enableRawShortcut = options.enableRawShortcut !== false;
-  let format: OutputFormat = defaultFormat;
-
-  const isAllowed = (value: OutputFormat): boolean => allowed.includes(value);
+  const allowed = options.allowed ?? OUTPUT_FORMATS;
+  let format = options.defaultFormat ?? 'auto';
 
   let index = 0;
   while (index < args.length) {
@@ -27,41 +25,31 @@ export function consumeOutputFormat(args: string[], options: ConsumeOutputOption
       if (!value) {
         throw new CliUsageError("Flag '--output' requires a value.");
       }
-      if (!isCliOutputFormat(value)) {
-        throw new CliUsageError('--output format must be one of: auto, text, markdown, json, raw.');
+      const selected = OUTPUT_FORMATS.find((candidate) => candidate === value);
+      if (!selected) {
+        throw new CliUsageError(`--output format must be one of: ${OUTPUT_FORMATS.join(', ')}.`);
       }
-      if (!isAllowed(value)) {
+      if (!allowed.includes(selected)) {
         throw new CliUsageError(`--output format '${value}' is not supported for this command.`);
       }
-      format = value;
+      format = selected;
       args.splice(index, 2);
       continue;
     }
-    if (enableRawShortcut && token === '--raw') {
-      if (!isAllowed('raw')) {
-        throw new CliUsageError('--raw is not supported for this command.');
+    const raw = options.enableRawShortcut !== false && token === '--raw';
+    if (raw || (options.jsonShortcutFlag && token === options.jsonShortcutFlag)) {
+      format = raw ? 'raw' : 'json';
+      if (!allowed.includes(format)) {
+        throw new CliUsageError(`${token} is not supported for this command.`);
       }
-      format = 'raw';
-      args.splice(index, 1);
-      continue;
-    }
-    if (options.jsonShortcutFlag && token === options.jsonShortcutFlag) {
-      if (!isAllowed('json')) {
-        throw new CliUsageError(`${options.jsonShortcutFlag} is not supported for this command.`);
-      }
-      format = 'json';
       args.splice(index, 1);
       continue;
     }
     index += 1;
   }
 
-  if (!isAllowed(format)) {
+  if (!allowed.includes(format)) {
     throw new CliUsageError(`Format '${format}' is not supported for this command.`);
   }
   return format;
-}
-
-export function isCliOutputFormat(value: string): value is OutputFormat {
-  return value === 'auto' || value === 'text' || value === 'markdown' || value === 'json' || value === 'raw';
 }

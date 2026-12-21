@@ -18,10 +18,16 @@ function buildServers(): ServerDefinition[] {
 
 describe('config shared helpers', () => {
   it('auto-corrects close names when resolving server definitions', () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const logSpy = vi.fn();
     const server = resolveServerDefinition('linea', buildServers(), logSpy);
-    logSpy.mockRestore();
     expect(server.name).toBe('linear');
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Auto-corrected server name to linear'));
+  });
+
+  it('logs a distant suggestion once without selecting it', () => {
+    const log = vi.fn();
+    expect(() => resolveServerDefinition('unknown', buildServers(), log)).toThrow(CliUsageError);
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Did you mean'));
   });
 
   it('throws when no close match exists', () => {
@@ -31,10 +37,10 @@ describe('config shared helpers', () => {
   });
 
   it('returns matched name when helper finds direct match', () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const logSpy = vi.fn();
     const match = findServerNameWithFuzzyMatch('linear', ['linear', 'other'], logSpy);
-    logSpy.mockRestore();
     expect(match).toBe('linear');
+    expect(logSpy).not.toHaveBeenCalled();
   });
 
   it('returns null when fuzzy helper has no candidate', () => {

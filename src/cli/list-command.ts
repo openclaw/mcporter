@@ -18,7 +18,6 @@ import {
   buildJsonListEntry,
   createEmptyStatusCounts,
   type ListJsonServerEntry,
-  printBriefTool,
   printSingleServerHeader,
   printToolDetail,
   summarizeStatusCounts,
@@ -183,9 +182,9 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       : undefined;
   const transportSummary = formatTransportSummary(definition);
   const startedAt = Date.now();
-  if (flags.statusOnly) {
-    const previousStdioLogMode = flags.quiet || flags.format === 'json' ? setStdioLogMode('silent') : undefined;
-    try {
+  const previousStdioLogMode = flags.quiet || flags.format === 'json' ? setStdioLogMode('silent') : undefined;
+  try {
+    if (flags.statusOnly) {
       const result = await checkListServer(runtime, definition, timeoutMs, flags.disableOAuth);
       await persistPreparedEphemeralServer(runtime, prepared);
       const entry = buildJsonListEntry(result, Math.round(timeoutMs / 1000), {
@@ -209,43 +208,43 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
         `✔ Listed 1 server (${entry.status === 'ok' ? '1 healthy' : `0 healthy; 1 ${statusLabel(entry.status)}`}).`
       );
       return;
-    } finally {
-      if (previousStdioLogMode !== undefined) {
-        setStdioLogMode(previousStdioLogMode);
-      }
     }
-  }
-  const previousStdioLogMode = flags.quiet || flags.format === 'json' ? setStdioLogMode('silent') : undefined;
-  try {
-    if (flags.format === 'json') {
-      try {
-        const metadataEntries = filterToolMetadata(
-          await withTimeout(
-            loadToolMetadata(runtime, target, {
-              includeSchema: true,
-              autoAuthorize: false,
-              allowCachedAuth: true,
-              disableOAuth: flags.disableOAuth,
-            }),
-            timeoutMs
-          ),
-          requestedTool
-        );
-        await persistPreparedEphemeralServer(runtime, prepared);
-        const durationMs = Date.now() - startedAt;
-        if (requestedTool && metadataEntries.length === 0) {
-          if (!flags.quiet) {
+    try {
+      const metadataEntries = filterToolMetadata(
+        await withTimeout(
+          loadToolMetadata(runtime, target, {
+            includeSchema: true,
+            autoAuthorize: false,
+            allowCachedAuth: true,
+            disableOAuth: flags.disableOAuth,
+          }),
+          timeoutMs
+        ),
+        requestedTool
+      );
+      await persistPreparedEphemeralServer(runtime, prepared);
+      const durationMs = Date.now() - startedAt;
+      if (requestedTool && metadataEntries.length === 0) {
+        if (!flags.quiet) {
+          if (flags.format === 'json') {
             printMissingToolJson(definition, requestedTool, durationMs, transportSummary, flags);
+          } else {
+            printMissingToolText(definition, requestedTool, durationMs, transportSummary, sourcePath);
           }
-          process.exitCode = 1;
-          return;
         }
-        const instructions = await loadServerInstructions(runtime, target);
-        const connectionInfo = flags.verbose ? await loadConnectionInfo(runtime, target) : undefined;
+        process.exitCode = 1;
+        return;
+      }
+      if (flags.quiet && flags.format === 'text') {
+        return;
+      }
+      const instructions = await loadServerInstructions(runtime, target);
+      const connectionInfo = flags.verbose ? await loadConnectionInfo(runtime, target) : undefined;
+      if (flags.format === 'json') {
         const payload = {
           mode: 'server',
           name: definition.name,
-          status: 'ok' as StatusCategory,
+          status: 'ok',
           durationMs,
           description: definition.description,
           instructions,
@@ -266,59 +265,7 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
           console.log(JSON.stringify(payload, null, 2));
         }
         return;
-      } catch (error) {
-        await persistPreparedEphemeralServer(runtime, prepared);
-        const durationMs = Date.now() - startedAt;
-        const authCommand = buildAuthCommandHint(definition);
-        const advice = classifyListError(error, definition.name, timeoutMs, { authCommand });
-        const payload = {
-          mode: 'server',
-          name: definition.name,
-          status: advice.category,
-          durationMs,
-          description: definition.description,
-          transport: transportSummary,
-          source: definition.source,
-          sources: flags.verbose || flags.includeSources ? definition.sources : undefined,
-          issue: advice.issue,
-          authCommand: advice.authCommand,
-          error: advice.summary,
-        };
-        if (!flags.quiet) {
-          console.log(JSON.stringify(payload, null, 2));
-        }
-        process.exitCode = 1;
-        return;
       }
-    }
-    try {
-      // Always request schemas so we can render CLI-style parameter hints without re-querying per tool.
-      const metadataEntries = filterToolMetadata(
-        await withTimeout(
-          loadToolMetadata(runtime, target, {
-            includeSchema: true,
-            autoAuthorize: false,
-            allowCachedAuth: true,
-            disableOAuth: flags.disableOAuth,
-          }),
-          timeoutMs
-        ),
-        requestedTool
-      );
-      await persistPreparedEphemeralServer(runtime, prepared);
-      const durationMs = Date.now() - startedAt;
-      if (requestedTool && metadataEntries.length === 0) {
-        if (!flags.quiet) {
-          printMissingToolText(definition, requestedTool, durationMs, transportSummary, sourcePath);
-        }
-        process.exitCode = 1;
-        return;
-      }
-      if (flags.quiet) {
-        return;
-      }
-      const instructions = await loadServerInstructions(runtime, target);
-      const connectionInfo = flags.verbose ? await loadConnectionInfo(runtime, target) : undefined;
       const summaryLine = printSingleServerHeader(
         definition,
         metadataEntries.length,
@@ -341,24 +288,10 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
         console.log('');
         return;
       }
-      if (flags.brief) {
-        let optionalOmitted = false;
-        for (const entry of metadataEntries) {
-          const detail = printBriefTool(definition, entry, flags.requiredOnly);
-          optionalOmitted ||= detail.optionalOmitted;
-        }
-        if (flags.requiredOnly && optionalOmitted) {
-          console.log(`  ${extraDimText('Optional parameters hidden; run with --all-parameters to view all fields.')}`);
-          console.log('');
-        }
-        console.log(summaryLine);
-        console.log('');
-        return;
-      }
       const examples: string[] = [];
       let optionalOmitted = false;
       for (const entry of metadataEntries) {
-        const detail = printToolDetail(definition, entry, Boolean(flags.schema), flags.requiredOnly);
+        const detail = printToolDetail(definition, entry, flags);
         examples.push(...detail.examples);
         optionalOmitted ||= detail.optionalOmitted;
       }
@@ -379,15 +312,37 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       return;
     } catch (error) {
       await persistPreparedEphemeralServer(runtime, prepared);
-      maybeSetListExitCode([{ status: 'error' }], flags);
-      if (flags.quiet) {
-        return;
+      if (flags.format === 'text') {
+        maybeSetListExitCode([{ status: 'error' }], flags);
+        if (flags.quiet) {
+          return;
+        }
       }
       const durationMs = Date.now() - startedAt;
-      printSingleServerHeader(definition, undefined, durationMs, transportSummary, sourcePath);
-      const message = error instanceof Error ? error.message : 'Failed to load tool list.';
       const authCommand = buildAuthCommandHint(definition);
       const advice = classifyListError(error, definition.name, timeoutMs, { authCommand });
+      if (flags.format === 'json') {
+        const payload = {
+          mode: 'server',
+          name: definition.name,
+          status: advice.category,
+          durationMs,
+          description: definition.description,
+          transport: transportSummary,
+          source: definition.source,
+          sources: flags.verbose || flags.includeSources ? definition.sources : undefined,
+          issue: advice.issue,
+          authCommand: advice.authCommand,
+          error: advice.summary,
+        };
+        if (!flags.quiet) {
+          console.log(JSON.stringify(payload, null, 2));
+        }
+        process.exitCode = 1;
+        return;
+      }
+      printSingleServerHeader(definition, undefined, durationMs, transportSummary, sourcePath);
+      const message = error instanceof Error ? error.message : 'Failed to load tool list.';
       const timedOut = message === 'Timeout' || /\btimed out\b/i.test(message);
       console.warn(`  Tools: ${timedOut ? `<timed out after ${timeoutMs}ms>` : '<unavailable>'}`);
       console.warn(`  Reason: ${message}`);
