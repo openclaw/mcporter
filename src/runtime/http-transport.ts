@@ -13,11 +13,12 @@ import { createOAuthSession, type OAuthSession } from '../oauth.js';
 import { materializeHeaders } from '../runtime-header-utils.js';
 import { isUnauthorizedError, maybeEnableOAuth } from '../runtime-oauth-support.js';
 import { closeTransportAndWait } from '../runtime-process-utils.js';
-import { nodeHttp1Fetch, sseIsolatedFetch } from './node-http-fetch.js';
+import { isStandaloneSseRequest, nodeHttp1Fetch, sseIsolatedFetch } from './node-http-fetch.js';
 import {
   connectWithAuth,
   isOAuthFlowError,
   isPostAuthConnectError,
+  type ConnectWithAuthOptions,
   type OAuthCapableTransport,
   OAuthTimeoutError,
 } from './oauth.js';
@@ -106,13 +107,11 @@ function trackStandaloneSseFetch(fetchOverride: FetchLike | undefined): {
   return {
     started,
     fetch: async (input, init = {}) => {
-      const isStandaloneSse =
-        (init.method ?? 'GET').toUpperCase() === 'GET' &&
-        (new Headers(init.headers).get('accept')?.toLowerCase().includes('text/event-stream') ?? false);
+      const standalone = isStandaloneSseRequest(init);
       try {
         return await baseFetch(input, init);
       } finally {
-        if (isStandaloneSse) markStarted();
+        if (standalone) markStarted();
       }
     },
   };
@@ -166,15 +165,15 @@ function maybePromoteHttpDefinition(
   return maybeEnableOAuth(definition, logger);
 }
 
-async function connectHttpTransport<TTransport extends OAuthCapableTransport>(
+async function connectHttpTransport(
   client: Client,
-  transport: TTransport,
+  transport: OAuthCapableTransport,
   oauthSession: OAuthSession | undefined,
   logger: Logger,
-  connectOptions: NonNullable<Parameters<typeof connectWithAuth>[4]>
-): Promise<TTransport> {
+  connectOptions: ConnectWithAuthOptions
+): Promise<OAuthCapableTransport> {
   try {
-    return (await connectWithAuth(client, transport, oauthSession, logger, connectOptions)) as TTransport;
+    return await connectWithAuth(client, transport, oauthSession, logger, connectOptions);
   } catch (error) {
     if (!connectOptions.signal?.aborted) {
       await closeTransportAndWait(logger, transport, { throwOnCloseError: true, requireRetirement: true });
@@ -223,25 +222,28 @@ async function attemptHttpClientContext(
   if (shouldEstablishOAuth)
     oauthSession = await createOAuthSession(activeDefinition, logger, options.oauthSessionOptions);
   const transportOptions = createHttpTransportOptions(activeDefinition, oauthSession, shouldEstablishOAuth);
+  const connect = async (target: Client, createTransport: () => OAuthCapableTransport): Promise<ClientContext> => {
+    const transport = await connectHttpTransport(target, createTransport(), oauthSession, logger, {
+      serverName: activeDefinition.name,
+      serverUrl: command.url,
+      maxAttempts: options.maxOAuthAttempts,
+      oauthTimeoutMs: options.oauthTimeoutMs,
+      signal: options.signal,
+      recreateTransport: async () => createTransport(),
+    });
+    return { client: target, transport, definition: activeDefinition, oauthSession };
+  };
   try {
-    return {
-      context: await connectPrimaryHttpTransport(
-        client,
-        activeDefinition,
-        command,
-        transportOptions,
-        oauthSession,
-        logger,
-        options,
-        wrapRecordTransport
-      ),
-    };
-  } catch (primaryError) {
-    if (options.signal?.aborted || isEraNegotiationFailure(primaryError)) {
-      await closeOAuthSession(oauthSession);
-      throw primaryError;
+    const context = await connect(client, () =>
+      wrapRecordTransport(new StreamableHTTPClientTransport(command.url, transportOptions), activeDefinition, options)
+    );
+    // The SDK starts the legacy receive channel asynchronously. Bound the wait for GET headers.
+    if (typeof client.getProtocolEra === 'function' && client.getProtocolEra() === 'legacy') {
+      await waitForStandaloneSseStart(transportOptions.standaloneSseStarted, options.signal);
     }
-    if (shouldAbortSseFallback(primaryError)) {
+    return { context };
+  } catch (primaryError) {
+    if (options.signal?.aborted || isEraNegotiationFailure(primaryError) || shouldAbortSseFallback(primaryError)) {
       await closeOAuthSession(oauthSession);
       throw primaryError;
     }
@@ -255,94 +257,26 @@ async function attemptHttpClientContext(
     if (primaryError instanceof Error) {
       logger.info(`Falling back to SSE transport for '${activeDefinition.name}': ${primaryError.message}`);
     }
-    return {
-      context: await connectSseFallbackTransport(
-        clientFactory.createLegacy(activeDefinition),
-        activeDefinition,
-        command,
-        transportOptions,
-        oauthSession,
-        logger,
-        options,
-        wrapRecordTransport,
-        clientFactory,
-        primaryError
-      ),
-    };
-  }
-}
-
-async function connectPrimaryHttpTransport(
-  client: Client,
-  definition: ServerDefinition,
-  command: Extract<ServerDefinition['command'], { kind: 'http' }>,
-  transportOptions: ResolvedHttpTransportOptions,
-  oauthSession: OAuthSession | undefined,
-  logger: Logger,
-  options: CreateClientContextOptions,
-  wrapRecordTransport: WrapRecordTransport
-): Promise<ClientContext> {
-  const createStreamableTransport = () =>
-    wrapRecordTransport(new StreamableHTTPClientTransport(command.url, transportOptions), definition, options);
-  const transport = await connectHttpTransport(client, createStreamableTransport(), oauthSession, logger, {
-    serverName: definition.name,
-    serverUrl: command.url,
-    maxAttempts: options.maxOAuthAttempts,
-    oauthTimeoutMs: options.oauthTimeoutMs,
-    signal: options.signal,
-    recreateTransport: async () => createStreamableTransport(),
-  });
-  // v2 starts the legacy standalone SSE receive channel asynchronously from
-  // notifications/initialized. Give its fetch a bounded chance to receive
-  // headers without blocking servers that leave the response header-idle.
-  if (typeof client.getProtocolEra === 'function' && client.getProtocolEra() === 'legacy') {
-    await waitForStandaloneSseStart(transportOptions.standaloneSseStarted, options.signal);
-  }
-  return { client, transport, definition, oauthSession };
-}
-
-async function connectSseFallbackTransport(
-  client: Client,
-  definition: ServerDefinition,
-  command: Extract<ServerDefinition['command'], { kind: 'http' }>,
-  transportOptions: ResolvedHttpTransportOptions,
-  oauthSession: OAuthSession | undefined,
-  logger: Logger,
-  options: CreateClientContextOptions,
-  wrapRecordTransport: WrapRecordTransport,
-  clientFactory: HttpClientFactory,
-  primaryError: unknown
-): Promise<ClientContext> {
-  const createSseTransport = () =>
-    wrapRecordTransport(new SSEClientTransport(command.url, transportOptions), definition, options);
-  try {
-    const transport = await connectHttpTransport(client, createSseTransport(), oauthSession, logger, {
-      serverName: definition.name,
-      serverUrl: command.url,
-      maxAttempts: options.maxOAuthAttempts,
-      oauthTimeoutMs: options.oauthTimeoutMs,
-      signal: options.signal,
-      recreateTransport: async () => createSseTransport(),
-    });
-    return { client, transport, definition, oauthSession };
-  } catch (sseError) {
-    await closeOAuthSession(oauthSession);
-    if (sseError instanceof OAuthTimeoutError) throw sseError;
-    if (isUnauthorizedError(sseError)) {
-      const promoted = maybePromoteHttpDefinition(definition, logger, options);
-      if (promoted) {
-        options.onDefinitionPromoted?.(promoted);
-        return createHttpClientContext(promoted, logger, options, wrapRecordTransport, clientFactory);
+    const legacy = clientFactory.createLegacy(activeDefinition);
+    try {
+      const context = await connect(legacy, () =>
+        wrapRecordTransport(new SSEClientTransport(command.url, transportOptions), activeDefinition, options)
+      );
+      return { context };
+    } catch (sseError) {
+      await closeOAuthSession(oauthSession);
+      if (sseError instanceof OAuthTimeoutError) throw sseError;
+      if (isUnauthorizedError(sseError)) {
+        const promoted = maybePromoteHttpDefinition(activeDefinition, logger, options);
+        if (promoted) return { nextDefinition: promoted };
+        throw sseError;
       }
-      // Auth challenges from SSE (including ad-hoc HTTP discovery) stay authoritative.
+      // An absent legacy endpoint must not hide the primary access denial (#547).
+      if (isUnauthorizedError(primaryError) && isLegacySseTransportMismatch(sseError)) throw primaryError;
       throw sseError;
     }
-    // An absent legacy endpoint must not hide the primary access denial (#547).
-    if (isUnauthorizedError(primaryError) && isLegacySseTransportMismatch(sseError)) throw primaryError;
-    throw sseError;
   }
 }
-
 export const __test = {
   waitForStandaloneSseStart,
 };

@@ -44,39 +44,25 @@ export class RuntimeConnectionCache {
     private readonly options: RuntimeConnectionCacheOptions
   ) {}
 
-  private get logger(): RuntimeLogger {
-    return this.options.logger;
-  }
-
-  private get clientInfo(): { name: string; version: string } {
-    return this.options.clientInfo;
-  }
-
-  private get oauthTimeoutMs(): number {
-    return this.options.oauthTimeoutMs;
-  }
-
-  private get recordPath(): string | undefined {
-    return this.options.recordPath;
-  }
-
-  private get replayPath(): string | undefined {
-    return this.options.replayPath;
-  }
-
   public supersedeDefinition(server: string, replace: () => void): void {
     this.bumpServerGeneration(server);
     this.lastConnectionInfo.delete(server.trim());
     this.lastInstructions.delete(server.trim());
     replace();
-    this.retireCachedEntriesForServer(server);
+    const normalized = server.trim();
+    const entries = this.detachEntries(normalized);
+    if (entries.length) {
+      const retirement = this.trackRetirement(normalized, this.closeCachedEntries(entries));
+      void retirement.catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        this.options.logger.warn(`Failed to close retired '${normalized}' connection: ${detail}`);
+      });
+    }
   }
 
   public async getInstructions(server: string): Promise<string | undefined> {
     const normalized = server.trim();
-    const active = this.activeClientForServer(server);
-    const fallbackEntries = active ? [] : this.cachedEntriesForServer(server);
-    const cached = active ?? (fallbackEntries.length === 1 ? fallbackEntries[0] : undefined);
+    const cached = this.metadataEntry(server);
     if (!cached) return this.lastInstructions.get(normalized);
     try {
       const context = await cached.promise;
@@ -88,9 +74,7 @@ export class RuntimeConnectionCache {
 
   public async getConnectionInfo(server: string): Promise<ConnectionInfo | undefined> {
     const normalized = server.trim();
-    const active = this.activeClientForServer(server);
-    const fallbackEntries = active ? [] : this.cachedEntriesForServer(server);
-    const cached = active ?? (fallbackEntries.length === 1 ? fallbackEntries[0] : undefined);
+    const cached = this.metadataEntry(server);
     if (!cached) return this.lastConnectionInfo.get(normalized);
     try {
       const { client } = await cached.promise;
@@ -102,34 +86,34 @@ export class RuntimeConnectionCache {
     }
   }
 
-  public effectiveDisableOAuthForOperation(server: string, requested: boolean | undefined): boolean | undefined {
-    if (requested !== undefined) {
-      return requested;
-    }
-    const cached = this.cachedEntriesForServer(server);
+  private metadataEntry(server: string): CachedClientEntry | undefined {
     const active = this.activeClientForServer(server);
-    if (active) {
-      return active.disableOAuth;
-    }
-    if (cached.length === 0) {
-      return undefined;
-    }
+    if (active) return active;
+    const entries = this.cachedEntriesForServer(server);
+    return entries.length === 1 ? entries[0] : undefined;
+  }
+
+  public operationAuth(
+    server: string,
+    requestedDisableOAuth: boolean | undefined,
+    requestedCachedAuth: boolean | undefined,
+    defaultCachedAuth?: boolean
+  ) {
+    const disableOAuth = requestedDisableOAuth ?? this.cachedDisableOAuth(server);
+    const allowCachedAuth =
+      requestedCachedAuth ?? (disableOAuth ? this.cachedAuthPreference(server, defaultCachedAuth) : defaultCachedAuth);
+    return { allowCachedAuth, disableOAuth };
+  }
+
+  private cachedDisableOAuth(server: string): boolean | undefined {
+    const active = this.activeClientForServer(server);
+    if (active) return active.disableOAuth;
+    const cached = this.cachedEntriesForServer(server);
     const [first] = cached;
     return cached.every((entry) => entry.disableOAuth === first?.disableOAuth) ? first?.disableOAuth : undefined;
   }
 
-  public effectiveAllowCachedAuthForOperation(
-    server: string,
-    requested: boolean | undefined,
-    disableOAuth: boolean | undefined,
-    defaultValue: boolean | undefined
-  ): boolean | undefined {
-    if (requested !== undefined) {
-      return requested;
-    }
-    if (disableOAuth !== true) {
-      return defaultValue;
-    }
+  private cachedAuthPreference(server: string, defaultValue: boolean | undefined): boolean | undefined {
     const active = this.activeClientForServer(server);
     if (active?.disableOAuth === true) {
       return active.allowCachedAuth;
@@ -143,8 +127,7 @@ export class RuntimeConnectionCache {
     return [...this.clients.values()].filter((entry) => entry.server === normalized);
   }
 
-  private retireCachedEntriesForServer(server: string): void {
-    const normalized = server.trim();
+  private detachEntries(normalized: string): CachedClientEntry[] {
     const retired: CachedClientEntry[] = [];
     for (const [key, cached] of this.clients.entries()) {
       if (cached.server === normalized) {
@@ -159,13 +142,7 @@ export class RuntimeConnectionCache {
       }
     }
     this.activeClientKeys.delete(normalized);
-    if (retired.length > 0) {
-      const retirement = this.trackRetirement(normalized, this.closeCachedEntries(retired));
-      void retirement.catch((error) => {
-        const detail = error instanceof Error ? error.message : String(error);
-        this.logger.warn(`Failed to close retired '${normalized}' connection: ${detail}`);
-      });
-    }
+    return retired;
   }
 
   private activeClientForServer(server: string): CachedClientEntry | undefined {
@@ -199,9 +176,7 @@ export class RuntimeConnectionCache {
     }
   }
 
-  // connect lazily instantiates a client context per server and memoizes it.
   async connect(server: string, options: ConnectOptions = {}): Promise<ClientContext> {
-    // Reuse cached connections unless the caller explicitly opted out.
     const normalized = server.trim();
     let definition = this.definitions.get(normalized);
     if (!definition) {
@@ -209,20 +184,9 @@ export class RuntimeConnectionCache {
     }
     const generation = this.serverGeneration(normalized);
 
-    // `maxOAuthAttempts: 0` keeps its legacy escape-the-cache contract.
-    // `disableOAuth: true` is the cache-friendly OAuth-suppression knob:
-    // it disables the interactive OAuth flow at the transport layer but
-    // participates in caching (own slot, see the eviction rule below).
+    // Explicit maxOAuthAttempts bypasses the cache. Headless connections reuse cached
+    // tokens by default so a subsequent list or call hits the same connection.
     const disableOAuth = options.disableOAuth === true;
-    // Normalize: a caller asking for `disableOAuth: true` has no path to
-    // OAuth, so cached-token application is the only auth they can ever
-    // use — default `allowCachedAuth: true` when the caller didn't pick
-    // a side. Without this, the documented headless setup
-    // `connect(server, { disableOAuth: true })` stored
-    // `allowCachedAuth: undefined`, and the next internal `callTool` /
-    // `listTools` (which force `allowCachedAuth: true`) immediately
-    // evicted and reopened the transport. Explicit `false` is honored
-    // (header-only / anonymous callers).
     const effectiveAllowCachedAuth = options.allowCachedAuth ?? (disableOAuth ? true : undefined);
     const useCache = options.skipCache !== true && options.maxOAuthAttempts === undefined;
     let ignoresAuthCachePolicy = this.ignoresAuthCachePolicy(definition);
@@ -305,9 +269,9 @@ export class RuntimeConnectionCache {
     const abortController = new AbortController();
     const transportRef: { current?: ClientContext['transport'] } = {};
     const contextRef: { current?: ClientContext } = {};
-    let contextPromise = createClientContext(definition, this.logger, this.clientInfo, {
+    let contextPromise = createClientContext(definition, this.options.logger, this.options.clientInfo, {
       maxOAuthAttempts: options.maxOAuthAttempts,
-      oauthTimeoutMs: options.oauthTimeoutMs ?? this.oauthTimeoutMs,
+      oauthTimeoutMs: options.oauthTimeoutMs ?? this.options.oauthTimeoutMs,
       onDefinitionPromoted: (promoted) => {
         if (
           this.serverGeneration(normalized) === generation &&
@@ -320,8 +284,8 @@ export class RuntimeConnectionCache {
       allowCachedAuth: effectiveAllowCachedAuth,
       oauthSessionOptions: options.oauthSessionOptions,
       disableOAuth,
-      recordPath: this.recordPath,
-      replayPath: this.replayPath,
+      recordPath: this.options.recordPath,
+      replayPath: this.options.replayPath,
       elicitationHandler: this.options.elicitationHandler,
       signal: abortController.signal,
       onTransportCreated: (transport) => {
@@ -348,8 +312,7 @@ export class RuntimeConnectionCache {
         this.contextCachePromises.set(context, contextPromise);
         return context;
       });
-      let connection!: Promise<ClientContext>;
-      connection = contextPromise.then((context) => {
+      const connection: Promise<ClientContext> = contextPromise.then((context) => {
         const stillCached = this.clients.get(cacheKey)?.promise === connection;
         if (this.serverGeneration(normalized) !== generation || !stillCached) {
           this.contextCacheKeys.delete(context);
@@ -363,8 +326,8 @@ export class RuntimeConnectionCache {
         server: normalized,
         promise: connection,
         contextPromise,
-        allowCachedAuth: ignoresAuthCachePolicy ? effectiveAllowCachedAuth : cacheAllowCachedAuth,
-        disableOAuth: ignoresAuthCachePolicy ? disableOAuth : cacheDisableOAuth,
+        allowCachedAuth: effectiveAllowCachedAuth,
+        disableOAuth,
         abortController,
         transportRef,
         contextRef,
@@ -404,8 +367,8 @@ export class RuntimeConnectionCache {
       server: normalized,
       promise: connection,
       contextPromise,
-      allowCachedAuth: ignoresAuthCachePolicy ? effectiveAllowCachedAuth : cacheAllowCachedAuth,
-      disableOAuth: ignoresAuthCachePolicy ? disableOAuth : cacheDisableOAuth,
+      allowCachedAuth: effectiveAllowCachedAuth,
+      disableOAuth,
       abortController,
       transportRef,
       contextRef,
@@ -419,24 +382,11 @@ export class RuntimeConnectionCache {
     return connection;
   }
 
-  // close tears down transports (and OAuth sessions) for a single server or all servers.
   async close(server?: string): Promise<void> {
     if (server) {
       const normalized = server.trim();
       this.bumpServerGeneration(normalized);
-      const entries = [...this.clients.entries()].filter(([, cached]) => cached.server === normalized);
-      const uncached = [...this.uncachedInFlight].filter((cached) => cached.server === normalized);
-      if (entries.length === 0) {
-        this.activeClientKeys.delete(normalized);
-      }
-      for (const [key] of entries) {
-        this.clients.delete(key);
-      }
-      for (const entry of uncached) {
-        this.uncachedInFlight.delete(entry);
-      }
-      this.activeClientKeys.delete(normalized);
-      const toClose = [...entries.map(([, cached]) => cached), ...uncached];
+      const toClose = this.detachEntries(normalized);
       if (toClose.length > 0) {
         void this.trackRetirement(normalized, this.closeCachedEntries(toClose));
       }
@@ -445,13 +395,12 @@ export class RuntimeConnectionCache {
     }
 
     this.bumpAllServerGenerations();
-    const entries = [...this.clients.entries()];
-    const uncached = [...this.uncachedInFlight];
+    const entries = [...this.clients.values(), ...this.uncachedInFlight];
     this.clients.clear();
     this.uncachedInFlight.clear();
     this.activeClientKeys.clear();
     const byServer = new Map<string, CachedClientEntry[]>();
-    for (const cached of [...entries.map(([, entry]) => entry), ...uncached]) {
+    for (const cached of entries) {
       const serverEntries = byServer.get(cached.server) ?? [];
       serverEntries.push(cached);
       byServer.set(cached.server, serverEntries);
@@ -487,7 +436,7 @@ export class RuntimeConnectionCache {
         const pendingContext = this.contextPromiseFor(cached);
         const pendingTransport = cached.transportRef?.current;
         if (pendingTransport) {
-          await closeTransportAndWait(this.logger, pendingTransport);
+          await closeTransportAndWait(this.options.logger, pendingTransport);
           void pendingContext.then(
             async (context) => {
               await context.client.close().catch(() => {});
@@ -519,14 +468,14 @@ export class RuntimeConnectionCache {
   }
 
   public async closeContext(context: ClientContext): Promise<void> {
-    const propagateReplayCloseErrors =
-      context.transport instanceof ReplayTransport || isBrokerDefinition(context.definition);
+    const requireRetirement = isBrokerDefinition(context.definition);
+    const propagateCloseErrors = context.transport instanceof ReplayTransport || requireRetirement;
     let closeError: unknown;
 
     try {
-      await closeTransportAndWait(this.logger, context.transport, {
-        throwOnCloseError: propagateReplayCloseErrors,
-        requireRetirement: isBrokerDefinition(context.definition),
+      await closeTransportAndWait(this.options.logger, context.transport, {
+        throwOnCloseError: propagateCloseErrors,
+        requireRetirement,
         close: async () => {
           let firstError: unknown;
           const clientClose = (context.client as { close?: () => Promise<void> }).close;
@@ -548,7 +497,7 @@ export class RuntimeConnectionCache {
         },
       });
     } catch (error) {
-      if (propagateReplayCloseErrors) {
+      if (propagateCloseErrors) {
         closeError ??= error;
       }
     }
@@ -561,13 +510,9 @@ export class RuntimeConnectionCache {
   }
 
   public async resetConnectionOnError(server: string, error: unknown, failedContext?: ClientContext): Promise<void> {
-    if (isBrokerDefinition(this.definitions.get(server.trim())!) || !shouldResetConnection(error)) {
-      return;
-    }
     const normalized = server.trim();
-    if (!failedContext) {
-      return;
-    }
+    const definition = this.definitions.get(normalized);
+    if (!failedContext || (definition && isBrokerDefinition(definition)) || !shouldResetConnection(error)) return;
     try {
       const failedKey = this.contextCacheKeys.get(failedContext);
       const failedEntry = failedKey ? this.clients.get(failedKey) : undefined;
@@ -578,9 +523,6 @@ export class RuntimeConnectionCache {
         !failedContextPromise ||
         this.contextPromiseFor(failedEntry) !== failedContextPromise
       ) {
-        return;
-      }
-      if (this.clients.get(failedKey)?.promise !== failedEntry.promise) {
         return;
       }
       this.clients.delete(failedKey);
@@ -595,7 +537,7 @@ export class RuntimeConnectionCache {
       }
     } catch (closeError) {
       const detail = closeError instanceof Error ? closeError.message : String(closeError);
-      this.logger.warn(`Failed to reset '${normalized}' after error: ${detail}`);
+      this.options.logger.warn(`Failed to reset '${normalized}' after error: ${detail}`);
     }
   }
 
@@ -607,11 +549,7 @@ export class RuntimeConnectionCache {
     disableOAuth: boolean
   ): [string, CachedClientEntry] | undefined {
     const exactKey = this.cacheKey(server, effectiveAllowCachedAuth, disableOAuth);
-    if (this.ignoresAuthCachePolicy(definition)) {
-      const exact = this.clients.get(exactKey);
-      return exact ? [exactKey, exact] : undefined;
-    }
-    if (requestedAllowCachedAuth !== undefined) {
+    if (this.ignoresAuthCachePolicy(definition) || requestedAllowCachedAuth !== undefined) {
       const exact = this.clients.get(exactKey);
       return exact ? [exactKey, exact] : undefined;
     }
@@ -657,7 +595,7 @@ export class RuntimeConnectionCache {
 
   private ignoresAuthCachePolicy(definition: ServerDefinition): boolean {
     const replayServer = process.env.MCPORTER_REPLAY_SERVER;
-    const replaysDefinition = Boolean(this.replayPath) && (!replayServer || replayServer === definition.name);
+    const replaysDefinition = Boolean(this.options.replayPath) && (!replayServer || replayServer === definition.name);
     return definition.command.kind === 'stdio' || replaysDefinition;
   }
 

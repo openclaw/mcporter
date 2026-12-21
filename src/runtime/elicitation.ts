@@ -214,13 +214,12 @@ function ask(rl: readline.Interface, prompt: string): Promise<string | undefined
       if (settled) return;
       settled = true;
       rl.off('SIGINT', onInterrupt);
-      rl.off('close', onClose);
+      rl.off('close', onInterrupt);
       resolve(value);
     };
     const onInterrupt = () => finish(undefined);
-    const onClose = () => finish(undefined);
     rl.once('SIGINT', onInterrupt);
-    rl.once('close', onClose);
+    rl.once('close', onInterrupt);
     rl.question(prompt, (answer) => finish(answer));
   });
 }
@@ -240,7 +239,7 @@ export function sanitizeTerminalText(value: string): string {
       withoutControls += character;
     }
   }
-  return collapseSpaces(withoutControls).trim();
+  return withoutControls.replace(/ +/g, ' ').trim();
 }
 
 function stripAnsiSequences(value: string): string {
@@ -288,23 +287,6 @@ function consumeStringSequence(value: string, start: number, allowBell: boolean)
     }
   }
   return value.length;
-}
-
-function collapseSpaces(value: string): string {
-  let output = '';
-  let previousWasSpace = false;
-  for (const character of value) {
-    if (character === ' ') {
-      if (!previousWasSpace) {
-        output += character;
-      }
-      previousWasSpace = true;
-    } else {
-      output += character;
-      previousWasSpace = false;
-    }
-  }
-  return output;
 }
 
 function writeLine(output: NodeJS.WritableStream, message: string): void {

@@ -14,20 +14,16 @@ export const nodeHttp1Fetch: FetchLike = async (input, init = {}) => {
   return nodeHttp1FetchWithRedirects(input, init, 0);
 };
 
-/**
- * Keep the optional, long-lived SSE receive channel off the fetch implementation
- * used for ordinary MCP requests. Some fetch stacks can otherwise let an idle GET
- * monopolize the origin pool and indefinitely queue later POST requests.
- */
+export function isStandaloneSseRequest(init: RequestInit): boolean {
+  return (
+    (init.method ?? 'GET').toUpperCase() === 'GET' &&
+    (new Headers(init.headers).get('accept')?.toLowerCase().includes('text/event-stream') ?? false)
+  );
+}
+
+// An idle SSE GET can monopolize the origin pool and block later POSTs.
 export function createSseIsolatedFetch(defaultFetch: FetchLike): FetchLike {
-  return (input, init = {}) => {
-    const method = (init.method ?? 'GET').toUpperCase();
-    const acceptsSse = new Headers(init.headers).get('accept')?.toLowerCase().includes('text/event-stream') ?? false;
-    if (method === 'GET' && acceptsSse) {
-      return nodeHttp1Fetch(input, init);
-    }
-    return defaultFetch(input, init);
-  };
+  return (input, init = {}) => (isStandaloneSseRequest(init) ? nodeHttp1Fetch(input, init) : defaultFetch(input, init));
 }
 
 export const sseIsolatedFetch = createSseIsolatedFetch((input, init) => fetch(input, init));
@@ -45,12 +41,15 @@ async function nodeHttp1FetchWithRedirects(
     throw new DOMException('The operation was aborted.', 'AbortError');
   }
 
-  const headers = normalizeRequestHeaders(init.headers);
-  if (!hasHeader(headers, 'user-agent')) {
+  const headers: Record<string, string> = {};
+  new Headers(init.headers).forEach((value, key) => {
+    headers[key] = value;
+  });
+  if (!Object.hasOwn(headers, 'user-agent')) {
     headers['user-agent'] = `mcporter/${MCPORTER_VERSION}`;
   }
   const body = await materializeRequestBody(init.body);
-  if (body !== undefined && !hasHeader(headers, 'content-length') && !hasHeader(headers, 'transfer-encoding')) {
+  if (body !== undefined && !Object.hasOwn(headers, 'content-length') && !Object.hasOwn(headers, 'transfer-encoding')) {
     headers['content-length'] = String(Buffer.byteLength(body));
   }
 
@@ -176,22 +175,6 @@ function stripCrossOriginRedirectHeaders(headers: Headers): void {
   headers.delete('authorization');
   headers.delete('cookie');
   headers.delete('proxy-authorization');
-}
-
-function normalizeRequestHeaders(headers: HeadersInit | undefined): Record<string, string> {
-  const normalized: Record<string, string> = {};
-  if (!headers) {
-    return normalized;
-  }
-  new Headers(headers).forEach((value, key) => {
-    normalized[key] = value;
-  });
-  return normalized;
-}
-
-function hasHeader(headers: Record<string, string>, name: string): boolean {
-  const lower = name.toLowerCase();
-  return Object.keys(headers).some((key) => key.toLowerCase() === lower);
 }
 
 async function materializeRequestBody(body: RequestInit['body']): Promise<Buffer | string | undefined> {
