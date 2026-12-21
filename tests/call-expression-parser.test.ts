@@ -43,6 +43,9 @@ describe('parseCallExpressionFragment', () => {
   it.each([
     ['', 'Expected a tool name'],
     ['tool(...items)', 'Spread elements are not supported'],
+    ['tool([1, ...items])', 'Spread elements are not supported'],
+    ['tool([{ item: other }])', 'Unsupported argument expression: Identifier'],
+    ['.bad({ item: other })', 'Unsupported argument expression: Identifier'],
     ['tool([1,,2])', 'Sparse array entries are not supported'],
     ['tool(value: other)', 'Unsupported argument expression'],
     ['tool(value: -name)', 'Unary operators are only supported for numeric literals'],

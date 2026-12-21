@@ -27,23 +27,10 @@ export function looksLikeHttpUrl(value?: string): boolean {
 
 export function splitHttpToolSelector(input: string): { baseUrl: string; tool: string } | null {
   const trimmed = input.trim();
-  const candidate = (() => {
-    const openParen = trimmed.indexOf('(');
-    if (openParen === -1) {
-      return trimmed;
-    }
-    return trimmed.slice(0, openParen);
-  })();
-  const normalized = normalizeHttpUrlCandidate(candidate);
-  if (!normalized) {
-    return null;
-  }
-  let url: URL;
-  try {
-    url = new URL(normalized);
-  } catch {
-    return null;
-  }
+  const openParen = trimmed.indexOf('(');
+  const normalized = normalizeHttpUrlCandidate(openParen === -1 ? trimmed : trimmed.slice(0, openParen));
+  if (!normalized) return null;
+  const url = new URL(normalized);
   const pathname = url.pathname || '/';
   const lastSlash = pathname.lastIndexOf('/');
   const segment = pathname.slice(lastSlash + 1);
@@ -55,15 +42,8 @@ export function splitHttpToolSelector(input: string): { baseUrl: string; tool: s
   if (!tool || !/^[A-Za-z0-9_-]+$/.test(tool)) {
     return null;
   }
-  const baseSegment = segment.slice(0, dotIndex);
-  if (!baseSegment) {
-    return null;
-  }
-  const basePath = `${pathname.slice(0, Math.max(0, lastSlash + 1))}${baseSegment}`;
-  // Serialize through URL rather than concatenating the origin, so the query the user typed
-  // reaches the server instead of being dropped from the connection target. The fragment is
-  // never sent on the wire, and keeping it would only stop the configured server from matching.
-  url.pathname = basePath.startsWith('/') ? basePath : `/${basePath}`;
+  // Keep the query on the server URL. Fragments never reach the server.
+  url.pathname = pathname.slice(0, lastSlash + 1 + dotIndex);
   url.hash = '';
   return { baseUrl: url.href, tool };
 }
@@ -83,10 +63,5 @@ export function normalizeHttpUrl(value: string | URL): string | undefined {
 }
 
 export function extractHttpServerTarget(value: string): string | undefined {
-  const split = splitHttpToolSelector(value);
-  if (split) {
-    return split.baseUrl;
-  }
-  const normalized = normalizeHttpUrlCandidate(value);
-  return normalized ?? undefined;
+  return splitHttpToolSelector(value)?.baseUrl ?? normalizeHttpUrlCandidate(value);
 }

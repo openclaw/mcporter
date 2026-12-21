@@ -59,10 +59,7 @@ export function parseKeyValueToken(token: string, nextToken: string | undefined)
 export function coerceValue(value: string, coercionMode: CoercionMode = 'default'): unknown {
   // Detect literals on the trimmed text, but return strings with their original whitespace.
   const trimmed = value.trim();
-  if (trimmed === '') {
-    return value;
-  }
-  if (coercionMode === 'none') {
+  if (trimmed === '' || coercionMode === 'none') {
     return value;
   }
   if (trimmed === 'true' || trimmed === 'false') {
@@ -100,19 +97,7 @@ export function coerceValue(value: string, coercionMode: CoercionMode = 'default
 
 export function shouldPromoteSelectorToCommand(selector: string): boolean {
   const trimmed = selector.trim();
-  if (!trimmed) {
-    return false;
-  }
-  if (/\s/.test(trimmed)) {
-    return true;
-  }
-  if (/^(?:\.{1,2}\/|~\/|\/)/.test(trimmed)) {
-    return true;
-  }
-  if (/^[A-Za-z]:\\/.test(trimmed) || trimmed.startsWith('\\\\')) {
-    return true;
-  }
-  return false;
+  return /\s/.test(trimmed) || /^(?:\.{1,2}\/|~\/|\/|[A-Za-z]:\\|\\\\)/.test(trimmed);
 }
 
 function warnMissingNamedArgumentValue(key: string): void {

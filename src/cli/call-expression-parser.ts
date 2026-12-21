@@ -1,14 +1,13 @@
-import { parseExpressionAt } from 'acorn';
+import {
+  parseExpressionAt,
+  type CallExpression,
+  type Expression,
+  type ObjectExpression,
+  type Property,
+  type SpreadElement,
+  type UnaryExpression,
+} from 'acorn';
 import { parseNumberWithPrecision } from '../json-precision.js';
-import type {
-  ArrayExpression,
-  CallExpression,
-  Expression,
-  Literal,
-  ObjectExpression,
-  Property,
-  UnaryExpression,
-} from 'estree';
 
 interface ParsedCallExpression {
   server?: string;
@@ -34,9 +33,7 @@ export function parseCallExpressionFragment(raw: string): ParsedCallExpression |
     throw new Error('Expected a tool name before the argument list.');
   }
 
-  const argsPortion = trimmed.slice(openParen + 1, -1);
-  const trimmedArgs = argsPortion.trim();
-  const attempts = buildParseAttempts(trimmedArgs);
+  const attempts = buildParseAttempts(trimmed.slice(openParen + 1, -1).trim());
   let callExpression: CallExpression | undefined;
   let parseError: Error | undefined;
 
@@ -44,7 +41,7 @@ export function parseCallExpressionFragment(raw: string): ParsedCallExpression |
     try {
       const expression = parseExpressionAt(`__call${candidate}`, 0, ACORN_OPTIONS);
       if (expression.type === 'CallExpression') {
-        callExpression = expression as CallExpression;
+        callExpression = expression;
         break;
       }
     } catch (error) {
@@ -57,39 +54,13 @@ export function parseCallExpressionFragment(raw: string): ParsedCallExpression |
     throw new Error(`Unable to parse call expression: ${message}`);
   }
 
-  if (callExpression.arguments.length === 0) {
-    return {
-      ...splitPrefix(prefix),
-      args: {},
-    };
+  const { arguments: args } = callExpression;
+  if (args.length === 1 && args[0]?.type === 'ObjectExpression') {
+    const named = extractObject(args[0]);
+    return { ...splitPrefix(prefix), args: named };
   }
-
-  if (callExpression.arguments.length === 1 && callExpression.arguments[0]?.type === 'ObjectExpression') {
-    const argument = callExpression.arguments[0];
-    if (!argument || argument.type !== 'ObjectExpression') {
-      throw new Error('Function-call syntax requires named arguments (e.g. issueId: 123).');
-    }
-    const args = extractObject(argument);
-    return { ...splitPrefix(prefix), args };
-  }
-
-  // At this point we know the call expression isn't a plain object literal, so we interpret
-  // whatever arguments remain positionally. We still reuse the literal extractor so nested
-  // arrays/objects stay supported.
-  const positionalArgs = callExpression.arguments.map((argument) => {
-    if (!argument) {
-      throw new Error('Unsupported empty argument in call expression.');
-    }
-    if (argument.type === 'SpreadElement') {
-      throw new Error('Spread elements are not supported in call expressions.');
-    }
-    if (!isSupportedValue(argument as Expression)) {
-      throw new Error(`Unsupported argument expression: ${argument.type}.`);
-    }
-    return extractValue(argument as Expression);
-  });
-
-  return { ...splitPrefix(prefix), args: {}, positionalArgs };
+  const positionalArgs = args.map(extractValue);
+  return { ...splitPrefix(prefix), args: {}, ...(positionalArgs.length ? { positionalArgs } : {}) };
 }
 
 function splitPrefix(prefix: string): { server?: string; tool: string } {
@@ -115,13 +86,7 @@ function extractObject(expression: ObjectExpression): Record<string, unknown> {
     if (property.computed) {
       throw new Error('Computed property names are not supported in call expressions.');
     }
-    const key = extractKey(property);
-    const rawValue = property.value;
-    if (!rawValue || !isSupportedValue(rawValue)) {
-      throw new Error(`Unsupported argument expression: ${rawValue ? rawValue.type : 'null'}.`);
-    }
-    const value = extractValue(rawValue);
-    entries.push([key, value]);
+    entries.push([extractKey(property), extractValue(property.value)]);
   }
   return Object.fromEntries(entries);
 }
@@ -136,67 +101,47 @@ function extractKey(property: Property): string {
   throw new Error('Invalid argument name in call expression.');
 }
 
-function extractValue(value: Expression): unknown {
+function extractValue(value: Expression | SpreadElement): unknown {
   switch (value.type) {
     case 'Literal':
-      if (typeof (value as Literal).value === 'number') {
-        return parseNumberWithPrecision(
-          ((value as Literal).raw ?? String((value as Literal).value)).replaceAll('_', '')
-        );
-      }
-      return (value as Literal).value ?? null;
+      return typeof value.value === 'number'
+        ? parseNumberWithPrecision((value.raw ?? String(value.value)).replaceAll('_', ''))
+        : (value.value ?? null);
     case 'ArrayExpression':
-      return extractArray(value as ArrayExpression);
+      return value.elements.map((element, index) => {
+        if (!element) throw new Error(`Sparse array entries are not supported (index ${index}).`);
+        return extractValue(element);
+      });
     case 'ObjectExpression':
-      return extractObject(value as ObjectExpression);
+      return extractObject(value);
     case 'UnaryExpression':
-      return extractUnary(value as UnaryExpression);
+      return extractUnary(value);
+    case 'SpreadElement':
+      throw new Error('Spread elements are not supported in call expressions.');
     default:
       throw new Error(`Unsupported argument expression: ${value.type}.`);
   }
 }
 
-function extractArray(arrayExpression: ArrayExpression): unknown[] {
-  return arrayExpression.elements.map((element, index) => {
-    if (!element) {
-      throw new Error(`Sparse array entries are not supported (index ${index}).`);
-    }
-    if (element.type === 'SpreadElement') {
-      throw new Error('Spread elements are not supported in call expressions.');
-    }
-    const elementType = (element as { type?: string }).type ?? 'unknown';
-    if (!isSupportedValue(element)) {
-      throw new Error(`Unsupported argument expression: ${elementType}.`);
-    }
-    return extractValue(element as Expression);
-  });
-}
-
 function extractUnary(expression: UnaryExpression): unknown {
+  const inner = expression.argument;
   if (expression.operator === '-' || expression.operator === '+') {
-    const inner = expression.argument;
-    if (inner.type !== 'Literal' || typeof (inner as Literal).value !== 'number') {
+    if (inner.type !== 'Literal' || typeof inner.value !== 'number') {
       throw new Error('Unary operators are only supported for numeric literals.');
     }
-    const numericValue = parseNumberWithPrecision(
-      ((inner as Literal).raw ?? String((inner as Literal).value)).replaceAll('_', '')
-    );
+    const numericValue = parseNumberWithPrecision((inner.raw ?? String(inner.value)).replaceAll('_', ''));
     return expression.operator === '-' ? -numericValue : numericValue;
   }
   if (expression.operator === '!') {
-    const inner = expression.argument;
-    if (inner.type !== 'Literal' || typeof (inner as Literal).value !== 'boolean') {
+    if (inner.type !== 'Literal' || typeof inner.value !== 'boolean') {
       throw new Error('Logical negation is only supported for boolean literals.');
     }
-    return !(inner as Literal).value;
+    return !inner.value;
   }
   throw new Error(`Unsupported unary operator: ${expression.operator}`);
 }
 
 function buildParseAttempts(trimmedArgs: string): string[] {
-  if (trimmedArgs === '') {
-    return ['()'];
-  }
   const attempts: string[] = [`(${trimmedArgs})`];
   const needsObjectWrap =
     !trimmedArgs.startsWith('{') &&
@@ -207,12 +152,4 @@ function buildParseAttempts(trimmedArgs: string): string[] {
     attempts.push(`({${trimmedArgs}})`);
   }
   return attempts;
-}
-
-function isSupportedValue(node: unknown): node is Expression {
-  if (!node || typeof node !== 'object' || !('type' in node)) {
-    return false;
-  }
-  const type = (node as { type: string }).type;
-  return type === 'Literal' || type === 'ArrayExpression' || type === 'ObjectExpression' || type === 'UnaryExpression';
 }

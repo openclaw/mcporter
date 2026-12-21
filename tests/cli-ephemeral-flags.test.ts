@@ -3,6 +3,27 @@ import { describe, expect, it } from 'vitest';
 import { extractEphemeralServerFlags } from '../src/cli/ephemeral-flags.js';
 
 describe('extractEphemeralServerFlags', () => {
+  it('preserves repeated arguments and empty values and stops at the literal boundary', () => {
+    const args = [
+      '--stdio=node',
+      '--stdio-arg',
+      'first',
+      '--stdio-arg=--second',
+      '--env=A=x=y',
+      '--env',
+      'B=',
+      '--',
+      '--env',
+      'A=z',
+    ];
+    expect(extractEphemeralServerFlags(args)).toEqual({
+      stdioCommand: 'node',
+      stdioArgs: ['first', '--second'],
+      env: { A: 'x=y', B: '' },
+    });
+    expect(args).toEqual(['--', '--env', 'A=z']);
+  });
+
   it('parses HTTP URLs, headers, and env overrides', () => {
     const args = [
       '--http-url',

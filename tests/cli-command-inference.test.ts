@@ -8,6 +8,14 @@ const definitions = [
 ];
 
 describe('command inference', () => {
+  it('forwards unmatched commands unchanged when no servers are configured', () => {
+    expect(inferCommandRouting('config', ['doctor'], [])).toEqual({
+      kind: 'command',
+      command: 'config',
+      args: ['doctor'],
+    });
+  });
+
   it('routes bare server names to list', () => {
     const result = inferCommandRouting('firecrawl', ['--schema'], definitions);
     expect(result).toEqual({ kind: 'command', command: 'list', args: ['firecrawl', '--schema'] });
