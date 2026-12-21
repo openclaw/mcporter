@@ -7,7 +7,7 @@ export const OAuthRequestedScopeSchema = z
     'OAuth requested scope must be a non-empty, space-separated list of OAuth scope tokens.'
   );
 
-export const ImportKindSchema = z
+const ImportKindSchema = z
   .enum(['cursor', 'claude-code', 'claude-desktop', 'codex', 'windsurf', 'opencode', 'vscode'])
   .describe('Supported editor/client configurations to import MCP servers from');
 
@@ -59,13 +59,13 @@ const RawHttpFetchSchema = z
   .enum(['default', 'node-http1'])
   .describe('HTTP fetch implementation for Streamable HTTP/SSE requests');
 
-export const ProtocolVersionSchema = z
+const ProtocolVersionSchema = z
   .enum(['auto', 'legacy', '2026-07-28'])
   .describe('MCP protocol negotiation mode; defaults to auto');
 
 export type ProtocolVersion = z.infer<typeof ProtocolVersionSchema>;
 
-export const ChromeDevtoolsRelayPolicySchema = z
+const ChromeDevtoolsRelayPolicySchema = z
   .enum(['off', 'prefer', 'require'])
   .describe('OpenClaw Chrome extension relay routing policy; defaults to prefer');
 

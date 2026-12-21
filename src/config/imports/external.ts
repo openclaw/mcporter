@@ -48,36 +48,26 @@ function extractFromMcpJson(raw: unknown, options: ReadExternalEntryOptions, fil
   }
 
   const { importKind, projectRoot } = options;
-  const descriptor = resolveContainerDescriptor(importKind, filePath);
-
-  const containers: Record<string, unknown>[] = [];
-  if (descriptor.allowMcpServers && isRecord(raw.mcpServers)) {
-    containers.push(raw.mcpServers);
-  }
-  if (descriptor.allowServers && isRecord(raw.servers)) {
-    containers.push(raw.servers);
-  }
-  if (descriptor.allowMcp && isRecord(raw.mcp)) {
-    containers.push(raw.mcp);
-  }
-  if (descriptor.allowRootFallback && containers.length === 0) {
-    containers.push(raw);
-  }
-
-  for (const container of containers) {
-    addEntriesFromContainer(container, map);
-  }
-
-  if (projectRoot) {
-    const projectEntries = extractClaudeProjectEntries(raw, projectRoot);
-    for (const [name, entry] of projectEntries) {
-      if (!map.has(name)) {
-        map.set(name, entry);
-      }
+  const keys = importKind === 'opencode' ? ['mcp'] : ['mcpServers', 'servers', 'mcp'];
+  const containers = keys.map((key) => raw[key]).filter(isRecord);
+  if (!containers.length && allowsRootEntries(importKind, filePath)) containers.push(raw);
+  for (const container of containers) addEntriesFromContainer(container, map);
+  if (projectRoot && isRecord(raw.projects)) {
+    const target = normalizeProjectPath(projectRoot);
+    for (const [key, project] of Object.entries(raw.projects)) {
+      if (isRecord(project) && isRecord(project.mcpServers) && pathsEqual(normalizeProjectPath(key), target))
+        addEntriesFromContainer(project.mcpServers, map);
     }
   }
-
   return map;
+}
+
+function allowsRootEntries(kind: ImportKind | undefined, filePath?: string): boolean {
+  if (kind === 'opencode') return false;
+  if (kind !== 'claude-code' || !filePath) return true;
+  // Only legacy Claude files allow top-level servers. Settings files contain unrelated objects.
+  const normalized = path.normalize(filePath);
+  return normalized.endsWith('.claude.json') || normalized.endsWith(`${path.sep}.claude${path.sep}mcp.json`);
 }
 
 function extractFromCodexConfig(raw: Record<string, unknown>): Map<string, RawEntry> {
@@ -219,26 +209,6 @@ function copyString(
   }
 }
 
-function extractClaudeProjectEntries(raw: Record<string, unknown>, projectRoot: string): Map<string, RawEntry> {
-  const map = new Map<string, RawEntry>();
-  if (!isRecord(raw.projects)) {
-    return map;
-  }
-  const projects = raw.projects as Record<string, unknown>;
-  const targetPath = normalizeProjectPath(projectRoot);
-  for (const [projectKey, value] of Object.entries(projects)) {
-    if (!isRecord(value) || !isRecord(value.mcpServers)) {
-      continue;
-    }
-    const normalizedKey = normalizeProjectPath(projectKey);
-    if (!pathsEqual(normalizedKey, targetPath)) {
-      continue;
-    }
-    addEntriesFromContainer(value.mcpServers as Record<string, unknown>, map);
-  }
-  return map;
-}
-
 function addEntriesFromContainer(container: Record<string, unknown>, target: Map<string, RawEntry>): void {
   for (const [name, value] of Object.entries(container)) {
     if (!isRecord(value)) {
@@ -252,46 +222,6 @@ function addEntriesFromContainer(container: Record<string, unknown>, target: Map
       target.set(name, entry);
     }
   }
-}
-
-function resolveContainerDescriptor(
-  importKind: ImportKind | undefined,
-  filePath?: string
-): {
-  allowMcpServers: boolean;
-  allowServers: boolean;
-  allowMcp: boolean;
-  allowRootFallback: boolean;
-} {
-  if (importKind === 'opencode') {
-    return {
-      allowMcpServers: false,
-      allowServers: false,
-      allowMcp: true,
-      allowRootFallback: false,
-    };
-  }
-
-  // For claude-code, only allow root fallback for legacy root-style files (.claude.json, .claude/mcp.json).
-  // Settings files like .claude/settings.json require proper mcpServers/servers/mcp containers.
-  if (importKind === 'claude-code' && filePath) {
-    const normalized = path.normalize(filePath);
-    const allowRootFallback =
-      normalized.endsWith('.claude.json') || normalized.endsWith(`${path.sep}.claude${path.sep}mcp.json`);
-    return {
-      allowMcpServers: true,
-      allowServers: true,
-      allowMcp: true,
-      allowRootFallback,
-    };
-  }
-
-  return {
-    allowMcpServers: true,
-    allowServers: true,
-    allowMcp: true,
-    allowRootFallback: true,
-  };
 }
 
 function asString(value: unknown): string | undefined {

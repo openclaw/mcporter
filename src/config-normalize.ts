@@ -107,11 +107,6 @@ export function normalizeServerEntry(
   };
 }
 
-export const __configInternals = {
-  ensureHttpAcceptHeader,
-  resolveConfigEnvPlaceholders,
-};
-
 function resolveConfigEnvPlaceholders(name: string, raw: RawEntry, env = process.env): RawEntry {
   return resolveConfigEnvValue(name, raw, [], env) as RawEntry;
 }

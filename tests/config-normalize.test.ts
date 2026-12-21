@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadDaemonConfig, loadServerDefinitions } from '../src/config.js';
+import { loadConfigSnapshot, loadServerDefinitions } from '../src/config.js';
 
 const TEMP_DIR = path.join(os.tmpdir(), 'mcporter-config-test');
 
@@ -246,7 +246,7 @@ describe('config normalization', () => {
       'utf8'
     );
 
-    await expect(loadDaemonConfig({ rootDir })).resolves.toEqual({ idleTimeoutMs: 12_345 });
+    expect((await loadConfigSnapshot({ rootDir })).daemon).toEqual({ idleTimeoutMs: 12_345 });
   });
 
   it('normalizes refreshable bearer config for stdio servers', async () => {
