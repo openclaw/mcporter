@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { Buffer } from 'node:buffer';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OAuthTokens } from '@modelcontextprotocol/client';
 import type { ServerDefinition } from '../src/config.js';
 import { readJsonFile, withFileLock } from '../src/fs-json.js';
@@ -1812,6 +1812,7 @@ describe('oauth persistence', () => {
       name: 'invalid-grant-refresh',
       command: { kind: 'http', url: new URL('https://example.com/mcp') },
       auth: 'refreshable_bearer',
+      oauthClientSecret: 'unused-in-public-client-mode',
       tokenCacheDir: cacheDir,
       refresh: {
         tokenEndpoint: 'https://auth.example.com/token',
@@ -1821,6 +1822,11 @@ describe('oauth persistence', () => {
     };
 
     await expect(readCachedAccessToken(definition)).rejects.toThrow('invalid_grant');
+
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(new Headers(request.headers).has('authorization')).toBe(false);
+    assert(request.body instanceof URLSearchParams);
+    expect(request.body.has('client_secret')).toBe(false);
 
     // The dead refresh token must not survive to be replayed on later invocations.
     await expect(readJsonFile(path.join(cacheDir, 'tokens.json'))).resolves.toBeUndefined();

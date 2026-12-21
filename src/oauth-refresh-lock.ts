@@ -6,16 +6,8 @@ import { canonicalizeFilePath, withFileLock } from './fs-json.js';
 import { vaultCredentialKeys } from './oauth-vault.js';
 import { runtimeEnvironment, runtimeStateDir } from './runtime/environment.js';
 
-/**
- * Serializes the whole OAuth refresh transaction — re-read, redeem, persist —
- * across processes, per credential identity.
- *
- * The vault write lock cannot do this job: the locked section calls saveTokens,
- * which takes that lock itself. Without a separate transaction lock, two
- * processes read the same expired token and redeem the same rotating refresh
- * token; providers that detect replay revoke the whole token family.
- */
-
+// Hold a separate transaction lock across read, redemption and save. The save takes
+// the vault write lock itself, so the transaction cannot reuse that lock.
 const REFRESH_LOCK_DIR = 'refresh-locks';
 const LOCK_LABEL_MAX = 40;
 const IDENTITY_HASH_LENGTH = 16;
@@ -39,23 +31,8 @@ export function refreshLockDir(): string {
   return path.join(runtimeStateDir('data'), REFRESH_LOCK_DIR);
 }
 
-/**
- * Derives the lock file paths for a credential, in acquisition order.
- *
- * A credential reachable through more than one place must serialize as one
- * identity, and there are two such axes. The composite persistence writes every
- * store and falls back to the vault on reads, so a server configured with a
- * token cache directory shares its vault-persisted token with the same server
- * configured without one. Separately, a renamed server inherits the credentials
- * of its legacy `<name>-oauth` vault entry, so both configurations can resolve
- * to one refresh token under different vault keys.
- *
- * Every reachable target is locked, and the set is sorted so that all
- * configurations acquire shared targets in the same order. Two definitions need
- * not derive identical sets — they only have to overlap on the target holding
- * the credential they share — but a total order is what keeps overlapping sets
- * from inverting into a deadlock.
- */
+// Cache directories and legacy <name>-oauth aliases can share credentials with the
+// vault. Lock every candidate in a stable order, even if it is not the current winner.
 export async function refreshLockPaths(definition: ServerDefinition): Promise<string[]> {
   const paths: string[] = [];
   if (definition.tokenCacheDir) {
@@ -77,10 +54,7 @@ export async function withRefreshLock<T>(
   options: RefreshLockOptions = {}
 ): Promise<T> {
   const lockPaths = await refreshLockPaths(definition);
-  return await acquireAll(lockPaths, task, resolveTimeoutMs(options.timeoutMs));
-}
-
-async function acquireAll<T>(lockPaths: string[], task: () => Promise<T>, timeoutMs?: number): Promise<T> {
+  const timeoutMs = resolveTimeoutMs(options.timeoutMs);
   const held = heldLockPaths.getStore();
   const pending = held ? lockPaths.filter((lockPath) => !held.has(lockPath)) : lockPaths;
   if (pending.length === 0) {
@@ -88,14 +62,14 @@ async function acquireAll<T>(lockPaths: string[], task: () => Promise<T>, timeou
   }
 
   const nextHeld = new Set([...(held ?? []), ...pending]);
-  return await heldLockPaths.run(nextHeld, async () => {
+  return heldLockPaths.run(nextHeld, () => {
     // Compose inner-to-outer so the first pending path is the outermost lock.
     let run = task;
     for (const lockPath of pending.toReversed()) {
       const inner = run;
-      run = async () => await withFileLock(lockPath, inner, timeoutMs === undefined ? {} : { timeoutMs });
+      run = () => withFileLock(lockPath, inner, { timeoutMs });
     }
-    return await run();
+    return run();
   });
 }
 
@@ -111,16 +85,7 @@ function resolveTimeoutMs(explicit?: number): number | undefined {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-/**
- * Hashes the identity into the filename. The identity can embed a filesystem
- * path and a user-chosen server name, so it carries separators, drive colons,
- * and the vault key's '|' — none of which may reach a filename.
- *
- * The label is only a debugging aid, but it must be derived from the identity
- * rather than from the calling definition: two definitions that share one token
- * store have to land on the same filename, or they would take separate locks
- * and could still redeem the same refresh token concurrently.
- */
+// The digest keeps separators in paths and vault keys out of filenames.
 function lockPathFor(label: string, identity: string): string {
   const digest = crypto.hash('sha256', identity, 'hex').slice(0, IDENTITY_HASH_LENGTH);
   const safeLabel = filenameSafeLabel(label);

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { OAuthClientInformationMixed, OAuthDiscoveryState, OAuthTokens } from '@modelcontextprotocol/client';
+import type { OAuthClearScope } from './oauth-persistence.js';
 import type { ServerDefinition } from './config.js';
 import { readJsonFile, withFileLock, writeJsonFile } from './fs-json.js';
 import {
@@ -97,7 +98,7 @@ async function readVaultState(
       existing.entries &&
       typeof existing.entries === 'object'
     ) {
-      const vault = { ...existing, version: 2 } as VaultFile;
+      const vault: VaultFile = { ...existing, version: 2 };
       await openVaultSecrets(vault, definition, scope);
       return { vault, needsRepair: existing.version !== 2 };
     }
@@ -157,7 +158,7 @@ async function openVaultSecrets(vault: VaultFile, definition: ServerDefinition, 
   }
   if (scope === 'none') return;
   const exactKey = vaultKeyForDefinition(definition);
-  for (const key of new Set([exactKey, ...legacyOAuthRenameKeys(vault, definition, exactKey)])) {
+  for (const key of [exactKey, ...legacyOAuthRenameKeys(vault, definition, exactKey)]) {
     const entry = vault.entries[key];
     if (!isVaultEntry(entry)) continue;
     for (const fieldPath of VAULT_SECRET_FIELDS) {
@@ -256,24 +257,15 @@ function stringRecord(value: unknown): Record<string, string> {
   );
 }
 
-/**
- * Every vault key whose credentials this definition can end up using: its own,
- * plus any same-URL legacy `<name>-oauth` entry it inherits from.
- *
- * Refresh locking needs the whole set. A renamed definition and its legacy entry
- * resolve to one shared refresh token (see resolveVaultEntry), so locking only
- * the exact key would let them redeem that token concurrently and lose the
- * family. Deliberately the broader rename-candidate set rather than the entry
- * that inheritance would pick right now: over-locking costs a little
- * serialization, under-locking costs the credential.
- */
+// Refresh must lock every same-URL legacy alias that might supply credentials,
+// including candidates that are not currently first in the fallback order.
 export async function vaultCredentialKeys(definition: ServerDefinition): Promise<VaultKey[]> {
   const key = vaultKeyForDefinition(definition);
   if (definition.command.kind !== 'http') {
     return [key];
   }
   const vault = await readVault(definition, 'none');
-  return [...new Set([key, ...legacyOAuthRenameKeys(vault, definition, key)])];
+  return [key, ...legacyOAuthRenameKeys(vault, definition, key)];
 }
 
 export async function loadVaultEntry(definition: ServerDefinition): Promise<VaultEntry | undefined> {
@@ -292,7 +284,7 @@ export async function loadVaultEntryForRecovery(definition: ServerDefinition): P
   // duplicates. Unrelated same-URL registrations survive, while a duplicate
   // cannot become the next fallback and replay credentials already rejected.
   for (const targetKey of [key, ...legacyOAuthRenameKeys(vault, definition, key)]) {
-    const candidate = isVaultEntry(vault.entries[targetKey]) ? vault.entries[targetKey] : undefined;
+    const candidate = entryFor(vault, targetKey);
     if (candidate?.tokens && resolved?.tokens && sameOAuthTokenValue(candidate.tokens, resolved.tokens)) {
       tokenSnapshots.set(targetKey, candidate.tokens);
     }
@@ -313,7 +305,7 @@ export async function loadVaultEntryForRecovery(definition: ServerDefinition): P
 
 function resolveVaultEntry(vault: VaultFile, definition: ServerDefinition): VaultEntry | undefined {
   const key = vaultKeyForDefinition(definition);
-  const exact = isVaultEntry(vault.entries[key]) ? vault.entries[key] : undefined;
+  const exact = entryFor(vault, key);
   const fallback = findSameUrlCredentials(vault, definition, key, exact);
   if (!fallback.tokens && !fallback.clientInfo) {
     return exact;
@@ -352,38 +344,17 @@ function findSameUrlCredentials(
   exactKey: VaultKey,
   exact: VaultEntry | undefined
 ): SameUrlCredentials {
-  if (definition.command.kind !== 'http') {
-    return { sourceKeys: [] };
-  }
-  const serverUrl = definition.command.url.toString();
-  const candidates = Object.entries(vault.entries)
-    .filter(
-      ([key, entry]) =>
-        key !== exactKey &&
-        isVaultEntry(entry) &&
-        entry.serverUrl === serverUrl &&
-        isLegacyOAuthRenameCandidate(definition, entry) &&
-        (entry.tokens || entry.clientInfo)
-    )
-    .map(([key, entry]) => ({ key, entry }))
-    .toSorted((a, b) => Date.parse(b.entry.updatedAt) - Date.parse(a.entry.updatedAt));
   const requiredClientId = definition.oauthClientId ?? clientIdFromEntry(exact);
-  if (requiredClientId) {
-    const tokenSource = candidates.find(
-      ({ entry }) => (entry.tokens || entry.clientInfo) && clientIdFromEntry(entry) === requiredClientId
+  const source = legacyOAuthRenameEntries(vault, definition, exactKey)
+    .filter(([, entry]) => entry.tokens || entry.clientInfo)
+    .toSorted(([, a], [, b]) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .find(([, entry]) =>
+      requiredClientId ? clientIdFromEntry(entry) === requiredClientId : Boolean(clientIdFromEntry(entry))
     );
-    return {
-      tokens: tokenSource?.entry.tokens,
-      clientInfo: exact?.clientInfo ? undefined : tokenSource?.entry.clientInfo,
-      sourceKeys: tokenSource ? [tokenSource.key] : [],
-    };
-  }
-
-  const source = candidates.find(({ entry }) => entry.clientInfo && clientIdFromEntry(entry));
   return {
-    tokens: source?.entry.tokens,
-    clientInfo: source?.entry.clientInfo,
-    sourceKeys: source ? [source.key] : [],
+    tokens: source?.[1].tokens,
+    clientInfo: requiredClientId && exact?.clientInfo ? undefined : source?.[1].clientInfo,
+    sourceKeys: source ? [source[0]] : [],
   };
 }
 
@@ -392,19 +363,26 @@ function isLegacyOAuthRenameCandidate(definition: ServerDefinition, entry: Vault
 }
 
 function legacyOAuthRenameKeys(vault: VaultFile, definition: ServerDefinition, exactKey: VaultKey): VaultKey[] {
+  return legacyOAuthRenameEntries(vault, definition, exactKey).map(([key]) => key);
+}
+
+function legacyOAuthRenameEntries(vault: VaultFile, definition: ServerDefinition, exactKey: VaultKey) {
   if (definition.command.kind !== 'http') {
     return [];
   }
   const serverUrl = definition.command.url.toString();
-  return Object.entries(vault.entries)
-    .filter(
-      ([key, entry]) =>
-        key !== exactKey &&
-        isVaultEntry(entry) &&
-        entry.serverUrl === serverUrl &&
-        isLegacyOAuthRenameCandidate(definition, entry)
-    )
-    .map(([key]) => key);
+  return Object.entries(vault.entries).filter(
+    ([key, entry]) =>
+      key !== exactKey &&
+      isVaultEntry(entry) &&
+      entry.serverUrl === serverUrl &&
+      isLegacyOAuthRenameCandidate(definition, entry)
+  );
+}
+
+function entryFor(vault: VaultFile, key: VaultKey): VaultEntry | undefined {
+  const entry = vault.entries[key];
+  return isVaultEntry(entry) ? entry : undefined;
 }
 
 function isVaultEntry(entry: unknown): entry is VaultEntry {
@@ -425,7 +403,7 @@ export async function saveVaultEntry(definition: ServerDefinition, patch: Partia
   await withFileLock(getOAuthVaultPath(), async () => {
     const vault = await readVault(definition);
     const key = vaultKeyForDefinition(definition);
-    const existing = isVaultEntry(vault.entries[key]) ? vault.entries[key] : undefined;
+    const existing = entryFor(vault, key);
     const fallback = findSameUrlCredentials(vault, definition, key, existing);
     const current = existing ?? {
       serverName: definition.name,
@@ -446,19 +424,8 @@ export async function saveVaultEntry(definition: ServerDefinition, patch: Partia
   });
 }
 
-function tokensMatch(tokens: OAuthTokens | undefined, expected: OAuthTokens | undefined): boolean {
-  return expected !== undefined && sameOAuthTokenGeneration(tokens, expected);
-}
-
-// Atomically clears the rejected token and, when supplied, only the dynamic
-// client registration that refresh used. A concurrent refresh generation or
-// interactive auth registration is left untouched under the vault write lock.
-//
-// readTokens() sources tokens from the exact entry, or — when the exact entry
-// has none — inherits them from a same-URL legacy rename entry (see
-// loadVaultEntry). Both are compare-and-cleared so a rejected refresh token can
-// never be reread and replayed from the inherited source. State and verifier
-// values are intentionally outside refresh recovery.
+// Compare both the exact and inherited generations under the write lock. Never
+// clear a concurrent save or interactive state during refresh recovery.
 export async function clearVaultTokensIfMatching(
   definition: ServerDefinition,
   expectedTokens?: OAuthTokens,
@@ -469,7 +436,7 @@ export async function clearVaultTokensIfMatching(
   const key = vaultKeyForDefinition(definition);
   await withFileLock(getOAuthVaultPath(), async () => {
     const { vault, needsRepair } = await readVaultState(definition);
-    const exact = isVaultEntry(vault.entries[key]) ? vault.entries[key] : undefined;
+    const exact = entryFor(vault, key);
     const fallbackKeys = findSameUrlCredentials(vault, definition, key, exact).sourceKeys;
     const targetKeys =
       tokenSnapshots || clientSnapshots
@@ -477,7 +444,7 @@ export async function clearVaultTokensIfMatching(
         : [key, ...fallbackKeys];
     let mutated = false;
     for (const targetKey of targetKeys) {
-      const entry = isVaultEntry(vault.entries[targetKey]) ? vault.entries[targetKey] : undefined;
+      const entry = entryFor(vault, targetKey);
       if (!entry) {
         continue;
       }
@@ -485,8 +452,7 @@ export async function clearVaultTokensIfMatching(
       let entryMutated = false;
       const tokenSnapshot = tokenSnapshots ? tokenSnapshots.get(targetKey) : expectedTokens;
       const clientSnapshot = clientSnapshots ? clientSnapshots.get(targetKey) : expectedClientInfo;
-      const ownTokensRejected = tokensMatch(entry.tokens, tokenSnapshot);
-      if (ownTokensRejected) {
+      if (tokenSnapshot !== undefined && sameOAuthTokenGeneration(entry.tokens, tokenSnapshot)) {
         delete updated.tokens;
         entryMutated = true;
       }
@@ -507,16 +473,13 @@ export async function clearVaultTokensIfMatching(
   });
 }
 
-export async function clearVaultEntry(
-  definition: ServerDefinition,
-  scope: 'all' | 'tokens' | 'client' | 'verifier' | 'state' | 'discovery'
-): Promise<void> {
+export async function clearVaultEntry(definition: ServerDefinition, scope: OAuthClearScope): Promise<void> {
   const key = vaultKeyForDefinition(definition);
   await withFileLock(getOAuthVaultPath(), async () => {
     // Deleting needs no plaintext, so a value this password cannot open can
     // still be cleared: the documented recovery after a password change.
     const { vault, needsRepair } = await readVaultState(definition, 'none');
-    const existing = isVaultEntry(vault.entries[key]) ? vault.entries[key] : undefined;
+    const existing = entryFor(vault, key);
     const fallback = findSameUrlCredentials(vault, definition, key, existing);
     const inheritedKeys = scope === 'all' ? legacyOAuthRenameKeys(vault, definition, key) : fallback.sourceKeys;
     if (!existing && inheritedKeys.length === 0) {
@@ -525,48 +488,28 @@ export async function clearVaultEntry(
       }
       return;
     }
-    if (scope === 'all') {
-      delete vault.entries[key];
-    } else if (existing) {
-      const updated: VaultEntry = { ...existing };
-      if (scope === 'tokens') {
-        delete updated.tokens;
-      }
-      if (scope === 'client') {
-        delete updated.clientInfo;
-      }
-      if (scope === 'verifier') {
-        delete updated.codeVerifier;
-      }
-      if (scope === 'state') {
-        delete updated.state;
-      }
-      if (scope === 'discovery') {
-        delete updated.discoveryState;
-        delete updated.authorizationServerUrl;
-        delete updated.resourceUrl;
-      }
-      updated.updatedAt = new Date().toISOString();
-      vault.entries[key] = updated;
-    }
-    for (const fallbackKey of inheritedKeys) {
-      const inherited = vault.entries[fallbackKey];
-      if (!inherited) {
-        continue;
-      }
+    for (const target of [key, ...inheritedKeys]) {
       if (scope === 'all') {
-        delete vault.entries[fallbackKey];
+        delete vault.entries[target];
         continue;
       }
-      const updated: VaultEntry = { ...inherited };
-      if (scope === 'tokens') {
-        delete updated.tokens;
-      }
-      if (scope === 'client') {
-        delete updated.clientInfo;
+      const entry = entryFor(vault, target);
+      if (!entry) continue;
+      const updated = { ...entry };
+      if (scope === 'tokens') delete updated.tokens;
+      if (scope === 'client') delete updated.clientInfo;
+      // Only tokens and client registrations are inherited across a rename.
+      if (target === key) {
+        if (scope === 'verifier') delete updated.codeVerifier;
+        if (scope === 'state') delete updated.state;
+        if (scope === 'discovery') {
+          delete updated.discoveryState;
+          delete updated.authorizationServerUrl;
+          delete updated.resourceUrl;
+        }
       }
       updated.updatedAt = new Date().toISOString();
-      vault.entries[fallbackKey] = updated;
+      vault.entries[target] = updated;
     }
     await writeVault(vault, definition);
   });

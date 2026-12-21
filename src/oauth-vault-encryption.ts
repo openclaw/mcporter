@@ -5,7 +5,7 @@ export type { VaultEncryptionPolicy };
 
 export const VAULT_PASSWORD_ENV = 'MCPORTER_VAULT_PASSWORD';
 export const VAULT_ENCRYPTION_POLICY_ENV = 'MCPORTER_VAULT_ENCRYPTION';
-export const VAULT_SECRET_ENV_NAMES = [VAULT_PASSWORD_ENV, VAULT_ENCRYPTION_POLICY_ENV] as const;
+const VAULT_SECRET_ENV_NAMES = [VAULT_PASSWORD_ENV, VAULT_ENCRYPTION_POLICY_ENV] as const;
 export const VAULT_JWE_ALG = 'PBES2-HS512+A256KW';
 export const VAULT_JWE_ENC = 'A256GCM';
 // RFC 7516 §4.1.11: tells vault ciphertext apart from any other string.
@@ -13,9 +13,7 @@ export const VAULT_JWE_TYP = 'mcporter-vault+jwe';
 // 99designs/keyring default (about 2 ms per value); readers accept up to the ceiling.
 export const VAULT_PBES2_ITERATIONS = 8192;
 export const VAULT_PBES2_MAX_ITERATIONS = 100_000;
-// 32, not a complexity rule: at 8192 PBKDF2 iterations the passphrase's
-// randomness is the whole defense, and 32 characters nudges toward a generated
-// value (`openssl rand -base64 32` yields 44) rather than a memorable one.
+// Recommend a generated passphrase, for example `openssl rand -base64 32`.
 export const MIN_VAULT_PASSWORD_LENGTH = 32;
 // The only values ever sealed; a test checks this list against VaultEntry.
 // `id_token` carries identity claims in clear and secret scanners flag it;
@@ -93,7 +91,7 @@ export function readVaultEncryptionSettings(
     );
   }
   // The env var wins when set; otherwise the config key (validated by RawConfigSchema); otherwise optional.
-  const policy: VaultEncryptionPolicy = raw !== '' ? (raw as VaultEncryptionPolicy) : (configuredPolicy ?? 'optional');
+  const policy: VaultEncryptionPolicy = raw !== '' ? raw : (configuredPolicy ?? 'optional');
   const password = readPassword(env, VAULT_PASSWORD_ENV);
   if (policy === 'required' && password === undefined) {
     throw new VaultEncryptionError(

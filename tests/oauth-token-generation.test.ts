@@ -1,4 +1,4 @@
-import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/client';
 import { describe, expect, it } from 'vitest';
 import {
   sameOAuthClientGeneration,
@@ -60,6 +60,14 @@ describe('sameOAuthTokenValue', () => {
 });
 
 describe('sameOAuthTokenGeneration', () => {
+  it('keeps the original marker through the hidden read and save path', () => {
+    const stamped = withOAuthTokenGeneration(baseTokens);
+    const hidden = withHiddenOAuthTokenGeneration(stamped);
+    expect(withOAuthTokenGeneration(hidden)).toStrictEqual(stamped);
+    const invalid = { ...baseTokens, __mcporter_generation: '' };
+    expect(sameOAuthTokenGeneration(invalid, baseTokens)).toBe(false);
+  });
+
   it('returns false when there is no current value', () => {
     expect(sameOAuthTokenGeneration(undefined, baseTokens)).toBe(false);
   });
@@ -71,7 +79,7 @@ describe('sameOAuthTokenGeneration', () => {
     expect(sameOAuthTokenGeneration(mutatedValue, stamped)).toBe(false);
   });
 
-  it('never matches a generationed value against a legacy one, even with equal public value', () => {
+  it('never matches a stamped value against a legacy one, even with equal public value', () => {
     const stamped = withOAuthTokenGeneration(baseTokens);
     const legacyEqual = { access_token: 'tok-abc', token_type: 'Bearer' } as OAuthTokens;
     expect(sameOAuthTokenGeneration(stamped, legacyEqual)).toBe(false);
