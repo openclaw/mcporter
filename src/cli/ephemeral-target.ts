@@ -29,54 +29,27 @@ export async function prepareEphemeralServerTarget(
   let target = options.target;
   let spec = options.ephemeral ? { ...options.ephemeral } : undefined;
 
-  const promoteUrlCandidate = (value: string | undefined): string | undefined => {
-    if (!value) {
-      return value;
-    }
-    const normalized = normalizeHttpUrlCandidate(value);
-    if (!normalized) {
-      return value;
-    }
-    const reused = findServerByHttpUrl(options.runtime.getDefinitions(), normalized);
-    if (reused) {
-      return reused;
-    }
-    if (!spec) {
-      spec = { httpUrl: normalized };
-    } else if (!spec.httpUrl) {
-      spec = { ...spec, httpUrl: normalized };
-    }
-    return undefined;
-  };
-
-  target = promoteUrlCandidate(target);
-
-  if (!spec) {
-    const inferredInline = inferInlineStdioSpec(target);
-    if (inferredInline) {
-      spec = inferredInline;
-      target = undefined;
-    }
-  }
-
-  if (spec) {
-    applyNameHints(spec, options.nameHints);
+  const targetUrl = normalizeHttpUrlCandidate(target);
+  if (targetUrl) {
+    target = findServerByHttpUrl(options.runtime.getDefinitions(), targetUrl) || undefined;
+    if (!target && !spec?.httpUrl) spec = { ...spec, httpUrl: targetUrl };
   }
 
   if (!spec) {
-    return { target };
+    spec = inferInlineStdioSpec(target);
+    if (!spec) return { target };
+    target = undefined;
   }
-
-  if (spec.httpUrl) {
-    const normalized = normalizeHttpUrlCandidate(spec.httpUrl);
-    if (normalized) {
-      spec = { ...spec, httpUrl: normalized };
-      if (options.reuseFromSpec) {
-        const reused = findServerByHttpUrl(options.runtime.getDefinitions(), normalized);
-        if (reused) {
-          return { target: reused };
-        }
-      }
+  if (!spec.name) {
+    const hint = options.nameHints?.find((value) => value && !looksLikeHttpUrl(value));
+    if (hint) spec.name = hint;
+  }
+  const normalized = normalizeHttpUrlCandidate(spec.httpUrl);
+  if (normalized) {
+    spec.httpUrl = normalized;
+    if (options.reuseFromSpec) {
+      const reused = findServerByHttpUrl(options.runtime.getDefinitions(), normalized);
+      if (reused) return { target: reused };
     }
   }
 
@@ -115,36 +88,9 @@ export async function persistPreparedEphemeralServer(
   );
 }
 
-function applyNameHints(spec: EphemeralServerSpec | undefined, hints: string[] | undefined): void {
-  if (!spec || spec.name || !hints) {
-    return;
-  }
-  for (const hint of hints) {
-    if (!hint) {
-      continue;
-    }
-    if (looksLikeHttpUrl(hint)) {
-      continue;
-    }
-    spec.name = hint;
-    break;
-  }
-}
-
 function inferInlineStdioSpec(target: string | undefined): EphemeralServerSpec | undefined {
-  if (!target) {
-    return undefined;
-  }
-  const trimmed = target.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  if (looksLikeHttpUrl(trimmed)) {
-    return undefined;
-  }
-  if (!trimmed.includes(' ')) {
-    return undefined;
-  }
+  const trimmed = target?.trim();
+  if (!trimmed?.includes(' ') || looksLikeHttpUrl(trimmed)) return undefined;
   try {
     const parts = splitCommandLine(trimmed);
     if (parts.length < 2) {

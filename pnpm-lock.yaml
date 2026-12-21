@@ -238,9 +238,6 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.3
         version: 1.32.3(zod@4.6.7)
-      '@types/estree':
-        specifier: ^1.0.11
-        version: 1.0.11
       '@types/express':
         specifier: ^5.0.6
         version: 5.0.6

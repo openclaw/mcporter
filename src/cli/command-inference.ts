@@ -12,39 +12,21 @@ export function inferCommandRouting(
   args: string[],
   definitions: readonly ServerDefinition[]
 ): CommandResult {
-  if (!token) {
-    return { kind: 'command', command: token, args };
-  }
-
-  if (token === 'describe') {
+  if (token === 'describe' || token === 'list-tools') {
     return { kind: 'command', command: 'list', args };
   }
-
-  // Hidden alias kept for muscle memory / older docs.
-  if (token === 'list-tools') {
-    return { kind: 'command', command: 'list', args };
-  }
-
-  if (isExplicitCommand(token)) {
+  if (!token || ['list', 'call', 'auth', 'vault', 'resource', 'resources'].includes(token)) {
     return { kind: 'command', command: token, args };
   }
-
-  if (isHttpToolToken(token)) {
+  if (splitHttpToolSelector(token)) {
     return { kind: 'command', command: 'call', args: [token, ...args] };
   }
-
-  if (isUrlToken(token)) {
+  if (looksLikeHttpUrl(token)) {
     return { kind: 'command', command: 'list', args: [token, ...args] };
   }
-
-  if (isCallLikeToken(token)) {
+  if (CALL_TOKEN_PATTERN.test(token)) {
     return { kind: 'command', command: 'call', args: [token, ...args] };
   }
-
-  if (definitions.length === 0) {
-    return { kind: 'command', command: token, args };
-  }
-
   const serverNames = definitions.map((entry) => entry.name);
   if (serverNames.includes(token)) {
     return { kind: 'command', command: 'list', args: [token, ...args] };
@@ -71,36 +53,4 @@ export function inferCommandRouting(
   }
   console.error(`Unknown MCP server '${token}'.`);
   return { kind: 'abort', exitCode: 1 };
-}
-
-function isCallLikeToken(token: string): boolean {
-  if (!token) {
-    return false;
-  }
-  if (looksLikeHttpUrl(token)) {
-    return false;
-  }
-  return CALL_TOKEN_PATTERN.test(token);
-}
-
-function isExplicitCommand(token: string): boolean {
-  return (
-    token === 'list' ||
-    token === 'call' ||
-    token === 'auth' ||
-    token === 'vault' ||
-    token === 'resource' ||
-    token === 'resources'
-  );
-}
-
-function isUrlToken(token: string): boolean {
-  return looksLikeHttpUrl(token);
-}
-
-function isHttpToolToken(token: string): boolean {
-  if (!token) {
-    return false;
-  }
-  return splitHttpToolSelector(token) !== null;
 }

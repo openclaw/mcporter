@@ -84,7 +84,6 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "@types/estree": "^1.0.11",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@typescript/native": "npm:typescript@^7.1.2",
