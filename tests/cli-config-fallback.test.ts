@@ -73,12 +73,14 @@ describe('CLI config fallback', () => {
 
   it('starts the isolated daemon without configuration or keep-alive definitions', async () => {
     const { runCli } = await cliModulePromise;
+    // A detached daemon inherits cwd and can keep it locked on Windows after acknowledging stop.
+    process.chdir(originalCwd);
     try {
-      await runCli(['daemon', 'start']);
+      await runCli(['--root', home, 'daemon', 'start']);
       expect(warnings).toEqual([]);
       expect(logs.join('\n')).toContain('Single-user daemon started.');
     } finally {
-      await runCli(['daemon', 'stop']);
+      await runCli(['--root', home, 'daemon', 'stop']);
     }
   });
 });
