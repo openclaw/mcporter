@@ -21,12 +21,13 @@ import {
   BROWSER_RELAY_CDP_TRANSPORT,
 } from './browser-relay-auth-v2.js';
 
+export const DEFAULT_RELAY_PROBE_TIMEOUT_MS = 20_000;
 const OPENCLAW_CDP_ARGS = ['browser', 'extension', 'cdp', '--json', '--auth-version', '3'] as const;
 const OPENCLAW_WINDOWS_COMMAND_SUFFIX = 'browser extension cdp --json --auth-version 3';
 const OPENCLAW_AUTH_VERSION_UNKNOWN_OPTION =
   'OpenClaw does not recognize option "--auth-version".\nTry: openclaw browser extension cdp --help';
 const OPENCLAW_NODE_PATCH_WARNING =
-  /^openclaw: SECURITY WARNING: Node\.js \d+\.\d+\.\d+ is below the recommended security patch level\. [^\r\n]+\r?\n/u;
+  /^openclaw: SECURITY WARNING: Node\.js \d+\.\d+\.\d+ is below the recommended security patch level[.:] [^\r\n]+\r?\n/u;
 const OPENCLAW_WINDOWS_DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 const OPENCLAW_WINDOWS_TREE_KILL_TIMEOUT_MS = 1_000;
 // Mirrors OpenClaw's root CLI profile contract; keep ASCII case-folding and the 64-byte limit exact.
@@ -159,7 +160,7 @@ export interface OpenClawRelayDiscoveryResult {
 export async function discoverOpenClawRelayUrl(options: {
   readonly env: NodeJS.ProcessEnv;
   readonly keyId: string;
-  readonly timeoutMs: number;
+  readonly timeoutMs?: number;
   readonly run?: OpenClawRelayDiscoveryRunner;
   readonly platform?: NodeJS.Platform;
   readonly isFile?: OpenClawRelayDiscoveryFileProbe;
@@ -175,7 +176,7 @@ export async function discoverOpenClawRelayUrl(options: {
   const commandOptions = {
     ...command,
     env,
-    timeoutMs: options.timeoutMs,
+    timeoutMs: options.timeoutMs ?? DEFAULT_RELAY_PROBE_TIMEOUT_MS,
     maxOutputBytes: OPENCLAW_RELAY_DISCOVERY_MAX_OUTPUT_BYTES,
     shell: false as const,
   };
@@ -187,7 +188,10 @@ export async function discoverOpenClawRelayUrl(options: {
       ? { reason: 'incompatible' }
       : validated;
   }
-  const remaining = Math.floor(options.timeoutMs - (performance.now() - started));
+  const remaining =
+    options.timeoutMs === undefined
+      ? DEFAULT_RELAY_PROBE_TIMEOUT_MS
+      : Math.floor(options.timeoutMs - (performance.now() - started));
   if (remaining <= 0) return { reason: 'timeout' };
   const legacy = await run({
     ...commandOptions,

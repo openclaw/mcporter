@@ -20,6 +20,7 @@ import {
   type ChromeDevtoolsRelayV2Result,
 } from './chrome-devtools-relay-client.js';
 import {
+  DEFAULT_RELAY_PROBE_TIMEOUT_MS,
   discoverOpenClawRelayUrl,
   validateDiscoveryCommandResult,
   type OpenClawRelayDescriptor,
@@ -31,7 +32,6 @@ import {
   type OpenClawRelayDiscoveryResult,
 } from './chrome-devtools-relay-discovery.js';
 
-const DEFAULT_RELAY_PROBE_TIMEOUT_MS = 20_000;
 const MIN_RELAY_PROBE_TIMEOUT_MS = 100;
 const MAX_RELAY_PROBE_TIMEOUT_MS = 30_000;
 const UNRESOLVED_RELAY_IDENTITY = 'undiscovered';
@@ -164,7 +164,7 @@ async function discoverRelayBaseUrl(
     : await discoverOpenClawRelayUrl({
         env,
         keyId,
-        timeoutMs,
+        timeoutMs: configuredRelayTimeoutMs(env),
         run: options.discover,
         platform: options.discovery?.platform,
         isFile: options.discovery?.isFile,
@@ -242,10 +242,14 @@ export function formatChromeDevtoolsRelayDecision(decision: ChromeDevtoolsRelayD
 }
 
 export function resolveChromeDevtoolsRelayProbeTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  return configuredRelayTimeoutMs(env) ?? DEFAULT_RELAY_PROBE_TIMEOUT_MS;
+}
+
+export function configuredRelayTimeoutMs(env: NodeJS.ProcessEnv): number | undefined {
   const raw = env.MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS?.trim();
-  if (!raw || !/^\d+$/.test(raw)) return DEFAULT_RELAY_PROBE_TIMEOUT_MS;
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
   const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) return DEFAULT_RELAY_PROBE_TIMEOUT_MS;
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return undefined;
   return Math.min(MAX_RELAY_PROBE_TIMEOUT_MS, Math.max(MIN_RELAY_PROBE_TIMEOUT_MS, parsed));
 }
 
@@ -745,7 +749,7 @@ function relayEnvironmentIdentityValues(
     if (!payload) throw new Error('Invalid Chrome DevTools relay identity metadata');
     const effectiveEnv = { ...selectChromeDevtoolsRelayRuntimeEnvironment(env), ...payload.environment };
     const policy = resolveChromeDevtoolsRelayPolicy(payload.configuredPolicy, effectiveEnv);
-    const timeoutMs = resolveChromeDevtoolsRelayProbeTimeoutMs(effectiveEnv);
+    const configuredTimeoutMs = configuredRelayTimeoutMs(effectiveEnv);
     const explicit = explicitRelayBaseUrl(effectiveEnv);
     const credentialDir = resolveOpenClawCredentialDir(effectiveEnv);
     const keyId = payload.eligible
@@ -756,7 +760,7 @@ function relayEnvironmentIdentityValues(
       server,
       JSON.stringify({
         policy,
-        timeoutMs,
+        timeoutMs: configuredTimeoutMs,
         eligible: payload.eligible,
         credentialDir,
         keyId,
@@ -772,7 +776,7 @@ function relayEnvironmentIdentityValues(
       server,
       policy,
       env: effectiveEnv,
-      timeoutMs,
+      timeoutMs: configuredTimeoutMs ?? DEFAULT_RELAY_PROBE_TIMEOUT_MS,
       keyId,
       endpoint:
         policy === 'off'
@@ -793,7 +797,7 @@ function relayEnvironmentIdentityValue(key: string, env: NodeJS.ProcessEnv): str
     case 'MCPORTER_DISABLE_CHROME_DEVTOOLS_RELAY':
       return resolveChromeDevtoolsRelayPolicy(undefined, env);
     case 'MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS':
-      return resolveChromeDevtoolsRelayProbeTimeoutMs(env);
+      return configuredRelayTimeoutMs(env) ?? null;
     case 'MCPORTER_CHROME_DEVTOOLS_RELAY_URL': {
       const explicit = explicitRelayBaseUrl(env);
       return explicit.explicit ? (explicit.url?.toString() ?? 'invalid-endpoint') : UNRESOLVED_RELAY_IDENTITY;

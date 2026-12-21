@@ -5,7 +5,7 @@ import { isExistingChromeDevtoolsCommand } from '../chrome-devtools-command.js';
 import {
   resolveChromeDevtoolsRelayEnvironment,
   resolveChromeDevtoolsRelayPolicy,
-  resolveChromeDevtoolsRelayProbeTimeoutMs,
+  configuredRelayTimeoutMs,
 } from '../chrome-devtools-relay.js';
 import type { ServerDefinition } from '../config.js';
 import { stableJsonStringify } from '../stable-json.js';
@@ -79,10 +79,16 @@ export async function effectiveDefinition(
   return { ...definition, command, env, configuredEnv, ...(chrome ? { launchCommand } : {}) };
 }
 
+function normalizeRelayTimeout(env: Record<string, string>): void {
+  const timeoutMs = configuredRelayTimeoutMs(env);
+  if (timeoutMs === undefined) delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS;
+  else env.MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS = String(timeoutMs);
+}
+
 export function normalizeChromeEnvironment(definition: ServerDefinition, env: Record<string, string>): void {
   if (isExistingChromeDefinition(definition, env)) {
     env.MCPORTER_CHROME_DEVTOOLS_RELAY_POLICY = resolveChromeDevtoolsRelayPolicy(definition.chromeDevtoolsRelay, env);
-    env.MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS = String(resolveChromeDevtoolsRelayProbeTimeoutMs(env));
+    normalizeRelayTimeout(env);
     delete env.MCPORTER_DISABLE_CHROME_DEVTOOLS_RELAY;
     if (!env.OPENCLAW_PROFILE?.trim() || env.OPENCLAW_PROFILE.trim() === 'default') delete env.OPENCLAW_PROFILE;
     if (env.MCPORTER_CHROME_DEVTOOLS_RELAY_URL?.trim())
@@ -132,7 +138,7 @@ export function connectionIdentity(definition: ResolvedServerDefinition): string
   if (chrome) {
     env.MCPORTER_CHROME_DEVTOOLS_RELAY_POLICY = resolveChromeDevtoolsRelayPolicy(definition.chromeDevtoolsRelay, env);
     delete env.MCPORTER_DISABLE_CHROME_DEVTOOLS_RELAY;
-    env.MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS = String(resolveChromeDevtoolsRelayProbeTimeoutMs(env));
+    normalizeRelayTimeout(env);
   }
   return createHash('sha256')
     .update(

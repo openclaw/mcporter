@@ -61,6 +61,48 @@ describe('OpenClaw relay metadata discovery', () => {
     expect(run.mock.calls[0]?.[0].args).not.toContain('--legacy-bearer');
   });
 
+  it.each([
+    [undefined, 20_000],
+    ['invalid', 20_000],
+    ['20000', 9_545],
+    ['30000', 19_545],
+  ] as const)('budgets the older CLI retry with timeout %s', async (timeout, retryMs) => {
+    const run = vi.fn<OpenClawRelayDiscoveryRunner>(async ({ args, timeoutMs }) => {
+      if (args.includes('--auth-version')) {
+        vi.advanceTimersByTime(10_455);
+        return { kind: 'unsupported-auth-version' };
+      }
+      return timeoutMs < 10_455 ? { kind: 'timeout' } : { kind: 'success', stdout: metadata() };
+    });
+    const connect = vi.fn(async () => ({ reason: 'network-error' as const, durationMs: 1 }));
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      const result = await rewriteChromeDevtoolsArgsForRelay(
+        'npx',
+        AUTO_ARGS,
+        { MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: timeout },
+        relayOptions({ discover: run, connect })
+      );
+      expect(run.mock.calls.map(([call]) => call.timeoutMs)).toEqual([Number(timeout) || 20_000, retryMs]);
+      expect(result.decision.reason).toBe(retryMs < 10_455 ? 'discovery-timeout' : 'network-error');
+      expect(connect).toHaveBeenCalledTimes(retryMs < 10_455 ? 0 : 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops after a CLI timeout and permits a later call to discover normally', async () => {
+    const run = vi.fn<OpenClawRelayDiscoveryRunner>(runner(metadata())).mockResolvedValueOnce({ kind: 'timeout' });
+    const connect = vi.fn(async () => ({ reason: 'network-error' as const, durationMs: 1 }));
+    const rewrite = () =>
+      rewriteChromeDevtoolsArgsForRelay('npx', AUTO_ARGS, {}, relayOptions({ discover: run, connect }));
+    expect((await rewrite()).decision.reason).toBe('discovery-timeout');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect((await rewrite()).decision.reason).toBe('network-error');
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['unavailable', 'timeout', 'nonzero'] as const)(
     'uses the explicit URL when CLI discovery reports %s',
     async (kind) => {
@@ -591,6 +633,7 @@ describe.skipIf(process.platform === 'win32')('bounded OpenClaw discovery proces
   it.each([
     ['no warning', '', optionError, 'success'],
     ['Node patch warning', patchWarning, optionError, 'success'],
+    ['colon after patch level', patchWarning.replace('level. ', 'level: '), optionError, 'success'],
     ['another diagnostic', 'openclaw: configuration error\n', optionError, 'nonzero'],
     ['additional error', patchWarning + 'configuration error\n', optionError, 'nonzero'],
     ['different JSON error', patchWarning, 'configuration error', 'nonzero'],

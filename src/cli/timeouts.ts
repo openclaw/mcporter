@@ -5,8 +5,6 @@ import { resolveChromeDevtoolsRelayEnvironment } from '../chrome-devtools-relay.
 import { CliUsageError } from './errors.js';
 const DEFAULT_LIST_TIMEOUT_MS = 30_000;
 const DEFAULT_CALL_TIMEOUT_MS = 60_000;
-// Five discoveries and a probe can each take 30s, plus 45s daemon readiness
-// and MCP initialization/dispatch. Keep the outer deadline above that total.
 const DEFAULT_CHROME_TIMEOUT_MS = 300_000;
 const POSITIVE_INTEGER_PATTERN = /^[1-9]\d*$/;
 

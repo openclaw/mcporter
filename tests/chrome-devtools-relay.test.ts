@@ -232,7 +232,7 @@ describe('chrome-devtools OpenClaw relay routing', () => {
     [{}, { MCPORTER_CHROME_DEVTOOLS_RELAY_POLICY: ' PREFER ' }],
     [{ MCPORTER_CHROME_DEVTOOLS_RELAY_POLICY: 'off' }, { MCPORTER_DISABLE_CHROME_DEVTOOLS_RELAY: '1' }],
     [{}, { MCPORTER_DISABLE_CHROME_DEVTOOLS_RELAY: '0' }],
-    [{}, { MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '020000' }],
+    [{ MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '20000' }, { MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '020000' }],
     [{}, { MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: 'invalid' }],
     [{ MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '1' }, { MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '100' }],
     [{ MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '30001' }, { MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '30000' }],
@@ -259,6 +259,19 @@ describe('chrome-devtools OpenClaw relay routing', () => {
       ).toBe(baseline);
     }
   );
+
+  it('distinguishes the shared 20-second deadline from per-launch defaults in the runtime identity', async () => {
+    const definition: ServerDefinition = {
+      name: 'chrome',
+      command: { kind: 'stdio', command: 'npx', args: AUTO_ARGS, cwd: '/tmp' },
+    };
+    const keys = chromeDevtoolsRelayEnvironmentKeys([definition], {});
+    const options = { discover: vi.fn(async () => ({ kind: 'unavailable' as const })), discovery: TEST_DISCOVERY };
+    const explicit = { MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '20000' };
+    expect(await resolveChromeDevtoolsRelayRuntimeIdentity(keys, {}, options)).not.toBe(
+      await resolveChromeDevtoolsRelayRuntimeIdentity(keys, explicit, options)
+    );
+  });
 
   it('normalizes explicitly selected policy keys while retaining custom identity inputs', async () => {
     const keys = ['MCPORTER_CHROME_DEVTOOLS_RELAY_POLICY', 'CUSTOM_IDENTITY'];
