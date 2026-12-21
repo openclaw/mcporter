@@ -20,8 +20,7 @@ export async function listConfigLayerPaths(
   }
 
   const paths: string[] = [];
-  const homeCandidates = homeConfigCandidates();
-  const existingHome = homeCandidates.find((candidate) => pathExists(candidate));
+  const existingHome = mcporterConfigCandidates().find(pathExists);
   if (existingHome) {
     paths.push(existingHome);
   }
@@ -46,16 +45,8 @@ export function resolveConfigPath(configPath: string | undefined, rootDir: strin
   if (pathExists(projectPath)) {
     return { path: projectPath, explicit: false };
   }
-  const homeCandidates = homeConfigCandidates();
-  const existingHome = homeCandidates.find((candidate) => pathExists(candidate));
-  if (existingHome) {
-    return { path: existingHome, explicit: false };
-  }
-  return { path: projectPath, explicit: false };
-}
-
-export function homeConfigCandidates(): string[] {
-  return mcporterConfigCandidates();
+  const existingHome = mcporterConfigCandidates().find(pathExists);
+  return { path: existingHome ?? projectPath, explicit: false };
 }
 
 export function pathExists(filePath: string): boolean {
