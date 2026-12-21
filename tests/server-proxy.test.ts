@@ -1,16 +1,16 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ServerDefinition } from '../src/config';
 import type { CallResult } from '../src/index.js';
 import type { Runtime, ServerToolInfo } from '../src/runtime';
-import { writeSchemaCache } from '../src/schema-cache';
-import { createServerProxy } from '../src/server-proxy';
+import { readSchemaCache, writeSchemaCache } from '../src/schema-cache';
+import { createServerProxy, type ServerProxy } from '../src/server-proxy';
 
 function createMockRuntime(
   toolSchemas: Record<string, unknown> = {},
-  listToolsImpl?: () => Promise<ServerToolInfo[]>,
+  listToolsImpl?: Runtime['listTools'],
   definitionOverrides: Partial<ServerDefinition> = {}
 ) {
   const listTools = listToolsImpl
@@ -23,25 +23,34 @@ function createMockRuntime(
         }))
       );
   const definition: ServerDefinition = {
-    name: definitionOverrides.name ?? 'mock',
-    description: definitionOverrides.description,
-    command: definitionOverrides.command ?? {
-      kind: 'stdio',
-      command: 'mock',
-      args: [],
-      cwd: process.cwd(),
-    },
-    env: definitionOverrides.env,
-    auth: definitionOverrides.auth,
-    tokenCacheDir: definitionOverrides.tokenCacheDir,
-    clientName: definitionOverrides.clientName,
+    name: 'mock',
+    command: { kind: 'stdio', command: 'mock', args: [], cwd: process.cwd() },
+    ...definitionOverrides,
   };
-
   return {
-    callTool: vi.fn(async (_, __, options) => options),
+    callTool: vi.fn<Runtime['callTool']>(async (_, __, options) => options),
     listTools,
     getDefinition: vi.fn(() => definition),
-  };
+    getDefinitions: () => [definition],
+    listServers: () => [definition.name],
+    registerDefinition: vi.fn(),
+    listResources: vi.fn(),
+    readResource: vi.fn(),
+    connect: vi.fn(),
+    close: vi.fn(),
+  } satisfies Runtime;
+}
+
+function tool(proxy: ServerProxy, property: string): (...args: unknown[]) => Promise<CallResult> {
+  const method = Reflect.get(proxy, property);
+  if (typeof method !== 'function') throw new Error(`Missing proxy method ${property}`);
+  return method;
+}
+
+async function cacheDirectory() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-schema-'));
+  onTestFinished(() => fs.rm(dir, { recursive: true, force: true }));
+  return dir;
 }
 
 describe('createServerProxy', () => {
@@ -52,10 +61,10 @@ describe('createServerProxy', () => {
       required: [key],
     };
     const runtime = createMockRuntime({ echo: schema });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock', {
+    const proxy = createServerProxy(runtime, 'mock', {
       cacheSchemas: false,
-    }) as unknown as Record<string, (...args: unknown[]) => Promise<CallResult>>;
-    await expect(proxy.echo!({ other: 'value' })).rejects.toThrow('Missing required arguments');
+    });
+    await expect(tool(proxy, 'echo')({ other: 'value' })).rejects.toThrow('Missing required arguments');
     expect(runtime.callTool).not.toHaveBeenCalled();
   });
 
@@ -68,14 +77,14 @@ describe('createServerProxy', () => {
         required: [key],
       };
       const runtime = createMockRuntime({ echo: schema });
-      const proxy = createServerProxy(runtime as unknown as Runtime, 'mock', {
+      const proxy = createServerProxy(runtime, 'mock', {
         cacheSchemas: false,
-      }) as unknown as Record<string, (...args: unknown[]) => Promise<CallResult>>;
-      await proxy.echo!();
+      });
+      await tool(proxy, 'echo')();
       expect(runtime.callTool.mock.calls.at(-1)?.[2]?.args).toStrictEqual({ [key]: 'default-value' });
-      await proxy.echo!('positional-value');
+      await tool(proxy, 'echo')('positional-value');
       expect(runtime.callTool.mock.calls.at(-1)?.[2]?.args).toStrictEqual({ [key]: 'positional-value' });
-      await proxy.echo!({ [key]: 'named-value' });
+      await tool(proxy, 'echo')({ [key]: 'named-value' });
       expect(runtime.callTool.mock.calls.at(-1)?.[2]?.args).toStrictEqual({ [key]: 'named-value' });
     }
   );
@@ -86,11 +95,11 @@ describe('createServerProxy', () => {
       ['foo-bar', 'fooBar'].map((name) => [name, { type: 'object', properties: { marker: { default: name } } }])
     );
     const runtime = createMockRuntime(schemas, undefined, { tokenCacheDir });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock', {
+    const proxy = createServerProxy(runtime, 'mock', {
       initialSchemas: schemas,
-    }) as unknown as Record<string, () => Promise<CallResult>>;
+    });
     try {
-      await proxy['fooBar']!();
+      await tool(proxy, 'fooBar')();
       const snapshot = JSON.parse(await fs.readFile(path.join(tokenCacheDir, 'schema.json'), 'utf8'));
       expect(snapshot.tools).toEqual(schemas);
     } finally {
@@ -112,17 +121,17 @@ describe('createServerProxy', () => {
       names.map((name) => [name, { type: 'object', properties: { marker: { default: name } } }])
     );
     const runtime = createMockRuntime(schemas);
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'digits', {
+    const proxy = createServerProxy(runtime, 'digits', {
       cacheSchemas: false,
       ...(preload ? { initialSchemas: schemas } : {}),
-    }) as unknown as Record<string, () => Promise<CallResult>>;
+    });
 
     // Start with the later alias so a cold metadata fetch must re-resolve the exact name.
     for (const name of names.toReversed()) {
-      await proxy[name]!();
+      await tool(proxy, name)();
       expect(runtime.callTool).toHaveBeenLastCalledWith('digits', name, { args: { marker: name } });
     }
-    await proxy['1passwordGetItem']!();
+    await tool(proxy, '1passwordGetItem')();
     expect(runtime.callTool).toHaveBeenLastCalledWith('digits', '1password_get_item', {
       args: { marker: '1password_get_item' },
     });
@@ -130,7 +139,7 @@ describe('createServerProxy', () => {
 
   it('exposes direct call and listTools methods without proxy name mapping', async () => {
     const runtime = createMockRuntime();
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'direct', { cacheSchemas: false });
+    const proxy = createServerProxy(runtime, 'direct', { cacheSchemas: false });
 
     await proxy.call('literal.tool', { args: { value: 1 } });
     await proxy.listTools({ includeSchema: true });
@@ -141,10 +150,10 @@ describe('createServerProxy', () => {
 
   it('stays non-thenable so async code can await or return the proxy', async () => {
     const runtime = createMockRuntime();
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock', { cacheSchemas: false });
+    const proxy = createServerProxy(runtime, 'mock', { cacheSchemas: false });
     const makeProxy = async () => proxy;
 
-    expect((proxy as unknown as Record<string, unknown>).then).toBeUndefined();
+    expect(Reflect.get(proxy, 'then')).toBeUndefined();
     await expect(makeProxy()).resolves.toBe(proxy);
     expect(runtime.callTool).not.toHaveBeenCalled();
 
@@ -155,25 +164,20 @@ describe('createServerProxy', () => {
 
   it('supports both custom mapper signatures and rejects symbol tool names', async () => {
     const runtime = createMockRuntime();
-    const legacy = createServerProxy(
-      runtime as unknown as Runtime,
-      'mapped',
-      (property) => `legacy-${String(property)}`,
-      {
-        cacheSchemas: false,
-      }
-    ) as unknown as Record<string, () => Promise<CallResult>>;
-    await legacy.action!();
+    const legacy = createServerProxy(runtime, 'mapped', (property) => `legacy-${String(property)}`, {
+      cacheSchemas: false,
+    });
+    await tool(legacy, 'action')();
 
-    const configured = createServerProxy(runtime as unknown as Runtime, 'mapped', {
+    const configured = createServerProxy(runtime, 'mapped', {
       cacheSchemas: false,
       mapPropertyToTool: (property) => `configured-${String(property)}`,
-    }) as unknown as Record<string, () => Promise<CallResult>>;
-    await configured.action!();
+    });
+    await tool(configured, 'action')();
 
     expect(runtime.callTool).toHaveBeenCalledWith('mapped', 'legacy-action', {});
     expect(runtime.callTool).toHaveBeenCalledWith('mapped', 'configured-action', {});
-    const defaultProxy = createServerProxy(runtime as unknown as Runtime, 'mapped', { cacheSchemas: false });
+    const defaultProxy = createServerProxy(runtime, 'mapped', { cacheSchemas: false });
     expect(() => Reflect.get(defaultProxy, Symbol('tool'))).toThrow('Tool name must be a string');
   });
 
@@ -189,30 +193,30 @@ describe('createServerProxy', () => {
         required: ['first', 'second'],
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock', {
+    const proxy = createServerProxy(runtime, 'mock', {
       cacheSchemas: false,
       initialSchemas: { invalid: null, defaults: { type: 'object', properties: { mode: { default: 'safe' } } } },
-    }) as unknown as Record<string, (...args: unknown[]) => Promise<CallResult>>;
+    });
 
-    await proxy.defaults!();
+    await tool(proxy, 'defaults')();
     expect(runtime.callTool).toHaveBeenCalledWith('mock', 'defaults', { args: { mode: 'safe' } });
 
-    const discovered = createServerProxy(runtime as unknown as Runtime, 'mock', {
+    const discovered = createServerProxy(runtime, 'mock', {
       cacheSchemas: false,
-    }) as unknown as Record<string, (...args: unknown[]) => Promise<CallResult>>;
-    await expect(discovered.required!('one')).rejects.toThrow('Missing required arguments: second');
-    await expect(discovered.required!('one', 'two', 'three')).rejects.toThrow(
+    });
+    await expect(tool(discovered, 'required')('one')).rejects.toThrow('Missing required arguments: second');
+    await expect(tool(discovered, 'required')('one', 'two', 'three')).rejects.toThrow(
       'Too many positional arguments for tool "required"'
     );
   });
 
   it('passes positional arguments through as an array when metadata is unavailable', async () => {
     const runtime = createMockRuntime({}, async () => Promise.reject(new Error('offline')));
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock', {
+    const proxy = createServerProxy(runtime, 'mock', {
       cacheSchemas: false,
-    }) as unknown as Record<string, (...args: unknown[]) => Promise<CallResult>>;
+    });
 
-    await proxy.unknown!('one', 2);
+    await tool(proxy, 'unknown')('one', 2);
 
     expect(runtime.callTool).toHaveBeenCalledWith('mock', 'unknown', { args: ['one', 2] });
   });
@@ -227,9 +231,9 @@ describe('createServerProxy', () => {
         required: ['libraryName'],
       },
     });
-    const context7 = createServerProxy(runtime as unknown as Runtime, 'context7') as Record<string, unknown>;
+    const context7 = createServerProxy(runtime, 'context7');
 
-    const resolver = context7.resolveLibraryId as (args: unknown) => Promise<CallResult>;
+    const resolver = tool(context7, 'resolveLibraryId');
     const result = await resolver({ libraryName: 'react' });
 
     expect(runtime.callTool).toHaveBeenCalledWith('context7', 'resolve-library-id', { args: { libraryName: 'react' } });
@@ -246,9 +250,9 @@ describe('createServerProxy', () => {
         required: ['foo'],
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'foo') as Record<string, unknown>;
+    const proxy = createServerProxy(runtime, 'foo');
 
-    const fn = proxy.someTool as (args: unknown, options: unknown) => Promise<CallResult>;
+    const fn = tool(proxy, 'someTool');
     const result = await fn({ foo: 'bar' }, { tailLog: true });
 
     expect(runtime.callTool).toHaveBeenCalledWith('foo', 'some-tool', {
@@ -260,9 +264,9 @@ describe('createServerProxy', () => {
 
   it('supports passing full call options as the first argument', async () => {
     const runtime = createMockRuntime();
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'bar') as Record<string, unknown>;
+    const proxy = createServerProxy(runtime, 'bar');
 
-    const fn = proxy.otherTool as (options: unknown) => Promise<CallResult>;
+    const fn = tool(proxy, 'otherTool');
     const result = await fn({ args: { value: 1 }, tailLog: true });
 
     expect(runtime.callTool).toHaveBeenCalledWith('bar', 'other-tool', {
@@ -272,118 +276,45 @@ describe('createServerProxy', () => {
     expect(result.raw).toEqual({ args: { value: 1 }, tailLog: true });
   });
 
-  it('hydrates schemas from disk cache without querying the server', async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-schema-cache-'));
-    try {
-      const definition: ServerDefinition = {
-        name: 'cached',
-        description: '',
-        command: {
-          kind: 'stdio',
-          command: 'mock',
-          args: [],
-          cwd: process.cwd(),
-        },
-        tokenCacheDir: tmpDir,
-      };
-      await writeSchemaCache(definition, {
-        updatedAt: new Date().toISOString(),
-        tools: {
-          'some-tool': {
-            type: 'object',
-            properties: { foo: { type: 'string' } },
-            required: ['foo'],
-          },
-        },
-      });
-
-      const runtime = createMockRuntime({}, undefined, definition);
-
-      const proxy = createServerProxy(runtime as unknown as Runtime, 'cached') as Record<string, unknown>;
-
-      const fn = proxy.someTool as (args: unknown) => Promise<CallResult>;
-      const result = await fn({ foo: 'bar' });
-
+  describe('schema cache', () => {
+    const schemas = { 'some-tool': { type: 'object', properties: { foo: { type: 'string' } }, required: ['foo'] } };
+    it('keeps the cached schema when the server refresh returns no tools', async () => {
+      const runtime = createMockRuntime({}, undefined, { tokenCacheDir: await cacheDirectory() });
+      await writeSchemaCache(runtime.getDefinition(), { updatedAt: new Date().toISOString(), tools: schemas });
+      const proxy = createServerProxy(runtime, 'mock');
+      const result = await tool(proxy, 'someTool')('bar');
       expect(result.raw).toEqual({ args: { foo: 'bar' } });
-      expect(runtime.listTools).toHaveBeenCalled();
-    } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true });
-    }
+      expect(runtime.listTools).toHaveBeenCalledOnce();
+    });
+
+    it.each(['initial', 'discovered'])('persists %s schemas and only fetches missing metadata', async (source) => {
+      const initial = source === 'initial';
+      const runtime = createMockRuntime(initial ? {} : schemas, undefined, { tokenCacheDir: await cacheDirectory() });
+      const proxy = createServerProxy(runtime, 'mock', { initialSchemas: initial ? schemas : undefined });
+      await tool(proxy, 'someTool')({ foo: 'bar' });
+      expect((await readSchemaCache(runtime.getDefinition()))?.tools).toEqual(schemas);
+      expect(runtime.listTools).toHaveBeenCalledTimes(initial ? 0 : 1);
+    });
   });
 
-  it('persists schemas to disk after fetching', async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-schema-write-'));
-    try {
-      const runtime = createMockRuntime(
-        {
-          'some-tool': {
-            type: 'object',
-            properties: { foo: { type: 'string' } },
-            required: ['foo'],
-          },
-        },
-        undefined,
-        {
-          name: 'persist',
-          tokenCacheDir: tmpDir,
-        }
-      );
-      const proxy = createServerProxy(runtime as unknown as Runtime, 'persist') as Record<string, unknown>;
-
-      const fn = proxy.someTool as (args: unknown) => Promise<CallResult>;
-      await fn({ foo: 'bar' });
-
-      const snapshotPath = path.join(tmpDir, 'schema.json');
-      const snapshotRaw = await fs.readFile(snapshotPath, 'utf8');
-      const snapshot = JSON.parse(snapshotRaw) as {
-        tools: Record<string, unknown>;
-      };
-      expect(Object.keys(snapshot.tools)).toContain('some-tool');
-    } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('uses provided initial schemas without hitting listTools', async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-schema-initial-'));
-    try {
-      const runtime = createMockRuntime(
-        {},
-        async () => {
-          throw new Error('listTools should not run when initial schemas set');
-        },
-        {
-          name: 'initial',
-          tokenCacheDir: tmpDir,
-        }
-      );
-
-      const initial = {
-        'some-tool': {
-          type: 'object',
-          properties: { foo: { type: 'string' } },
-          required: ['foo'],
-        },
-      };
-
-      const proxy = createServerProxy(runtime as unknown as Runtime, 'initial', { initialSchemas: initial }) as Record<
-        string,
-        unknown
-      >;
-
-      const fn = proxy.someTool as (args: unknown) => Promise<CallResult>;
-      await fn({ foo: 'bar' });
-
-      const snapshotPath = path.join(tmpDir, 'schema.json');
-      const snapshotRaw = await fs.readFile(snapshotPath, 'utf8');
-      const snapshot = JSON.parse(snapshotRaw) as {
-        tools: Record<string, unknown>;
-      };
-      expect(Object.keys(snapshot.tools)).toContain('some-tool');
-      expect(runtime.listTools).not.toHaveBeenCalled();
-    } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true });
-    }
+  it('applies named overrides after positional and explicit arguments and before defaults', async () => {
+    const runtime = createMockRuntime({
+      echo: {
+        properties: { one: {}, two: {}, three: { default: 'fallback' }, four: { default: 4 } },
+        required: ['two', 'one'],
+      },
+    });
+    const proxy = createServerProxy(runtime, 'mock', { cacheSchemas: false });
+    await tool(proxy, 'echo')(
+      { args: { one: 'original', two: 'old', extra: true }, timeoutMs: 100 },
+      'first',
+      'second',
+      { one: 'override', three: undefined }
+    );
+    expect(runtime.callTool).toHaveBeenCalledWith('mock', 'echo', {
+      timeoutMs: 100,
+      args: { two: 'first', one: 'override', three: 'fallback', four: 4, extra: true },
+    });
   });
 
   it('applies schema defaults and validates required arguments', async () => {
@@ -402,12 +333,9 @@ describe('createServerProxy', () => {
       },
     });
 
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'test', { cacheSchemas: false }) as Record<
-      string,
-      unknown
-    >;
+    const proxy = createServerProxy(runtime, 'test', { cacheSchemas: false });
 
-    const someTool = proxy.someTool as (options?: unknown) => Promise<CallResult>;
+    const someTool = tool(proxy, 'someTool');
     const result = await someTool({ bar: 'baz' });
 
     expect(runtime.callTool).toHaveBeenCalledWith('test', 'some-tool', {
@@ -415,7 +343,7 @@ describe('createServerProxy', () => {
     });
     expect(result.raw).toEqual({ args: { foo: 42, bar: 'baz' } });
 
-    const otherTool = proxy.otherTool as () => Promise<CallResult>;
+    const otherTool = tool(proxy, 'otherTool');
     await expect(otherTool()).rejects.toThrow('Missing required arguments');
     expect(runtime.callTool).toHaveBeenCalledTimes(1);
   });
@@ -423,9 +351,9 @@ describe('createServerProxy', () => {
   it('continues when metadata fetch fails', async () => {
     const runtime = createMockRuntime({}, () => Promise.reject(new Error('metadata failure')));
 
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'foo') as Record<string, unknown>;
+    const proxy = createServerProxy(runtime, 'foo');
 
-    const fn = proxy.someTool as (args: unknown) => Promise<CallResult>;
+    const fn = tool(proxy, 'someTool');
     const result = await fn({ foo: 'bar' });
 
     expect(runtime.callTool).toHaveBeenCalledWith('foo', 'some-tool', {
@@ -446,9 +374,9 @@ describe('createServerProxy', () => {
       },
     });
 
-    const context7 = createServerProxy(runtime as unknown as Runtime, 'context7') as Record<string, unknown>;
+    const context7 = createServerProxy(runtime, 'context7');
 
-    const fn = context7.getLibraryDocs as (arg: unknown) => Promise<CallResult>;
+    const fn = tool(context7, 'getLibraryDocs');
     const result = await fn('/ids/react');
 
     expect(runtime.callTool).toHaveBeenCalledWith('context7', 'get-library-docs', {
@@ -479,14 +407,9 @@ describe('createServerProxy', () => {
       },
     });
 
-    const firecrawl = createServerProxy(runtime as unknown as Runtime, 'firecrawl') as Record<string, unknown>;
+    const firecrawl = createServerProxy(runtime, 'firecrawl');
 
-    const fn = firecrawl.firecrawlScrape as (
-      url: unknown,
-      formats: unknown,
-      args: unknown,
-      options: unknown
-    ) => Promise<CallResult>;
+    const fn = tool(firecrawl, 'firecrawlScrape');
     const result = await fn('https://example.com/docs', ['markdown', 'html'], { waitFor: 5000 }, { tailLog: true });
 
     expect(runtime.callTool).toHaveBeenCalledWith('firecrawl', 'firecrawl_scrape', {
@@ -509,15 +432,7 @@ describe('createServerProxy', () => {
     });
   });
 
-  it('threads disableOAuth through schema discovery so proxy.tool({disableOAuth:true}) cannot trigger OAuth during metadata fetch', async () => {
-    // Regression for the PR-198 reviewer note: the proxy fired
-    // `runtime.listTools(server, { includeSchema: true })` for schema
-    // discovery BEFORE parsing the caller's options. On an OAuth
-    // server with no cached schema, that pre-call could start an
-    // interactive OAuth flow even when the eventual tool call had
-    // `disableOAuth: true`. Fix: the proxy must extract disableOAuth
-    // up front and pass it to listTools so the no-OAuth contract
-    // covers the whole proxy interaction.
+  it('suppresses OAuth for both schema discovery and the tool call', async () => {
     const runtime = createMockRuntime({
       'some-tool': {
         type: 'object',
@@ -528,19 +443,15 @@ describe('createServerProxy', () => {
         required: ['foo'],
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock') as Record<string, unknown>;
-    const fn = proxy.someTool as (args: unknown, options: unknown) => Promise<CallResult>;
+    const proxy = createServerProxy(runtime, 'mock');
+    const fn = tool(proxy, 'someTool');
 
     await fn({ foo: 'bar' }, { disableOAuth: true });
 
-    // The schema-fetch listTools call must carry disableOAuth: true.
     expect(runtime.listTools).toHaveBeenCalledWith('mock', {
       includeSchema: true,
       disableOAuth: true,
     });
-    // And the eventual tool call must too — already covered by the
-    // existing KNOWN_OPTION_KEYS handling, asserted here so both
-    // halves of the contract are locked together.
     expect(runtime.callTool).toHaveBeenCalledWith('mock', 'some-tool', {
       args: { foo: 'bar' },
       disableOAuth: true,
@@ -557,8 +468,8 @@ describe('createServerProxy', () => {
         required: ['foo'],
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock') as Record<string, unknown>;
-    const fn = proxy.someTool as (options: unknown, args: unknown) => Promise<CallResult>;
+    const proxy = createServerProxy(runtime, 'mock');
+    const fn = tool(proxy, 'someTool');
 
     await fn({ disableOAuth: true }, { foo: 'bar' });
 
@@ -582,8 +493,8 @@ describe('createServerProxy', () => {
         required: ['disableOAuth'],
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock') as Record<string, unknown>;
-    const fn = proxy.someTool as (args: unknown) => Promise<CallResult>;
+    const proxy = createServerProxy(runtime, 'mock');
+    const fn = tool(proxy, 'someTool');
 
     await fn({ disableOAuth: true });
 
@@ -605,8 +516,8 @@ describe('createServerProxy', () => {
         required: ['disableOAuth'],
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock') as Record<string, unknown>;
-    const fn = proxy.someTool as (args: unknown, options: unknown) => Promise<CallResult>;
+    const proxy = createServerProxy(runtime, 'mock');
+    const fn = tool(proxy, 'someTool');
 
     await fn({ disableOAuth: true }, { tailLog: true });
 
@@ -631,8 +542,8 @@ describe('createServerProxy', () => {
         required: ['value', 'disableOAuth'],
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock') as Record<string, unknown>;
-    const fn = proxy.someTool as (value: string, args: unknown) => Promise<CallResult>;
+    const proxy = createServerProxy(runtime, 'mock');
+    const fn = tool(proxy, 'someTool');
 
     await fn('x', { disableOAuth: true });
 
@@ -654,10 +565,10 @@ describe('createServerProxy', () => {
       required: ['value', 'disableOAuth'],
     };
     const runtime = createMockRuntime({ 'some-tool': schema });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock', {
+    const proxy = createServerProxy(runtime, 'mock', {
       initialSchemas: { 'some-tool': schema },
-    }) as Record<string, unknown>;
-    const fn = proxy.someTool as (value: string, args: unknown) => Promise<CallResult>;
+    });
+    const fn = tool(proxy, 'someTool');
 
     await fn('x', { disableOAuth: true });
 
@@ -677,8 +588,8 @@ describe('createServerProxy', () => {
         properties: {},
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock') as Record<string, unknown>;
-    const fn = proxy.ping as (options: unknown, additionalOptions: unknown) => Promise<CallResult>;
+    const proxy = createServerProxy(runtime, 'mock');
+    const fn = tool(proxy, 'ping');
 
     await fn({ disableOAuth: true }, { tailLog: true });
 
@@ -699,8 +610,8 @@ describe('createServerProxy', () => {
         properties: {},
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock') as Record<string, unknown>;
-    const fn = proxy.ping as (options: unknown) => Promise<CallResult>;
+    const proxy = createServerProxy(runtime, 'mock');
+    const fn = tool(proxy, 'ping');
 
     await fn({ args: {}, disableOAuth: true });
 
@@ -724,26 +635,15 @@ describe('createServerProxy', () => {
         },
       },
     ];
-    let resolveOrdinary!: (tools: ServerToolInfo[]) => void;
-    const listTools = vi.fn((_server: string, options?: { disableOAuth?: boolean }) => {
-      if (options?.disableOAuth === true) {
-        return Promise.resolve(tools);
-      }
-      return new Promise<ServerToolInfo[]>((resolve) => {
-        resolveOrdinary = resolve;
-      });
-    });
-    const runtime = {
-      callTool: vi.fn(async (_, __, options) => options),
-      listTools,
-      getDefinition: vi.fn(() => {
-        throw new Error('no persistent schema cache');
-      }),
-    };
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock', {
+    const pending = Promise.withResolvers<ServerToolInfo[]>();
+    const runtime = createMockRuntime({}, (_, options) =>
+      options?.disableOAuth === true ? Promise.resolve(tools) : pending.promise
+    );
+    const { listTools } = runtime;
+    const proxy = createServerProxy(runtime, 'mock', {
       cacheSchemas: false,
-    }) as Record<string, unknown>;
-    const fn = proxy.ping as (options?: unknown) => Promise<CallResult>;
+    });
+    const fn = tool(proxy, 'ping');
 
     const ordinary = fn();
     await vi.waitFor(() => expect(listTools).toHaveBeenCalledTimes(1));
@@ -754,7 +654,7 @@ describe('createServerProxy', () => {
       includeSchema: true,
       disableOAuth: true,
     });
-    resolveOrdinary(tools);
+    pending.resolve(tools);
     await ordinary;
   });
 
@@ -768,8 +668,8 @@ describe('createServerProxy', () => {
         required: ['timeout'],
       },
     });
-    const proxy = createServerProxy(runtime as unknown as Runtime, 'mock') as Record<string, unknown>;
-    const fn = proxy.wait as (args: unknown) => Promise<CallResult>;
+    const proxy = createServerProxy(runtime, 'mock');
+    const fn = tool(proxy, 'wait');
 
     await fn({ timeout: 1000 });
 
