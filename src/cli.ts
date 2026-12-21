@@ -4,7 +4,6 @@ import { inferCommandRouting } from './cli/command-inference.js';
 import { CliUsageError } from './cli/errors.js';
 import { consumeHelpTokens, isHelpToken, isVersionToken, printHelp, printVersion } from './cli/help-output.js';
 import { logError, logWarn } from './cli/logger-context.js';
-import { isRecordReplayModeActive, isReplayModeActive } from './cli/record-replay-env.js';
 import { DEBUG_HANG, dumpActiveHandles, terminateChildProcesses } from './cli/runtime-debug.js';
 import { resolveConfigPath } from './config/path-discovery.js';
 import { configureAutoSelectFamilyAttemptTimeout } from './network-family-autoselection.js';
@@ -209,25 +208,14 @@ export async function runCli(argv: string[]): Promise<void> {
     return;
   }
 
-  if (command === 'record') {
-    const { handleRecordCli, printRecordHelp } = await import('./cli/record-command.js');
+  if (command === 'record' || command === 'replay') {
+    const { handleRecordReplayCli, printRecordReplayHelp } = await import('./cli/record-replay-command.js');
     if (consumeHelpTokens(wrapperArgsBeforeSeparator(args))) {
-      printRecordHelp();
+      printRecordReplayHelp(command);
       process.exitCode = 0;
       return;
     }
-    await handleRecordCli(args);
-    return;
-  }
-
-  if (command === 'replay') {
-    const { handleReplayCli, printReplayHelp } = await import('./cli/replay-command.js');
-    if (consumeHelpTokens(wrapperArgsBeforeSeparator(args))) {
-      printReplayHelp();
-      process.exitCode = 0;
-      return;
-    }
-    await handleReplayCli(args);
+    await handleRecordReplayCli(command, args);
     return;
   }
 
@@ -418,6 +406,14 @@ async function closeRuntimeAfterCommand(
   if (closeError) {
     throw closeError;
   }
+}
+
+function isRecordReplayModeActive(): boolean {
+  return Boolean(process.env.MCPORTER_RECORD || process.env.MCPORTER_REPLAY);
+}
+
+function isReplayModeActive(): boolean {
+  return Boolean(!process.env.MCPORTER_RECORD && process.env.MCPORTER_REPLAY);
 }
 
 function wrapperArgsBeforeSeparator(args: readonly string[]): string[] {

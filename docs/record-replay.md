@@ -19,14 +19,14 @@ Recordings contain raw JSON-RPC params and responses. Review and redact them bef
 
 If writing a recording fails, mcporter reports the filesystem error and still closes the underlying MCP connection. The capture may be incomplete; resolve the storage error and record a new session before replaying it. Programmatic transport users receive asynchronous recording failures through `onerror`, and `close()` rejects with the write failure after cleanup.
 
-To record or replay a later command, create the session configuration and export the matching environment variable:
+Without a child command, `record` and `replay` write a private `.config.json` beside the recording and print the settings for a later call. Use the printed values together so a keep-alive server cannot bypass the recording transport.
 
 ```bash
 mcporter record demo-session
-MCPORTER_RECORD=demo-session mcporter call linear.list_issues limit:5
+MCPORTER_RECORD=demo-session MCPORTER_DISABLE_KEEPALIVE='*' mcporter call linear.list_issues limit:5
 
 mcporter replay demo-session
-MCPORTER_REPLAY=demo-session mcporter call linear.list_issues limit:5
+MCPORTER_REPLAY=demo-session MCPORTER_DISABLE_KEEPALIVE='*' mcporter call linear.list_issues limit:5
 ```
 
 Use `--server` when you only want one server's traffic:
@@ -53,7 +53,7 @@ Replay is strict. For each server, mcporter expects requests to arrive in the sa
 
 Numeric and string request IDs remain distinct (`1` and `"1"` identify different requests). Responses retain their original request ownership before replay rewrites IDs for the active caller.
 
-This makes recordings useful as reproducible bug fixtures: a replay either follows the captured MCP exchange exactly or fails at the first point where the workflow diverges.
+Closing a replay with unused requests fails and identifies the next expected request.
 
 Recordings made against modern servers include the initial `server/discover` probe. Replay matches that probe by method because its negotiation metadata can vary between client versions. Older recordings whose first request is `initialize` are automatically replayed in legacy negotiation mode.
 
@@ -61,7 +61,7 @@ Programmatic runtimes replay elicitation with the caller-supplied handler. When 
 
 ## Safe regression fixtures
 
-Recording is not automatic redaction. Before using a capture as a regression
+Before using a capture as a regression
 fixture, copy it to a separate working file and replace credentials, tokens,
 personal data, customer content, and sensitive paths with synthetic values.
 Preserve JSON-RPC methods, request order, IDs, and parameter shapes so strict

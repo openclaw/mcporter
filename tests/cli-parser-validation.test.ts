@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { __test as emitInternals } from '../src/cli/emit-ts-command.js';
 import { CliUsageError } from '../src/cli/errors.js';
 import { consumeOutputFormat } from '../src/cli/output-format.js';
-import { parseRecordArgs, parseReplayArgs } from '../src/cli/record-command.js';
+import { parseSessionCommandArgs } from '../src/cli/record-replay-command.js';
 
 describe('emit-ts argument validation', () => {
   it.each([
@@ -75,7 +75,7 @@ describe('shared output format parsing', () => {
 
 describe('record and replay argument validation', () => {
   it('parses equals-style server filters and child commands', () => {
-    expect(parseRecordArgs(['session', '--server=linear', '--', 'node', 'script.js'])).toEqual({
+    expect(parseSessionCommandArgs('record', ['session', '--server=linear', '--', 'node', 'script.js'])).toEqual({
       sessionName: 'session',
       server: 'linear',
       command: ['node', 'script.js'],
@@ -83,12 +83,12 @@ describe('record and replay argument validation', () => {
   });
 
   it.each([
-    [() => parseRecordArgs([]), 'Usage: mcporter record'],
-    [() => parseReplayArgs([]), 'Usage: mcporter replay'],
-    [() => parseRecordArgs(['session', '--server']), "Flag '--server' requires a server name"],
-    [() => parseReplayArgs(['session', '--server=']), "Flag '--server' requires a server name"],
-    [() => parseRecordArgs(['session', '--bad']), "Unknown record flag '--bad'"],
-    [() => parseReplayArgs(['one', 'two']), "Unexpected replay argument 'two'"],
+    [() => parseSessionCommandArgs('record', []), 'Usage: mcporter record'],
+    [() => parseSessionCommandArgs('replay', []), 'Usage: mcporter replay'],
+    [() => parseSessionCommandArgs('record', ['session', '--server']), "Flag '--server' requires a server name"],
+    [() => parseSessionCommandArgs('replay', ['session', '--server=']), "Flag '--server' requires a server name"],
+    [() => parseSessionCommandArgs('record', ['session', '--bad']), "Unknown record flag '--bad'"],
+    [() => parseSessionCommandArgs('replay', ['one', 'two']), "Unexpected replay argument 'two'"],
   ])('rejects invalid record/replay arguments %#', (run, message) => {
     expect(run).toThrow(message as string);
     expect(run).toThrow(CliUsageError);

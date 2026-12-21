@@ -2,8 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { handleRecordCli } from '../src/cli/record-command.js';
-import { handleReplayCli } from '../src/cli/replay-command.js';
+import { handleRecordReplayCli } from '../src/cli/record-replay-command.js';
 
 const spawnMock = vi.hoisted(() => {
   const calls: Array<{ command: string; args: string[]; options: { env?: NodeJS.ProcessEnv } }> = [];
@@ -35,7 +34,7 @@ vi.mock('node:child_process', () => ({
   spawn: spawnMock.spawn,
 }));
 
-const originalEnv = { ...process.env };
+const originalExitCode = process.exitCode;
 
 describe('record/replay CLI command environments', () => {
   beforeEach(() => {
@@ -43,108 +42,66 @@ describe('record/replay CLI command environments', () => {
     spawnMock.spawn.mockClear();
     spawnMock.setExit(0);
     process.exitCode = undefined;
-    process.env = { ...originalEnv };
   });
 
   afterEach(() => {
-    process.env = { ...originalEnv };
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    process.exitCode = originalExitCode;
   });
 
-  it('clears replay mode and disables keep-alive fast paths while recording a command', async () => {
-    process.env.MCPORTER_REPLAY = 'stale';
-    process.env.MCPORTER_REPLAY_SERVER = 'linear';
+  describe.each([
+    ['record', 'MCPORTER_RECORD', 'MCPORTER_REPLAY'],
+    ['replay', 'MCPORTER_REPLAY', 'MCPORTER_RECORD'],
+  ] as const)('%s', (mode, key, other) => {
+    const expectedEnv = { [key]: 'demo', [`${key}_SERVER`]: 'github', MCPORTER_DISABLE_KEEPALIVE: '*' };
 
-    await handleRecordCli(['demo', '--server', 'github', '--', 'node', 'script.js']);
-
-    expect(spawnMock.calls).toHaveLength(1);
-    const env = spawnMock.calls[0]?.options.env;
-    expect(env).toMatchObject({
-      MCPORTER_RECORD: 'demo',
-      MCPORTER_RECORD_SERVER: 'github',
-      MCPORTER_DISABLE_KEEPALIVE: '*',
+    it('clears the other mode and disables keep-alive for child commands', async () => {
+      vi.stubEnv(other, 'stale');
+      vi.stubEnv(`${other}_SERVER`, 'linear');
+      await handleRecordReplayCli(mode, ['demo', '--server', 'github', '--', 'node', 'script.js']);
+      expect(spawnMock.calls).toHaveLength(1);
+      const env = spawnMock.calls[0]?.options.env;
+      expect(env).toMatchObject(expectedEnv);
+      expect(env).not.toHaveProperty(other);
+      expect(env).not.toHaveProperty(`${other}_SERVER`);
     });
-    expect(env).not.toHaveProperty('MCPORTER_REPLAY');
-    expect(env).not.toHaveProperty('MCPORTER_REPLAY_SERVER');
-  });
 
-  it('clears recording mode and disables keep-alive fast paths while replaying a command', async () => {
-    process.env.MCPORTER_RECORD = 'stale';
-    process.env.MCPORTER_RECORD_SERVER = 'linear';
-
-    await handleReplayCli(['demo', '--server', 'github', '--', 'node', 'script.js']);
-
-    expect(spawnMock.calls).toHaveLength(1);
-    const env = spawnMock.calls[0]?.options.env;
-    expect(env).toMatchObject({
-      MCPORTER_REPLAY: 'demo',
-      MCPORTER_REPLAY_SERVER: 'github',
-      MCPORTER_DISABLE_KEEPALIVE: '*',
+    it('drops an inherited server filter when starting an unfiltered session', async () => {
+      vi.stubEnv(`${key}_SERVER`, 'stale');
+      await handleRecordReplayCli(mode, ['demo', '--', 'node', '--help']);
+      const child = spawnMock.calls[0];
+      expect(child?.args).toEqual(['--help']);
+      expect(child?.options.env).not.toHaveProperty(`${key}_SERVER`);
+      expect(process.env[`${key}_SERVER`]).toBe('stale');
     });
-    expect(env).not.toHaveProperty('MCPORTER_RECORD');
-    expect(env).not.toHaveProperty('MCPORTER_RECORD_SERVER');
-  });
 
-  it('writes manual record config and instructions that disable keep-alive fast paths', async () => {
-    const tempHome = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-record-cli-'));
-    vi.spyOn(os, 'homedir').mockReturnValue(tempHome);
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-
-    await handleRecordCli(['demo', '--server', 'github']);
-
-    const configPath = path.join(tempHome, '.mcporter', 'recordings', 'demo.config.json');
-    const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
-    expect(config).toEqual({
-      session: 'demo',
-      server: 'github',
-      mode: 'record',
-      recordPath: path.join(tempHome, '.mcporter', 'recordings', 'demo.ndjson'),
-      env: {
-        MCPORTER_RECORD: 'demo',
-        MCPORTER_RECORD_SERVER: 'github',
-        MCPORTER_DISABLE_KEEPALIVE: '*',
-      },
+    it('writes private config and matching manual instructions', async ({ onTestFinished }) => {
+      const home = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-session-'));
+      onTestFinished(() => fs.rm(home, { recursive: true, force: true }));
+      vi.spyOn(os, 'homedir').mockReturnValue(home);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await handleRecordReplayCli(mode, ['demo', '--server', 'github']);
+      const dir = path.join(home, '.mcporter', 'recordings');
+      const configPath = path.join(dir, 'demo.config.json');
+      expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toEqual({
+        session: 'demo',
+        server: 'github',
+        mode,
+        [`${mode}Path`]: path.join(dir, 'demo.ndjson'),
+        env: expectedEnv,
+      });
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(`Set ${key}=demo and ${key}_SERVER=github and MCPORTER_DISABLE_KEEPALIVE=*`)
+      );
+      await expectPrivateRecordingPermissions(configPath);
     });
-    expect(logSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-        'Set MCPORTER_RECORD=demo and MCPORTER_RECORD_SERVER=github and MCPORTER_DISABLE_KEEPALIVE=*'
-      )
-    );
-    await expectPrivateRecordingPermissions(configPath);
-  });
-
-  it('writes manual replay config and instructions that disable keep-alive fast paths', async () => {
-    const tempHome = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-replay-cli-'));
-    vi.spyOn(os, 'homedir').mockReturnValue(tempHome);
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-
-    await handleReplayCli(['demo', '--server', 'github']);
-
-    const configPath = path.join(tempHome, '.mcporter', 'recordings', 'demo.config.json');
-    const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
-    expect(config).toEqual({
-      session: 'demo',
-      server: 'github',
-      mode: 'replay',
-      replayPath: path.join(tempHome, '.mcporter', 'recordings', 'demo.ndjson'),
-      env: {
-        MCPORTER_REPLAY: 'demo',
-        MCPORTER_REPLAY_SERVER: 'github',
-        MCPORTER_DISABLE_KEEPALIVE: '*',
-      },
-    });
-    expect(logSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-        'Set MCPORTER_REPLAY=demo and MCPORTER_REPLAY_SERVER=github and MCPORTER_DISABLE_KEEPALIVE=*'
-      )
-    );
-    await expectPrivateRecordingPermissions(configPath);
   });
 
   it('propagates nonzero child exit codes', async () => {
     spawnMock.setExit(7);
 
-    await handleRecordCli(['demo', '--', 'node', 'script.js']);
+    await handleRecordReplayCli('record', ['demo', '--', 'node', 'script.js']);
 
     expect(process.exitCode).toBe(7);
   });
@@ -152,7 +109,7 @@ describe('record/replay CLI command environments', () => {
   it('rejects child signal termination with the existing command error', async () => {
     spawnMock.setExit(null, 'SIGTERM');
 
-    await expect(handleReplayCli(['demo', '--', 'node', 'script.js'])).rejects.toThrow(
+    await expect(handleRecordReplayCli('replay', ['demo', '--', 'node', 'script.js'])).rejects.toThrow(
       "Command 'node' exited from signal SIGTERM."
     );
   });
