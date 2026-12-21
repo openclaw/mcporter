@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import { builtinModules, createRequire } from 'node:module';
@@ -11,6 +12,7 @@ import { markExecutable, safeCopyFile } from './fs-helpers.js';
 import { verifyBunAvailable } from './runtime.js';
 import { CliUsageError } from '../errors.js';
 
+const execFileAsync = promisify(execFile);
 const localRequire = createRequire(import.meta.url);
 const packageRoot = fileURLToPath(new URL('../../..', import.meta.url));
 // Generated CLIs import commander/mcporter, but end-users run mcporter from directories
@@ -20,36 +22,19 @@ const BUNDLED_DEPENDENCIES = ['commander', 'mcporter', 'jsonc-parser'] as const;
 const dependencyAliasPlugin = createLocalDependencyAliasPlugin([...BUNDLED_DEPENDENCIES]);
 const NODE_BUILTIN_SPECIFIERS = new Set(builtinModules.flatMap((specifier) => [specifier, `node:${specifier}`]));
 
-export async function bundleOutput({
-  sourcePath,
-  targetPath,
-  runtimeKind,
-  minify,
-  bundler,
-}: {
+interface BundleOptions {
   sourcePath: string;
   targetPath: string;
   runtimeKind: 'node' | 'bun';
   minify: boolean;
   bundler: 'rolldown' | 'bun';
-}): Promise<string> {
-  if (bundler === 'bun') {
-    return await bundleWithBun({ sourcePath, targetPath, runtimeKind, minify });
-  }
-  return await bundleWithRolldown({ sourcePath, targetPath, runtimeKind, minify });
 }
 
-async function bundleWithRolldown({
-  sourcePath,
-  targetPath,
-  runtimeKind,
-  minify,
-}: {
-  sourcePath: string;
-  targetPath: string;
-  runtimeKind: 'node' | 'bun';
-  minify: boolean;
-}): Promise<string> {
+export function bundleOutput(options: BundleOptions): Promise<string> {
+  return options.bundler === 'bun' ? bundleWithBun(options) : bundleWithRolldown(options);
+}
+
+async function bundleWithRolldown({ sourcePath, targetPath, runtimeKind, minify }: BundleOptions): Promise<string> {
   let rolldownImpl: (typeof import('rolldown'))['rolldown'];
   try {
     ({ rolldown: rolldownImpl } = await import('rolldown'));
@@ -70,7 +55,7 @@ async function bundleWithRolldown({
     treeshake: false,
     plugins,
     onLog(level, log, handler) {
-      if (typeof (log as { code?: string }).code === 'string' && (log as { code?: string }).code === 'EVAL') {
+      if (log.code === 'EVAL') {
         return;
       }
       if (isExpectedNodeBuiltinWarning(log)) {
@@ -119,17 +104,7 @@ function outputFormatForTarget(targetPath: string, runtimeKind: 'node' | 'bun'):
   return runtimeKind === 'bun' ? 'esm' : 'cjs';
 }
 
-async function bundleWithBun({
-  sourcePath,
-  targetPath,
-  runtimeKind,
-  minify,
-}: {
-  sourcePath: string;
-  targetPath: string;
-  runtimeKind: 'node' | 'bun';
-  minify: boolean;
-}): Promise<string> {
+async function bundleWithBun({ sourcePath, targetPath, runtimeKind, minify }: BundleOptions): Promise<string> {
   const bunBin = await verifyBunAvailable();
   const absTarget = path.resolve(targetPath);
   await fs.mkdir(path.dirname(absTarget), { recursive: true });
@@ -137,24 +112,13 @@ async function bundleWithBun({
   await fs.mkdir(tmpRoot, { recursive: true });
   const stagingDir = await fs.mkdtemp(path.join(tmpRoot, 'bundle-'));
   const stagingEntry = path.join(stagingDir, path.basename(sourcePath));
-  // Copy the template into the package tree so Bun sees our node_modules deps even when the
-  // CLI runs from an empty working directory.
-  await safeCopyFile(sourcePath, stagingEntry);
-  await ensureBundlerDeps(stagingDir);
   try {
-    const args = ['build', stagingEntry, '--outfile', absTarget, '--target', runtimeKind === 'bun' ? 'bun' : 'node'];
-    if (minify) {
-      args.push('--minify');
-    }
-    await new Promise<void>((resolve, reject) => {
-      execFile(bunBin, args, { cwd: stagingDir, env: process.env, windowsHide: true }, (error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+    // Stage under the package so Bun can resolve dependencies from an empty working directory.
+    await safeCopyFile(sourcePath, stagingEntry);
+    await ensureBundlerDeps(stagingDir);
+    const args = ['build', stagingEntry, '--outfile', absTarget, '--target', runtimeKind];
+    if (minify) args.push('--minify');
+    await execFileAsync(bunBin, args, { cwd: stagingDir, windowsHide: true });
   } finally {
     await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -164,21 +128,7 @@ async function bundleWithBun({
 
 export async function compileBundleWithBun(bundlePath: string, outputPath: string): Promise<void> {
   const bunBin = await verifyBunAvailable();
-  await new Promise<void>((resolve, reject) => {
-    execFile(
-      bunBin,
-      ['build', bundlePath, '--compile', '--outfile', outputPath],
-      { cwd: process.cwd(), env: process.env, windowsHide: true },
-      (error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      }
-    );
-  });
-
+  await execFileAsync(bunBin, ['build', bundlePath, '--compile', '--outfile', outputPath], { windowsHide: true });
   await markExecutable(outputPath);
 }
 
@@ -224,15 +174,11 @@ export function resolveBundleTarget({
   throw new CliUsageError('--compile requires an explicit bundle target.');
 }
 
-export function computeCompileTarget(
-  compileOption: boolean | string | undefined,
-  _bundlePath: string,
-  serverName: string
-): string {
+export function computeCompileTarget(compileOption: boolean | string | undefined, serverName: string): string {
   if (typeof compileOption === 'string') {
     return compileOption;
   }
-  const baseName = sanitizeFileName(serverName) || 'mcporter-cli';
+  const baseName = toAsciiSlug(serverName) || 'mcporter-cli';
   return resolveUniquePath(process.cwd(), baseName);
 }
 
@@ -388,10 +334,7 @@ async function linkOrCopyDependency(sourceDir: string, targetDir: string): Promi
     await fs.symlink(sourceDir, targetDir, 'dir');
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'EEXIST') {
-      return;
-    }
-    if (code === 'ENOENT') {
+    if (code === 'EEXIST' || code === 'ENOENT') {
       return;
     }
     if (code === 'EPERM' || code === 'EACCES') {
@@ -400,10 +343,6 @@ async function linkOrCopyDependency(sourceDir: string, targetDir: string): Promi
     }
     throw error;
   }
-}
-
-function sanitizeFileName(input: string): string {
-  return toAsciiSlug(input);
 }
 
 function resolveUniquePath(directory: string, baseName: string): string {
@@ -431,5 +370,4 @@ export const artifactsTestHooks = {
   resolveDependencyDirectory,
   resolveLocalDependency,
   resolveUniquePath,
-  sanitizeFileName,
 };

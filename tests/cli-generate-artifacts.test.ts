@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { toAsciiSlug } from '../src/cli/ascii-slug.js';
 import { MCPORTER_VERSION } from '../src/version.js';
 import {
   artifactsTestHooks,
@@ -368,9 +369,9 @@ describe('artifact implementation behavior', () => {
   it('sanitizes generated names and resolves collisions', async () => {
     const tempDir = await fsPromises.mkdtemp(TMP_PREFIX);
     try {
-      expect(artifactsTestHooks.sanitizeFileName('  My Fancy CLI!!  ')).toBe('my-fancy-cli');
-      expect(artifactsTestHooks.sanitizeFileName('!!!')).toBe('');
-      expect(artifactsTestHooks.sanitizeFileName(`alpha${'-'.repeat(100_000)}beta`)).toBe('alpha-beta');
+      expect(toAsciiSlug('  My Fancy CLI!!  ')).toBe('my-fancy-cli');
+      expect(toAsciiSlug('!!!')).toBe('');
+      expect(toAsciiSlug(`alpha${'-'.repeat(100_000)}beta`)).toBe('alpha-beta');
       await fsPromises.writeFile(path.join(tempDir, 'tool'), '', 'utf8');
       await fsPromises.writeFile(path.join(tempDir, 'tool-1'), '', 'utf8');
       expect(artifactsTestHooks.resolveUniquePath(tempDir, 'tool')).toBe(path.join(tempDir, 'tool-2'));
@@ -451,12 +452,12 @@ describe('computeCompileTarget', () => {
     const originalCwd = process.cwd();
     process.chdir(tempDir);
     try {
-      const first = computeCompileTarget(true, path.join(tempDir, 'bundle.js'), 'Chrome DevTools CLI');
+      const first = computeCompileTarget(true, 'Chrome DevTools CLI');
       const normalizedTemp = fs.realpathSync(tempDir);
       const normalizedFirst = fs.realpathSync(path.dirname(first));
       expect(normalizedFirst.startsWith(normalizedTemp)).toBe(true);
       fs.writeFileSync(first, '');
-      const second = computeCompileTarget(true, path.join(tempDir, 'bundle.js'), 'Chrome DevTools CLI');
+      const second = computeCompileTarget(true, 'Chrome DevTools CLI');
       expect(second).not.toBe(first);
       expect(second).toContain('chrome-devtools-cli-1');
     } finally {
@@ -466,11 +467,11 @@ describe('computeCompileTarget', () => {
   });
 
   it('honors an explicit compile target', () => {
-    expect(computeCompileTarget('dist/custom-cli', '/tmp/bundle.js', 'ignored')).toBe('dist/custom-cli');
+    expect(computeCompileTarget('dist/custom-cli', 'ignored')).toBe('dist/custom-cli');
   });
 
   it('uses the generic CLI name when the server name has no filename characters', () => {
-    expect(path.basename(computeCompileTarget(true, '/tmp/bundle.js', '!!!'))).toMatch(/^mcporter-cli(?:-\d+)?$/);
+    expect(path.basename(computeCompileTarget(true, '!!!'))).toMatch(/^mcporter-cli(?:-\d+)?$/);
   });
 });
 

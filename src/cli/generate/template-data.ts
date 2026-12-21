@@ -1,14 +1,11 @@
 import type { CliArtifactMetadata, SerializedServerDefinition } from '../../cli-metadata.js';
+import type { GenerateFlags } from './flags.js';
 import type { GenerateCliOptions } from '../../generate-cli.js';
 import { validateToolSelection } from './tool-selection.js';
 import { CliUsageError } from '../errors.js';
 
-export type InspectableInvocation = CliArtifactMetadata['invocation'] & {
-  serverRef?: string;
-};
-
 export function buildGenerateCliCommand(
-  invocation: InspectableInvocation,
+  invocation: CliArtifactMetadata['invocation'],
   definition: SerializedServerDefinition,
   globalFlags: Record<string, string | undefined> = {}
 ): string {
@@ -61,26 +58,14 @@ export function buildGenerateCliCommand(
 }
 
 export function resolveGenerateRequestFromArtifact(
-  parsed: {
-    from?: string;
-    server?: string;
-    output?: string;
-    runtime?: GenerateCliOptions['runtime'];
-    bundler?: GenerateCliOptions['bundler'];
-    bundle?: GenerateCliOptions['bundle'];
-    timeout?: number;
-    compile?: GenerateCliOptions['compile'];
-    minify?: boolean;
-    includeTools?: string[];
-    excludeTools?: string[];
-  },
+  parsed: Partial<GenerateFlags>,
   metadata: CliArtifactMetadata,
   globalFlags: Record<string, string | undefined>
 ): GenerateCliOptions {
   if (!parsed.from) {
     throw new CliUsageError('Missing --from artifact path.');
   }
-  const invocation = { ...metadata.invocation };
+  const { invocation } = metadata;
   const serverRef =
     parsed.server ?? invocation.serverRef ?? metadata.server.name ?? JSON.stringify(metadata.server.definition);
   if (!serverRef) {
@@ -89,9 +74,7 @@ export function resolveGenerateRequestFromArtifact(
 
   const includeTools = parsed.includeTools ?? invocation.includeTools;
   const excludeTools = parsed.excludeTools ?? invocation.excludeTools;
-  validateToolSelection(includeTools, excludeTools, {
-    mutuallyExclusiveMessage: 'Cannot combine --include-tools and --exclude-tools.',
-  });
+  validateToolSelection(includeTools, excludeTools, 'Cannot combine --include-tools and --exclude-tools.');
 
   return {
     serverRef,
