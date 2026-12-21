@@ -10,7 +10,7 @@ import type { Logger } from '../logging.js';
 import { type OAuthAuthorizationResponse, OAuthRedirectUriMismatchError, type OAuthSession } from '../oauth.js';
 import { isUnauthorizedError } from '../runtime-oauth-support.js';
 
-export const DEFAULT_OAUTH_CODE_TIMEOUT_MS = 300_000;
+const DEFAULT_OAUTH_CODE_TIMEOUT_MS = 300_000;
 const OAUTH_FLOW_ERROR = Symbol('oauth-flow-error');
 const POST_AUTH_CONNECT_ERROR = Symbol('post-auth-connect-error');
 const MAX_OAUTH_ERROR_DETAIL_LENGTH = 1_200;
@@ -148,7 +148,8 @@ export async function connectWithAuth(
 
   while (true) {
     try {
-      await attemptTransportConnect(client, state, options.signal);
+      if (options.signal) await client.connect(state.activeTransport, { signal: options.signal });
+      else await client.connect(state.activeTransport);
       if (session && !state.hasCompletedAuthFlow && options.serverUrl) {
         await completeProactiveAuthorization(state.activeTransport, session, logger, {
           serverName,
@@ -173,7 +174,7 @@ export async function connectWithAuth(
         continue;
       }
       const unauthorized = isUnauthorizedError(error);
-      if (!shouldRetryAuthorization(state, unauthorized, session)) {
+      if (!session || !unauthorized) {
         await closeReplacementTransport(transport, state.activeTransport);
         throw state.hasCompletedAuthFlow && !unauthorized ? markPostAuthConnectError(error) : error;
       }
@@ -204,30 +205,6 @@ export async function connectWithAuth(
       }
     }
   }
-}
-
-async function attemptTransportConnect(
-  client: Client,
-  state: OAuthConnectState,
-  signal?: AbortSignal
-): Promise<OAuthCapableTransport> {
-  if (signal) {
-    await client.connect(state.activeTransport, { signal });
-  } else {
-    await client.connect(state.activeTransport);
-  }
-  return state.activeTransport;
-}
-
-function shouldRetryAuthorization(
-  _state: OAuthConnectState,
-  unauthorized: boolean,
-  session: OAuthSession | undefined
-): session is OAuthSession {
-  if (!session || !unauthorized) {
-    return false;
-  }
-  return true;
 }
 
 async function closeReplacementTransport(
@@ -263,7 +240,7 @@ async function completeAuthorizationChallenge(
     session,
     logger,
     options.serverName,
-    options.oauthTimeoutMs ?? DEFAULT_OAUTH_CODE_TIMEOUT_MS
+    options.oauthTimeoutMs
   );
   if (typeof transport.finishAuth !== 'function') {
     logger.warn('Transport does not support finishAuth; cannot complete OAuth flow automatically.');
@@ -273,9 +250,7 @@ async function completeAuthorizationChallenge(
   if (!options.recreateTransport) {
     return transport;
   }
-  const nextTransport = await options.recreateTransport(transport);
-  await transport.close().catch(() => {});
-  return nextTransport;
+  return recreateOAuthTransport(transport, options.recreateTransport);
 }
 
 async function completeProactiveAuthorization(
@@ -324,7 +299,7 @@ async function completeProactiveAuthorization(
       session,
       logger,
       options.serverName,
-      options.oauthTimeoutMs ?? DEFAULT_OAUTH_CODE_TIMEOUT_MS
+      options.oauthTimeoutMs
     );
     await finishAuthorization(transport, response, options.serverName);
     await session.close().catch(() => {});
@@ -333,38 +308,10 @@ async function completeProactiveAuthorization(
   }
 }
 
-// Race the pending OAuth browser handshake so the runtime can't sit on an unresolved promise forever.
-export function waitForAuthorizationCodeWithTimeout(
-  session: OAuthSession,
-  logger: Logger,
-  serverName?: string,
-  timeoutMs = DEFAULT_OAUTH_CODE_TIMEOUT_MS
-): Promise<string> {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    return session.waitForAuthorizationCode();
-  }
-  const displayName = serverName ?? 'unknown';
-  return new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      const error = new OAuthTimeoutError(displayName, timeoutMs);
-      logger.warn(error.message);
-      reject(error);
-    }, timeoutMs);
-    session.waitForAuthorizationCode().then(
-      (code) => {
-        clearTimeout(timer);
-        resolve(code);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
-}
+type AuthorizationWaiter = Pick<OAuthSession, 'waitForAuthorizationCode' | 'waitForAuthorizationResponse'>;
 
 export function waitForAuthorizationResponseWithTimeout(
-  session: OAuthSession,
+  session: AuthorizationWaiter,
   logger: Logger,
   serverName?: string,
   timeoutMs = DEFAULT_OAUTH_CODE_TIMEOUT_MS
@@ -392,7 +339,7 @@ export function waitForAuthorizationResponseWithTimeout(
   });
 }
 
-async function readAuthorizationResponse(session: OAuthSession): Promise<OAuthAuthorizationResponse> {
+async function readAuthorizationResponse(session: AuthorizationWaiter): Promise<OAuthAuthorizationResponse> {
   if (session.waitForAuthorizationResponse) return session.waitForAuthorizationResponse();
   return { code: await session.waitForAuthorizationCode() };
 }
@@ -427,7 +374,6 @@ export function parseOAuthTimeout(raw: string | undefined): number {
 }
 
 export function resolveOAuthTimeoutFromEnv(): number {
-  return parseOAuthTimeout(
-    runtimeEnvironment().MCPORTER_OAUTH_TIMEOUT_MS ?? runtimeEnvironment().MCPORTER_OAUTH_TIMEOUT
-  );
+  const env = runtimeEnvironment();
+  return parseOAuthTimeout(env.MCPORTER_OAUTH_TIMEOUT_MS ?? env.MCPORTER_OAUTH_TIMEOUT);
 }
