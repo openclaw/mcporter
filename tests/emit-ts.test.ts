@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
-import { __test as emitTsTestInternals, handleEmitTs } from '../src/cli/emit-ts-command.js';
+import { buildDocEntries, handleEmitTs } from '../src/cli/emit-ts-command.js';
 import { renderClientModule, renderTypesModule } from '../src/cli/emit-ts-templates.js';
 import { buildToolMetadata, buildToolMetadataList } from '../src/cli/generate/tools.js';
 import type { ServerDefinition } from '../src/config.js';
@@ -157,7 +157,7 @@ function renderTypesForTitle(title: string): string {
     name: 'search',
     outputSchema: { title },
   };
-  const docs = emitTsTestInternals.buildDocEntries('integration', [buildToolMetadata(titledTool)], true);
+  const docs = buildDocEntries('integration', [buildToolMetadata(titledTool)], true);
   return renderTypesModule({
     interfaceName: 'IntegrationTools',
     docs,
@@ -173,7 +173,7 @@ describe('emit-ts templates', () => {
       names.map((name) => ({ name, inputSchema: { type: 'object', properties: {}, required: [] } })),
       { onCollision: 'skip' }
     );
-    const docs = emitTsTestInternals.buildDocEntries('integration', tools, false);
+    const docs = buildDocEntries('integration', tools, false);
     expect(new Set(docs.map((entry) => entry.toolName))).toEqual(new Set(names));
     const input = { interfaceName: 'IntegrationTools', docs, metadata: testMetadata };
     const types = renderTypesModule({ ...input, signatureStyle: 'positional' });
@@ -187,7 +187,7 @@ describe('emit-ts templates', () => {
   });
 
   it('renders type declarations with CallResult returns', () => {
-    const docs = emitTsTestInternals.buildDocEntries('integration', [buildToolMetadata(listCommentsTool)], false);
+    const docs = buildDocEntries('integration', [buildToolMetadata(listCommentsTool)], false);
     const source = renderTypesModule({
       interfaceName: 'IntegrationTools',
       docs,
@@ -200,7 +200,7 @@ describe('emit-ts templates', () => {
   });
 
   it('quotes generated TypeScript members for tool names that are not identifiers', () => {
-    const docs = emitTsTestInternals.buildDocEntries('integration', [buildToolMetadata(dashedTool)], true);
+    const docs = buildDocEntries('integration', [buildToolMetadata(dashedTool)], true);
     const types = renderTypesModule({
       interfaceName: 'IntegrationTools',
       docs,
@@ -268,7 +268,7 @@ describe('emit-ts templates', () => {
         required: ['when'],
       },
     };
-    const docs = emitTsTestInternals.buildDocEntries('integration', [buildToolMetadata(tool)], true);
+    const docs = buildDocEntries('integration', [buildToolMetadata(tool)], true);
     const input = { interfaceName: 'IntegrationTools', docs, metadata: testMetadata };
     const sources = [
       renderClientModule(input),
@@ -282,7 +282,7 @@ describe('emit-ts templates', () => {
   });
 
   it('renders client module that wraps proxy calls', () => {
-    const docs = emitTsTestInternals.buildDocEntries('integration', [buildToolMetadata(listCommentsTool)], true);
+    const docs = buildDocEntries('integration', [buildToolMetadata(listCommentsTool)], true);
     const source = renderClientModule({ interfaceName: 'IntegrationTools', docs, metadata: testMetadata });
     expect(source).toContain('createIntegrationClient');
     expect(source).toContain('export interface IntegrationTools');
@@ -589,7 +589,7 @@ describe('emit-ts object arguments', () => {
       ],
       { onCollision: 'skip' }
     );
-    const docs = emitTsTestInternals.buildDocEntries('chrome', tools, false);
+    const docs = buildDocEntries('chrome', tools, false);
     const clientSource = renderClientModule({
       interfaceName: 'ChromeTools',
       docs,
@@ -1071,7 +1071,7 @@ describe('emitted client member collisions', () => {
       name: toolName,
       inputSchema: { type: 'object', properties: { value: { type: 'string', default: 'default' } } },
     };
-    const docs = emitTsTestInternals.buildDocEntries('integration', [buildToolMetadata(tool)], true);
+    const docs = buildDocEntries('integration', [buildToolMetadata(tool)], true);
     const source = renderClientModule({ interfaceName: 'IntegrationTools', docs, metadata: testMetadata });
     const runtime = createRuntimeStub([tool]);
     const callTool = vi.spyOn(runtime, 'callTool').mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });

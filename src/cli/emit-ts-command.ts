@@ -8,21 +8,15 @@ import { readPackageMetadata } from './generate/template.js';
 import type { ToolMetadata } from './generate/tools.js';
 import { extractHttpServerTarget } from './http-utils.js';
 import { buildToolDoc } from './list-detail-helpers.js';
-import { consumeOutputFormat } from './output-format.js';
+import { consumeTextOrJson } from './output-format.js';
 import { findServerByHttpUrl } from './server-lookup.js';
 import { loadToolMetadata } from './tool-cache.js';
 import { CliUsageError } from './errors.js';
 
-interface EmitTsFlags {
-  server?: string;
-  outPath?: string;
+interface ParsedEmitTsOptions {
   mode: 'types' | 'client';
   includeOptional: boolean;
-  typesOutPath?: string;
   format: 'text' | 'json';
-}
-
-interface ParsedEmitTsOptions extends Required<Omit<EmitTsFlags, 'server' | 'outPath' | 'typesOutPath'>> {
   server: string;
   outPath: string;
   typesOutPath?: string;
@@ -112,83 +106,49 @@ export function printEmitTsHelp(): void {
   );
 }
 
-function parseEmitTsArgs(args: string[]): ParsedEmitTsOptions {
-  const flags: EmitTsFlags = {
-    mode: 'types',
-    includeOptional: false,
-    format: 'text',
-  };
-  const common = extractGeneratorFlags(args, { allowIncludeOptional: true });
-  if (common.includeOptional) {
-    flags.includeOptional = true;
-  }
-  flags.format = consumeOutputFormat(args, {
-    defaultFormat: 'text',
-    allowed: ['text', 'json'],
-    enableRawShortcut: false,
-    jsonShortcutFlag: '--json',
-  }) as EmitTsFlags['format'];
-  let index = 0;
-  while (index < args.length) {
+export function parseEmitTsArgs(args: string[]): ParsedEmitTsOptions {
+  const { includeOptional = false } = extractGeneratorFlags(args, { allowIncludeOptional: true });
+  const format = consumeTextOrJson(args);
+  let mode: ParsedEmitTsOptions['mode'] = 'types';
+  let outPath: string | undefined;
+  let typesOutPath: string | undefined;
+  for (let index = 0; index < args.length;) {
     const token = args[index];
-    if (!token) {
-      index += 1;
+    const value = args[index + 1];
+    if (token === '--out' || token === '--types-out') {
+      if (!value) throw new CliUsageError(`Flag '${token}' requires a path.`);
+      if (token === '--out') outPath = value;
+      else typesOutPath = value;
+    } else if (token === '--mode') {
+      if (value !== 'types' && value !== 'client') throw new CliUsageError("--mode must be 'types' or 'client'.");
+      mode = value;
+    } else {
+      if (token?.startsWith('--')) throw new CliUsageError(`Unknown flag '${token}' for emit-ts.`);
+      index++;
       continue;
     }
-    if (token === '--out') {
-      const value = args[index + 1];
-      if (!value) {
-        throw new CliUsageError("Flag '--out' requires a path.");
-      }
-      flags.outPath = value;
-      args.splice(index, 2);
-      continue;
-    }
-    if (token === '--types-out') {
-      const value = args[index + 1];
-      if (!value) {
-        throw new CliUsageError("Flag '--types-out' requires a path.");
-      }
-      flags.typesOutPath = value;
-      args.splice(index, 2);
-      continue;
-    }
-    if (token === '--mode') {
-      const value = args[index + 1];
-      if (value !== 'types' && value !== 'client') {
-        throw new CliUsageError("--mode must be 'types' or 'client'.");
-      }
-      flags.mode = value;
-      args.splice(index, 2);
-      continue;
-    }
-    if (token.startsWith('--')) {
-      throw new CliUsageError(`Unknown flag '${token}' for emit-ts.`);
-    }
-    index += 1;
+    args.splice(index, 2);
   }
-
   const server = args.shift();
   if (!server) {
     throw new CliUsageError('Usage: mcporter emit-ts <server> --out <file> [--mode types|client]');
   }
-  const outPath = flags.outPath;
   if (!outPath) {
     throw new CliUsageError("Flag '--out' is required for emit-ts.");
   }
-  if (flags.mode === 'client' && !outPath.endsWith('.ts')) {
+  if (mode === 'client' && !outPath.endsWith('.ts')) {
     throw new CliUsageError('--out should point to a .ts file when --mode client is used.');
   }
-  if (flags.mode === 'types' && !outPath.endsWith('.ts') && !outPath.endsWith('.d.ts')) {
+  if (mode === 'types' && !outPath.endsWith('.ts')) {
     throw new CliUsageError('--out should be a .ts or .d.ts file for --mode types.');
   }
   return {
     server,
     outPath: path.resolve(outPath),
-    mode: flags.mode,
-    includeOptional: flags.includeOptional,
-    typesOutPath: flags.typesOutPath ? path.resolve(flags.typesOutPath) : undefined,
-    format: flags.format,
+    mode,
+    includeOptional,
+    typesOutPath: typesOutPath ? path.resolve(typesOutPath) : undefined,
+    format,
   };
 }
 
@@ -215,7 +175,7 @@ function resolveHttpServerName(runtime: Runtime, selector: string): string | und
   return findServerByHttpUrl(runtime.getDefinitions(), target);
 }
 
-function buildDocEntries(
+export function buildDocEntries(
   serverName: string,
   metadataEntries: ToolMetadata[],
   includeOptional: boolean
@@ -233,14 +193,13 @@ function buildDocEntries(
     });
     return {
       toolName: entry.tool.name,
-      methodName: entry.methodName,
       inputSchema: entry.tool.inputSchema,
       doc,
     };
   });
 }
 
-function buildInterfaceName(serverName: string): string {
+export function buildInterfaceName(serverName: string): string {
   const cleaned = serverName
     .split(/[^A-Za-z0-9]+/)
     .filter(Boolean)
@@ -251,7 +210,7 @@ function buildInterfaceName(serverName: string): string {
   return `${identifier}Tools`;
 }
 
-function deriveTypesOutPath(tsPath: string): string {
+export function deriveTypesOutPath(tsPath: string): string {
   const dir = path.dirname(tsPath);
   const base = path.basename(tsPath, path.extname(tsPath));
   return path.join(dir, `${base}.d.ts`);
@@ -261,10 +220,3 @@ async function writeFile(targetPath: string, contents: string): Promise<void> {
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
   await fs.writeFile(targetPath, `${contents}\n`, 'utf8');
 }
-
-export const __test = {
-  parseEmitTsArgs,
-  buildInterfaceName,
-  deriveTypesOutPath,
-  buildDocEntries,
-};

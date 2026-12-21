@@ -79,7 +79,7 @@ export function formatCallExpressionExample(
   toolName: string,
   options: GeneratedOption[],
   extra?: { callSelector?: string; wrapExpression?: boolean }
-): string | undefined {
+): string {
   const assignments = options
     .map((option) => ({ option, literal: pickExampleLiteral(option) }))
     .filter(({ option, literal }) => option.required || literal !== undefined)
@@ -89,9 +89,8 @@ export function formatCallExpressionExample(
     });
 
   const args = assignments.join(', ');
-  const callSuffix = assignments.length > 0 ? `(${args})` : '()';
   const selector = extra?.callSelector ?? serverName;
-  const expression = `${selector}.${toolName}${callSuffix}`;
+  const expression = `${selector}.${toolName}(${args})`;
   const rendered = extra?.wrapExpression ? quoteShellExpression(expression) : expression;
   return `mcporter call ${rendered}`;
 }
@@ -138,11 +137,9 @@ function formatInlineParameter(option: GeneratedOption, colorize: boolean): stri
   return `${option.property}${optionalSuffix}: ${typeAnnotation}`;
 }
 
-const PROPERTY_NAME_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
-// Renders the options as one object type literal for emitted TypeScript, e.g.
-// `{ pageId: string; uid?: number }`. Wire names are kept verbatim: a reserved word such as
-// `function` is a valid object-type property, and anything that is not an identifier is quoted.
+// Quote non-identifiers in object types and keep __proto__ as a data property.
 export function formatParameterObjectType(options: GeneratedOption[]): string | undefined {
   if (options.length === 0) {
     return undefined;
@@ -156,7 +153,7 @@ export function formatParameterObjectType(options: GeneratedOption[]): string | 
 
 function formatPropertyKey(property: string): string {
   if (property === '__proto__') return '["__proto__"]';
-  return PROPERTY_NAME_PATTERN.test(property) ? property : JSON.stringify(property);
+  return IDENTIFIER_PATTERN.test(property) ? property : JSON.stringify(property);
 }
 
 function quoteShellExpression(expression: string): string {
@@ -174,14 +171,7 @@ function inferReturnTypeName(schema: unknown): string | undefined {
   return inferSchemaDisplayType(schema as Record<string, unknown>);
 }
 
-const TYPE_NAME_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-// A keyword is never a type reference: most of them fail to parse in a type position
-// (`Promise<class>`, `Promise<keyof>`), and the ones TypeScript reads as keyword types
-// (`Promise<void>`, `Promise<string>`) no longer describe what the title said. Both spellings
-// have to be folded like any other non-identifier. The set is measured against the parser rather
-// than assumed: `tests/emit-ts.test.ts` renders a title for every TypeScript keyword and asserts
-// the emitted module still parses.
+// A schema title used in emitted TypeScript must not resolve to a language keyword.
 const RESERVED_TYPE_NAMES = new Set([
   'any',
   'await',
@@ -237,10 +227,8 @@ const RESERVED_TYPE_NAMES = new Set([
   'yield',
 ]);
 
-// A schema title is prose, but this value is emitted as a TypeScript type name by `emit-ts`,
-// so anything that is not already an identifier has to be folded into one.
 function toTypeName(title: string): string | undefined {
-  if (TYPE_NAME_PATTERN.test(title) && !RESERVED_TYPE_NAMES.has(title)) {
+  if (IDENTIFIER_PATTERN.test(title) && !RESERVED_TYPE_NAMES.has(title)) {
     return title;
   }
   const joined = title
@@ -248,7 +236,7 @@ function toTypeName(title: string): string | undefined {
     .filter(Boolean)
     .map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`)
     .join('');
-  return TYPE_NAME_PATTERN.test(joined) ? joined : undefined;
+  return IDENTIFIER_PATTERN.test(joined) ? joined : undefined;
 }
 
 function inferSchemaDisplayType(descriptor: Record<string, unknown>): string {
@@ -261,10 +249,7 @@ function inferSchemaDisplayType(descriptor: Record<string, unknown>): string {
   if (!type && typeof descriptor.properties === 'object') {
     return 'object';
   }
-  if (!type && descriptor.items && typeof descriptor.items === 'object') {
-    return `${inferSchemaDisplayType(descriptor.items as Record<string, unknown>)}[]`;
-  }
-  if (type === 'array' && descriptor.items && typeof descriptor.items === 'object') {
+  if ((!type || type === 'array') && descriptor.items && typeof descriptor.items === 'object') {
     return `${inferSchemaDisplayType(descriptor.items as Record<string, unknown>)}[]`;
   }
   if (!type && Array.isArray(descriptor.enum)) {
@@ -280,31 +265,11 @@ function formatTypeAnnotation(option: GeneratedOption, colorize: boolean): strin
   let baseType: string;
   if (option.enumValues && option.enumValues.length > 0) {
     const union = option.enumValues.map((value) => JSON.stringify(value)).join(' | ');
-    // Enum members can come from an array's items, so keep the array shape instead of
-    // rendering the union alone.
-    baseType = option.type === 'array' ? formatEnumArrayType(union, option.enumValues.length) : union;
+    baseType = option.type === 'array' ? `${option.enumValues.length > 1 ? `(${union})` : union}[]` : union;
   } else {
-    switch (option.type) {
-      case 'number':
-        baseType = 'number';
-        break;
-      case 'boolean':
-        baseType = 'boolean';
-        break;
-      case 'array':
-        baseType = `${formatArrayItemType(option.arrayItemType)}[]`;
-        break;
-      case 'object':
-        baseType = 'Record<string, unknown>';
-        break;
-      case 'string':
-        baseType = 'string';
-        break;
-      default:
-        baseType = 'unknown';
-        break;
-    }
+    baseType = option.type === 'array' ? `${scalarType(option.arrayItemType)}[]` : scalarType(option.type);
   }
+
   const tint = colorize ? dimText : (value: string): string => value;
   const base = tint(baseType);
   if (option.formatHint && option.type === 'string' && (!option.enumValues || option.enumValues.length === 0)) {
@@ -322,21 +287,7 @@ function formatTypeAnnotation(option: GeneratedOption, colorize: boolean): strin
   return base;
 }
 
-function formatEnumArrayType(union: string, memberCount: number): string {
-  return memberCount > 1 ? `(${union})[]` : `${union}[]`;
-}
-
-function formatArrayItemType(type: GeneratedOption['arrayItemType']): string {
-  switch (type) {
-    case 'string':
-      return 'string';
-    case 'number':
-      return 'number';
-    case 'boolean':
-      return 'boolean';
-    case 'object':
-      return 'Record<string, unknown>';
-    default:
-      return 'unknown';
-  }
+function scalarType(type: GeneratedOption['arrayItemType']): string {
+  if (type === 'object') return 'Record<string, unknown>';
+  return type ?? 'unknown';
 }

@@ -44,10 +44,10 @@ export function printSingleServerHeader(
   } else {
     console.log(prefix);
   }
-  if (options?.instructions) {
-    for (const line of formatInstructionLines(options.instructions)) {
-      console.log(`  ${extraDimText(line)}`);
-    }
+  const instructions = options?.instructions?.replace(/\s+/g, ' ').trim();
+  if (instructions) {
+    const clipped = instructions.length > 500 ? `${instructions.slice(0, 499)}…` : instructions;
+    console.log(`  ${extraDimText(`Instructions: ${clipped}`)}`);
   }
   const summaryParts: string[] = [];
   summaryParts.push(
@@ -63,23 +63,9 @@ export function printSingleServerHeader(
     summaryParts.push(sourcePath);
   }
   const summaryLine = `  ${summaryParts.join(extraDimText(' · '))}`;
-  if (options?.printSummaryNow === false) {
-    console.log('');
-  } else {
-    console.log(summaryLine);
-    console.log('');
-  }
+  if (options?.printSummaryNow !== false) console.log(summaryLine);
+  console.log('');
   return summaryLine;
-}
-
-function formatInstructionLines(instructions: string): string[] {
-  const normalized = instructions.replace(/\s+/g, ' ').trim();
-  if (!normalized) {
-    return [];
-  }
-  const maxLength = 500;
-  const clipped = normalized.length > maxLength ? `${normalized.slice(0, maxLength - 1)}…` : normalized;
-  return [`Instructions: ${clipped}`];
 }
 
 export function printToolDetail(
@@ -144,48 +130,45 @@ export function createEmptyStatusCounts(): Record<StatusCategory, number> {
 export function summarizeStatusCounts(entries: ListJsonServerEntry[]): Record<StatusCategory, number> {
   const counts = createEmptyStatusCounts();
   entries.forEach((entry) => {
-    counts[entry.status] = (counts[entry.status] ?? 0) + 1;
+    counts[entry.status]++;
   });
   return counts;
 }
 
 export function buildJsonListEntry(
   result: ListSummaryResult,
-  timeoutSeconds: number,
   options: { includeSchemas: boolean; includeSources?: boolean; includeConnectionInfo?: boolean }
 ): ListJsonServerEntry {
-  if (result.status === 'ok') {
+  const { server, durationMs } = result;
+  const advice =
+    result.status === 'error' ? classifyListError(result.error, server.name, buildAuthCommandHint(server)) : undefined;
+  const common: ListJsonServerEntry = {
+    name: server.name,
+    status: advice?.category ?? 'ok',
+    durationMs,
+    description: server.description,
+    transport: formatTransportSummary(server),
+    source: server.source,
+    sources: options.includeSources ? server.sources : undefined,
+  };
+  if (result.status === 'error') {
     return {
-      name: result.server.name,
-      status: 'ok',
-      durationMs: result.durationMs,
-      description: result.server.description,
-      transport: formatTransportSummary(result.server as ServerDefinition),
-      source: result.server.source,
-      sources: options.includeSources ? result.server.sources : undefined,
-      protocolVersion: options.includeConnectionInfo ? result.connectionInfo?.protocolVersion : undefined,
-      era: options.includeConnectionInfo ? result.connectionInfo?.era : undefined,
-      tools: result.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: options.includeSchemas ? tool.inputSchema : undefined,
-        outputSchema: options.includeSchemas ? tool.outputSchema : undefined,
-      })),
+      ...common,
+      issue: serializeConnectionIssue(advice?.issue),
+      authCommand: advice?.authCommand,
+      error: formatErrorMessage(result.error),
     };
   }
-  const authCommand = buildAuthCommandHint(result.server as ServerDefinition);
-  const advice = classifyListError(result.error, result.server.name, timeoutSeconds, { authCommand });
   return {
-    name: result.server.name,
-    status: advice.category,
-    durationMs: result.durationMs,
-    description: result.server.description,
-    transport: formatTransportSummary(result.server as ServerDefinition),
-    source: result.server.source,
-    sources: options.includeSources ? result.server.sources : undefined,
-    issue: serializeConnectionIssue(advice.issue),
-    authCommand: advice.authCommand,
-    error: formatErrorMessage(result.error),
+    ...common,
+    protocolVersion: options.includeConnectionInfo ? result.connectionInfo?.protocolVersion : undefined,
+    era: options.includeConnectionInfo ? result.connectionInfo?.era : undefined,
+    tools: result.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: options.includeSchemas ? tool.inputSchema : undefined,
+      outputSchema: options.includeSchemas ? tool.outputSchema : undefined,
+    })),
   };
 }
 

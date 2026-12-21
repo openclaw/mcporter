@@ -11,17 +11,7 @@ import {
 } from './list-signature.js';
 import { extraDimText } from './terminal.js';
 
-export type { FlagUsageExtra } from './list-signature.js';
-export {
-  formatCallExpressionExample,
-  formatExampleBlock,
-  formatFlagLabel,
-  formatFlagUsage,
-  formatFunctionSignature,
-  formatOptionalSummary,
-} from './list-signature.js';
-
-export interface SelectDisplayOptionsResult {
+interface SelectDisplayOptionsResult {
   displayOptions: GeneratedOption[];
   hiddenOptions: GeneratedOption[];
 }
@@ -60,32 +50,21 @@ export interface ToolOptionDoc {
 }
 
 const DEFAULT_MIN_VISIBLE_PARAMS = 5;
-export function selectDisplayOptions(
-  options: GeneratedOption[],
-  requiredOnly: boolean,
-  minVisible = DEFAULT_MIN_VISIBLE_PARAMS
-): SelectDisplayOptionsResult {
-  if (!requiredOnly || options.length <= minVisible) {
+export function selectDisplayOptions(options: GeneratedOption[], requiredOnly: boolean): SelectDisplayOptionsResult {
+  if (!requiredOnly || options.length <= DEFAULT_MIN_VISIBLE_PARAMS) {
     return { displayOptions: options, hiddenOptions: [] };
   }
-  const included = new Set<number>();
-  options.forEach((option, index) => {
-    if (option.required) {
-      included.add(index);
-    }
-  });
-  let includedCount = included.size;
-  if (includedCount < minVisible) {
-    for (let index = 0; index < options.length && includedCount < minVisible; index += 1) {
-      if (included.has(index)) {
-        continue;
-      }
-      included.add(index);
-      includedCount += 1;
+  let extraSlots = DEFAULT_MIN_VISIBLE_PARAMS - options.filter((option) => option.required).length;
+  const displayOptions: GeneratedOption[] = [];
+  const hiddenOptions: GeneratedOption[] = [];
+  for (const option of options) {
+    if (option.required || extraSlots > 0) {
+      displayOptions.push(option);
+      if (!option.required) extraSlots--;
+    } else {
+      hiddenOptions.push(option);
     }
   }
-  const displayOptions = options.filter((_option, index) => included.has(index));
-  const hiddenOptions = options.filter((_option, index) => !included.has(index));
   return { displayOptions, hiddenOptions };
 }
 
@@ -108,22 +87,24 @@ export function buildToolDoc(input: ToolDocInput): ToolDocModel {
     colorize,
     defaultReturnType,
   });
-  const tsSignature = formatFunctionSignature(toolName, displayOptions, outputSchema, {
-    colorize: false,
-    defaultReturnType,
-  });
+  const tsSignature = colorize
+    ? formatFunctionSignature(toolName, displayOptions, outputSchema, {
+        colorize: false,
+        defaultReturnType,
+      })
+    : signature;
   const flagUsage = formatFlagUsage(displayOptions, flagExtras, { colorize });
   const optionalSummary = hiddenOptions.length > 0 ? formatOptionalSummary(hiddenOptions, { colorize }) : undefined;
-  const optionDocs = options.map((option) => buildOptionDoc(option, { colorize }));
-  const callExample = formatCallExpressionExample(
-    serverName,
-    toolName,
-    displayOptions.length > 0 ? displayOptions : options,
-    { callSelector: input.callSelector, wrapExpression: input.wrapExampleExpression }
-  );
-  const examples = callExample
-    ? formatExampleBlock([callExample], { maxExamples: 1, maxLength: exampleMaxLength ?? 80 })
-    : [];
+  const optionDocs = options.map((option) => ({
+    option,
+    flagLabel: formatFlagLabel(option),
+    description: formatOptionDescription(option, colorize),
+  }));
+  const callExample = formatCallExpressionExample(serverName, toolName, displayOptions, {
+    callSelector: input.callSelector,
+    wrapExpression: input.wrapExampleExpression,
+  });
+  const examples = formatExampleBlock([callExample], { maxLength: exampleMaxLength });
   return {
     docLines,
     signature,
@@ -137,16 +118,7 @@ export function buildToolDoc(input: ToolDocInput): ToolDocModel {
   };
 }
 
-function buildOptionDoc(option: GeneratedOption, opts?: { colorize?: boolean }): ToolOptionDoc {
-  return {
-    option,
-    flagLabel: formatFlagLabel(option),
-    description: formatOptionDescription(option, opts),
-  };
-}
-
-function formatOptionDescription(option: GeneratedOption, opts?: { colorize?: boolean }): string {
-  const colorize = opts?.colorize ?? false;
+function formatOptionDescription(option: GeneratedOption, colorize: boolean): string {
   const tint = colorize ? extraDimText : (value: string): string => value;
   let description = option.description ? option.description : `Set ${option.property}.`;
   const detailParts: string[] = [];

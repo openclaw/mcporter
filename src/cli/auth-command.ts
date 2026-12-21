@@ -20,7 +20,7 @@ import {
 } from './identifier-helpers.js';
 import { buildConnectionIssueEnvelope } from './json-output.js';
 import { getActiveLogger, logInfo, logWarn } from './logger-context.js';
-import { consumeOutputFormat } from './output-format.js';
+import { consumeTextOrJson } from './output-format.js';
 import { dimText, yellowText } from './terminal.js';
 
 type BrowserSuppression = 'default' | 'no-browser';
@@ -43,12 +43,7 @@ export async function handleAuth(runtime: Runtime, args: string[], options: Auth
     args.splice(resetIndex, 1);
   }
   const ephemeralSpec: EphemeralServerSpec | undefined = extractEphemeralServerFlags(args);
-  const format = consumeOutputFormat(args, {
-    defaultFormat: 'text',
-    allowed: ['text', 'json'],
-    enableRawShortcut: false,
-    jsonShortcutFlag: '--json',
-  }) as 'text' | 'json';
+  const format = consumeTextOrJson(args);
   let target = args.shift();
   const nameHints: string[] = [];
   if (ephemeralSpec && target && !looksLikeHttpUrl(target)) {
