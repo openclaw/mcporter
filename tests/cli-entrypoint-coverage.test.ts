@@ -35,14 +35,12 @@ const mocks = vi.hoisted(() => {
     handleGenerateCli: vi.fn().mockResolvedValue(undefined),
     handleInspectCli: vi.fn().mockResolvedValue(undefined),
     handleList: vi.fn().mockResolvedValue(undefined),
-    handleRecordCli: vi.fn().mockResolvedValue(undefined),
-    handleReplayCli: vi.fn().mockResolvedValue(undefined),
+    handleRecordReplayCli: vi.fn().mockResolvedValue(undefined),
     handleResource: vi.fn().mockResolvedValue(undefined),
     handleServeCli: vi.fn().mockResolvedValue(undefined),
     handleVault: vi.fn().mockResolvedValue(undefined),
     printAuthHelp: vi.fn(),
-    printRecordHelp: vi.fn(),
-    printReplayHelp: vi.fn(),
+    printRecordReplayHelp: vi.fn(),
     printResourceHelp: vi.fn(),
     printVaultHelp: vi.fn(),
   };
@@ -85,13 +83,9 @@ vi.mock('../src/cli/inspect-cli-command.js', () => ({
   printInspectCliHelp: vi.fn(),
 }));
 vi.mock('../src/cli/list-command.js', () => ({ handleList: mocks.handleList, printListHelp: vi.fn() }));
-vi.mock('../src/cli/record-command.js', () => ({
-  handleRecordCli: mocks.handleRecordCli,
-  printRecordHelp: mocks.printRecordHelp,
-}));
-vi.mock('../src/cli/replay-command.js', () => ({
-  handleReplayCli: mocks.handleReplayCli,
-  printReplayHelp: mocks.printReplayHelp,
+vi.mock('../src/cli/record-replay-command.js', () => ({
+  handleRecordReplayCli: mocks.handleRecordReplayCli,
+  printRecordReplayHelp: mocks.printRecordReplayHelp,
 }));
 vi.mock('../src/cli/resource-command.js', () => ({
   handleResource: mocks.handleResource,
@@ -137,8 +131,8 @@ describe('CLI entrypoint dispatch coverage', () => {
     expect(mocks.handleInspectCli).toHaveBeenCalledWith(['demo']);
     expect(mocks.handleDaemonCli).toHaveBeenCalledWith(['status'], expect.any(Object));
     expect(mocks.handleServeCli).toHaveBeenCalledWith(['--http', '3000'], expect.any(Object));
-    expect(mocks.handleRecordCli).toHaveBeenCalledWith(['demo']);
-    expect(mocks.handleReplayCli).toHaveBeenCalledWith(['demo']);
+    expect(mocks.handleRecordReplayCli).toHaveBeenCalledWith('record', ['demo']);
+    expect(mocks.handleRecordReplayCli).toHaveBeenCalledWith('replay', ['demo']);
     expect(mocks.createRuntime).not.toHaveBeenCalled();
   });
 
@@ -148,10 +142,9 @@ describe('CLI entrypoint dispatch coverage', () => {
     await runCli(['record', '--help', '--', 'node', 'script.js']);
     await runCli(['replay', 'help', '--', 'node', 'script.js']);
 
-    expect(mocks.printRecordHelp).toHaveBeenCalledOnce();
-    expect(mocks.printReplayHelp).toHaveBeenCalledOnce();
-    expect(mocks.handleRecordCli).not.toHaveBeenCalled();
-    expect(mocks.handleReplayCli).not.toHaveBeenCalled();
+    expect(mocks.printRecordReplayHelp).toHaveBeenCalledWith('record');
+    expect(mocks.printRecordReplayHelp).toHaveBeenCalledWith('replay');
+    expect(mocks.handleRecordReplayCli).not.toHaveBeenCalled();
   });
 
   it('creates and always closes a runtime for emit-ts', async () => {
