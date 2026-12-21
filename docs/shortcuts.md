@@ -1,31 +1,21 @@
 ---
-summary: 'Agent-friendly shortcuts for getting help from configured MCP servers.'
+summary: 'Discover a server’s tools or call its own help tool.'
 read_when:
-  - 'You need a quick reminder of which hidden CLI shortcuts explain MCP servers.'
+  - 'Choosing between list, describe, help and list_tools'
 ---
 
-# Agent Shortcuts
+# Server shortcuts
 
-These undocumented shortcuts are safe for MCP agents to call when they need a quick description of a server or its tools without memorizing the full `mcporter` CLI surface.
+For discovery, use `mcporter list <server>`. The alias `describe` accepts the same flags, including `--schema` and `--all-parameters`. Use `list --json` when piping the whole response to a JSON parser.
 
-## `pnpm mcp call <server>.help`
+With a server named `demo`, these commands cover the two shortcuts available through `call`.
 
-- Alias for `pnpm mcporter:call <server>.help`, meant for agents that already rely on the old `pnpm mcp:*` helpers.
-- If `<server>` exposes a `help` tool, the call behaves exactly like any other tool invocation and streams the tool's content.
-- When no `help` tool exists, the CLI automatically falls back to `mcporter list <server>` so the agent still sees the server summary, tool signatures, and copy-pasteable examples.
-- Use `--output json` if the agent prefers machine-readable summaries; the fallback will mirror that flag.
+```sh
+mcporter call demo.list_tools
+mcporter call demo.help
+```
 
-## `mcporter describe <server>`
+- `demo.list_tools` prints a shortcut notice and lists the tools without invoking a tool named `list_tools`.
+- `demo.help` calls the server’s actual `help` tool if it has one. When discovery succeeds and the tool is absent, MCPorter prints a notice and lists the tools.
 
-- Hidden synonym for `mcporter list <server>`; it prints the same schema-rich output without teaching agents about the `list` verb.
-- Works with any selector the `list` command accepts (configured names, ad-hoc `https://` URLs, or `--stdio/--http-url` flags).
-- Pair with `--schema` or `--all-parameters` when an agent needs the full JSON Schema for every tool.
-
-### Recommended Usage
-
-1. Agents wanting prose guidance should run `pnpm mcp call chrome-devtools.help`.
-2. If the server lacks a `help` tool, the command emits a dim hint and then shows the `describe`/`list` output so the agent still learns about the server.
-3. For a guaranteed TypeScript-style summary, skip straight to `mcporter describe chrome-devtools --schema`.
-4. Need the tool menu immediately? Call `pnpm mcp call chrome-devtools.list_tools`—it’s a shortcut for `mcporter list chrome-devtools`.
-
-> Note: `chrome-devtools` currently ships without a `help` tool, so step 1 always triggers the fallback and prints the same schema-rich output you would see from `mcporter list`.
+Both shortcuts forward `--no-oauth` and request JSON listings with `--output json`. The notice can precede the JSON.

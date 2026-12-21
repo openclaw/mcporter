@@ -1,8 +1,8 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { LoadConfigOptions, RawConfig } from '../../config.js';
 import { listConfigLayerPaths, loadRawConfig, resolveConfigPath } from '../../config.js';
 import type { ServerDefinition } from '../../config-schema.js';
+import { pathExistsAsync } from '../../config/path-discovery.js';
 import { mcporterConfigCandidates } from '../../paths.js';
 import { CliUsageError } from '../errors.js';
 import { chooseClosestIdentifier, renderIdentifierResolutionMessages } from '../identifier-helpers.js';
@@ -46,11 +46,10 @@ export async function resolveConfigLocations(loadOptions: LoadConfigOptions): Pr
   const explicitPath = loadOptions.configPath ?? process.env.MCPORTER_CONFIG;
   const selectedPath = explicitPath ? (await listConfigLayerPaths(loadOptions, rootDir))[0] : undefined;
   const projectPath = path.resolve(rootDir, 'config', 'mcporter.json');
-  const projectExists = await pathExists(projectPath);
-  const systemCandidates = buildSystemConfigCandidates();
-  const systemResolved = await resolveFirstExisting(systemCandidates);
+  const projectExists = await pathExistsAsync(projectPath);
+  const systemResolved = await resolveFirstExisting(mcporterConfigCandidates());
   return {
-    ...(selectedPath ? { selectedPath, selectedExists: await pathExists(selectedPath) } : {}),
+    ...(selectedPath ? { selectedPath, selectedExists: await pathExistsAsync(selectedPath) } : {}),
     projectPath,
     projectExists,
     systemPath: systemResolved.path,
@@ -82,21 +81,16 @@ export function findServerNameWithFuzzyMatch(
   if (!resolution) {
     return null;
   }
-  const messages = renderIdentifierResolutionMessages({
+  const { auto, suggest } = renderIdentifierResolutionMessages({
     entity: 'server',
     attempted: name,
     resolution,
   });
-  if (messages.auto && logger) {
-    logger(dimText(messages.auto));
+  const message = auto ?? suggest;
+  if (message && logger) {
+    logger(dimText(message));
   }
-  if (resolution.kind === 'auto') {
-    return resolution.value;
-  }
-  if (messages.suggest && logger) {
-    logger(dimText(messages.suggest));
-  }
-  return null;
+  return resolution.kind === 'auto' ? resolution.value : null;
 }
 
 export function resolveServerDefinition(
@@ -104,57 +98,25 @@ export function resolveServerDefinition(
   servers: ServerDefinition[],
   logger: ((message: string) => void) | null = console.log
 ): ServerDefinition {
-  const direct = servers.find((server) => server.name === name);
-  if (direct) {
-    return direct;
-  }
-  const resolution = chooseClosestIdentifier(
+  const resolved = findServerNameWithFuzzyMatch(
     name,
-    servers.map((server) => server.name)
+    servers.map((server) => server.name),
+    logger
   );
-  if (!resolution) {
+  const match = servers.find((server) => server.name === resolved);
+  if (!match) {
     throw new CliUsageError(`Unknown server '${name}'.`);
   }
-  const messages = renderIdentifierResolutionMessages({
-    entity: 'server',
-    attempted: name,
-    resolution,
-  });
-  if (messages.auto && logger) {
-    logger(dimText(messages.auto));
-  }
-  if (resolution.kind === 'auto') {
-    const match = servers.find((server) => server.name === resolution.value);
-    if (match) {
-      return match;
-    }
-  }
-  if (messages.suggest && logger) {
-    logger(dimText(messages.suggest));
-  }
-  throw new CliUsageError(`Unknown server '${name}'.`);
-}
-
-function buildSystemConfigCandidates(): string[] {
-  return mcporterConfigCandidates();
+  return match;
 }
 
 async function resolveFirstExisting(pathsToCheck: string[]): Promise<{ path: string; exists: boolean }> {
   for (const candidate of pathsToCheck) {
-    if (await pathExists(candidate)) {
+    if (await pathExistsAsync(candidate)) {
       return { path: candidate, exists: true };
     }
   }
   return { path: pathsToCheck[0] ?? '', exists: false };
-}
-
-async function pathExists(targetPath: string): Promise<boolean> {
-  try {
-    await fs.access(targetPath);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function formatPath(targetPath: string, exists: boolean): string {
