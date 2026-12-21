@@ -8,12 +8,13 @@ import { buildGenerateCliCommand, resolveGenerateRequestFromArtifact } from './g
 import { validateToolSelection } from './generate/tool-selection.js';
 import { CliUsageError } from './errors.js';
 
-// handleGenerateCli parses flags and generates the requested standalone CLI.
 export async function handleGenerateCli(args: string[], globalFlags: FlagMap): Promise<void> {
   const parsed = parseGenerateFlags(args);
-  validateToolSelection(parsed.includeTools, parsed.excludeTools, {
-    mutuallyExclusiveMessage: '--include-tools and --exclude-tools cannot be used together.',
-  });
+  validateToolSelection(
+    parsed.includeTools,
+    parsed.excludeTools,
+    '--include-tools and --exclude-tools cannot be used together.'
+  );
   if (parsed.from && (parsed.command || parsed.description || parsed.name)) {
     throw new CliUsageError('--from cannot be combined with --command/--description/--name.');
   }

@@ -22,24 +22,15 @@ export interface GeneratedOption {
   formatHint?: string;
 }
 
-function resolveSchemaType(value: unknown): GeneratedOption['type'] | undefined {
-  if (value === 'integer') {
-    return 'number';
+function schemaType(value: unknown, allowArray: true): GeneratedOption['type'];
+function schemaType(value: unknown, allowArray: false): NonNullable<GeneratedOption['arrayItemType']>;
+function schemaType(value: unknown, allowArray: boolean): GeneratedOption['type'] {
+  for (const type of Array.isArray(value) ? value : [value]) {
+    if (type === 'integer') return 'number';
+    if (type === 'array' && allowArray) return 'array';
+    if (type === 'string' || type === 'number' || type === 'boolean' || type === 'object') return type;
   }
-  if (value === 'string' || value === 'number' || value === 'boolean' || value === 'array' || value === 'object') {
-    return value;
-  }
-  return undefined;
-}
-
-function resolveArrayItemType(value: unknown): GeneratedOption['arrayItemType'] | undefined {
-  if (value === 'integer') {
-    return 'number';
-  }
-  if (value === 'string' || value === 'number' || value === 'boolean' || value === 'object') {
-    return value;
-  }
-  return undefined;
+  return 'unknown';
 }
 
 export function buildToolMetadata(tool: ServerToolInfo, reservedOptionNames: readonly string[] = []): ToolMetadata {
@@ -104,7 +95,6 @@ export function extractOptions(tool: ServerToolInfo, reservedOptionNames: readon
   if (record.type !== 'object' || typeof record.properties !== 'object') {
     return [];
   }
-  // Flatten schema properties into Commander-friendly option descriptors.
   const properties = record.properties as Record<string, unknown>;
   const requiredList = Array.isArray(record.required) ? (record.required as string[]) : [];
   const entries = Object.entries(properties);
@@ -168,32 +158,23 @@ export function getEnumValues(descriptor: unknown): string[] | undefined {
     return undefined;
   }
   const record = descriptor as Record<string, unknown>;
-  if (Array.isArray(record.enum)) {
-    const values = record.enum.filter((entry): entry is string => typeof entry === 'string');
-    return values.length > 0 ? values : undefined;
+  let candidates = record.enum;
+  if (
+    !Array.isArray(candidates) &&
+    inferType(record) === 'array' &&
+    record.items &&
+    typeof record.items === 'object' &&
+    'enum' in record.items
+  ) {
+    candidates = record.items.enum;
   }
-  if (isArraySchema(record) && typeof record.items === 'object' && record.items !== null) {
-    const nested = record.items as Record<string, unknown>;
-    if (Array.isArray(nested.enum)) {
-      const values = nested.enum.filter((entry): entry is string => typeof entry === 'string');
-      return values.length > 0 ? values : undefined;
-    }
-  }
-  return undefined;
+  if (!Array.isArray(candidates)) return undefined;
+  const values = candidates.filter((entry): entry is string => typeof entry === 'string');
+  return values.length ? values : undefined;
 }
 
 export function getDescriptorDefault(descriptor: unknown): unknown {
-  if (!descriptor || typeof descriptor !== 'object') {
-    return undefined;
-  }
-  const record = descriptor as Record<string, unknown>;
-  if (record.default !== undefined) {
-    return record.default;
-  }
-  if (record.type === 'array' && typeof record.items === 'object' && record.items !== null) {
-    return Array.isArray(record.default) ? record.default : undefined;
-  }
-  return undefined;
+  return descriptor && typeof descriptor === 'object' && 'default' in descriptor ? descriptor.default : undefined;
 }
 
 export function buildPlaceholder(
@@ -222,7 +203,7 @@ export function buildPlaceholder(
       if (formatSlug) {
         return `<${normalized}:${formatSlug}>`;
       }
-      return `<${normalized ?? 'value'}>`;
+      return `<${normalized}>`;
   }
 }
 
@@ -234,7 +215,7 @@ export function buildExampleValue(
   arrayItemType?: GeneratedOption['arrayItemType']
 ): string | undefined {
   if (enumValues && enumValues.length > 0) {
-    return enumValues[0] as string;
+    return enumValues[0];
   }
   if (defaultValue !== undefined) {
     try {
@@ -360,30 +341,8 @@ export function buildFallbackLiteral(option: GeneratedOption): string {
 }
 
 export function inferType(descriptor: unknown): GeneratedOption['type'] {
-  if (!descriptor || typeof descriptor !== 'object') {
-    return 'unknown';
-  }
-  const type = (descriptor as Record<string, unknown>).type;
-  if (Array.isArray(type)) {
-    for (const entry of type) {
-      const resolved = resolveSchemaType(entry);
-      if (resolved) {
-        return resolved;
-      }
-    }
-    return 'unknown';
-  }
-  const resolved = resolveSchemaType(type);
-  if (resolved) {
-    return resolved;
-  }
-  return 'unknown';
-}
-
-// `type` may be a union such as `["array", "null"]`, so ask inferType instead of comparing the
-// raw value: these container checks have to agree with the type the option is generated with.
-function isArraySchema(record: Record<string, unknown>): boolean {
-  return inferType(record) === 'array';
+  if (!descriptor || typeof descriptor !== 'object' || !('type' in descriptor)) return 'unknown';
+  return schemaType(descriptor.type, true);
 }
 
 function hasOnlyBooleanArrayItems(descriptor: unknown): boolean {
@@ -393,29 +352,10 @@ function hasOnlyBooleanArrayItems(descriptor: unknown): boolean {
 }
 
 export function inferArrayItemType(descriptor: unknown): GeneratedOption['arrayItemType'] {
-  if (!descriptor || typeof descriptor !== 'object') {
-    return 'unknown';
-  }
-  const record = descriptor as Record<string, unknown>;
-  if (!isArraySchema(record) || !record.items || typeof record.items !== 'object') {
-    return 'unknown';
-  }
-  const items = record.items as Record<string, unknown>;
-  const itemType = items.type;
-  if (Array.isArray(itemType)) {
-    for (const entry of itemType) {
-      const resolved = resolveArrayItemType(entry);
-      if (resolved) {
-        return resolved;
-      }
-    }
-    return 'unknown';
-  }
-  const resolved = resolveArrayItemType(itemType);
-  if (resolved) {
-    return resolved;
-  }
-  return 'unknown';
+  if (inferType(descriptor) !== 'array') return 'unknown';
+  const { items } = descriptor as Record<string, unknown>;
+  if (!items || typeof items !== 'object' || !('type' in items)) return 'unknown';
+  return schemaType(items.type, false);
 }
 
 export function getDescriptorDescription(descriptor: unknown): string | undefined {
@@ -423,7 +363,7 @@ export function getDescriptorDescription(descriptor: unknown): string | undefine
     return undefined;
   }
   const record = descriptor as Record<string, unknown>;
-  return typeof record.description === 'string' ? (record.description as string) : undefined;
+  return typeof record.description === 'string' ? record.description : undefined;
 }
 
 export function getDescriptorFormatHint(descriptor: unknown): { display: string; slug: string } | undefined {
@@ -434,16 +374,8 @@ export function getDescriptorFormatHint(descriptor: unknown): { display: string;
   const formatRaw = typeof record.format === 'string' ? record.format : undefined;
   const description = typeof record.description === 'string' ? record.description : undefined;
 
-  const iso8601FromDescription =
-    !formatRaw && description && /\biso[-\s]*8601\b/i.test(description) ? 'iso-8601' : undefined;
-  const isoFormatFromDescription =
-    !formatRaw && !iso8601FromDescription && description && /\biso\s+format\b/i.test(description)
-      ? 'iso-8601'
-      : undefined;
-
-  const formatFromDescription = iso8601FromDescription ?? isoFormatFromDescription;
-
-  const slug = formatRaw ?? formatFromDescription;
+  const slug =
+    formatRaw ?? (description && /\biso(?:[-\s]*8601|\s+format)\b/i.test(description) ? 'iso-8601' : undefined);
   if (!slug) {
     return undefined;
   }
@@ -478,24 +410,9 @@ export function toCliOption(property: string): string {
   const normalized = property
     .replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
     .replace(/_/g, '-')
-    // Commander derives an option's storage key by splitting the flag on dashes and
-    // upper-casing each segment, so any empty segment - a run of separators in `foo__bar`,
-    // a leading one from `Query`, a trailing one from `foo_` - makes `addOption` throw while
-    // the generated command is being built.
+    // Empty segments make Commander reject the flag when deriving its storage key.
     .replace(/-{2,}/g, '-')
     .replace(/^-|-$/g, '');
-  // Every character of a property such as `___` normalizes away, and commander rejects the
-  // `--` that name would spell. The stem stands in for the whole name, so `assignCliNames`
-  // sees it before it hands out suffixes and a schema declaring `option` beside `___` still
-  // gets two distinct flags.
+  // Reserve a real stem before resolving collisions with a literal "option" property.
   return normalized === '' ? EMPTY_CLI_OPTION_STEM : normalized;
 }
-
-export const toolsTestHelpers = {
-  getEnumValues,
-  getDescriptorDefault,
-  buildPlaceholder,
-  buildExampleValue,
-  pickExampleLiteral,
-  buildFallbackLiteral,
-};

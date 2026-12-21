@@ -8,6 +8,29 @@ import { serializeDefinition } from '../src/cli-metadata.js';
 import type { SerializedServerDefinition } from '../src/cli-metadata.js';
 
 describe('generate-cli runner internals', () => {
+  it('deduplicates tool selections in order and distinguishes switches from paths', () => {
+    const args = [
+      'demo',
+      '--include-tools',
+      'b,a',
+      '--include-tools',
+      ' a , c ',
+      '--compile',
+      '--bundle',
+      'out.js',
+      '--minify',
+      '--no-minify',
+    ];
+    expect(parseGenerateFlags(args)).toMatchObject({
+      server: 'demo',
+      includeTools: ['b', 'a', 'c'],
+      compile: true,
+      bundle: 'out.js',
+      minify: false,
+    });
+    expect(args).toEqual([]);
+  });
+
   it('parses generate-cli flags including bundle/compile toggles', () => {
     const args = [
       '--server',
