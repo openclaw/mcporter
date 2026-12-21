@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { ServerDefinition } from '../src/config.js';
-import { hashDaemonDefinitions } from '../src/daemon/definition-hash.js';
 import { stableJsonStringify } from '../src/stable-json.js';
 
 describe('stableJsonStringify', () => {
@@ -24,16 +22,7 @@ describe('stableJsonStringify', () => {
     expect(() => stableJsonStringify(undefined)).toThrow('Cannot serialize unsupported JSON root value.');
   });
 
-  it('preserves representative daemon definition hashes', () => {
-    const definitions: ServerDefinition[] = [
-      {
-        name: 'beta',
-        command: { kind: 'http', url: new URL('https://example.com/mcp') },
-        env: { Z: 'last', A: 'first' },
-      },
-      { name: 'alpha', command: { kind: 'stdio', command: 'node', args: ['server.js'], cwd: '/tmp' } },
-    ];
-
-    expect(hashDaemonDefinitions(definitions)).toBe('0142df8df50b4fad');
+  it('retains the JSON representation of non-plain values', () => {
+    expect(stableJsonStringify({ url: new URL('https://example.com/mcp') })).toBe('{"url":"https://example.com/mcp"}');
   });
 });

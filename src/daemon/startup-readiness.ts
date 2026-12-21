@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 export const DAEMON_STARTUP_TIMEOUT_MS = 45_000;
 
 const DAEMON_STARTUP_SLOW_NOTICE_MS = 5_000;
@@ -60,10 +62,4 @@ function daemonStartupTimeoutError(): Error {
   return new Error(
     "MCPorter daemon did not become ready within 45 seconds. Run 'mcporter daemon start --foreground --log' to diagnose startup."
   );
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }

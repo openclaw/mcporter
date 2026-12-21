@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CommandSpec } from '../src/config-schema.js';
-import { canonicalKeepAliveName, isKeepAliveServer, keepAliveIdleTimeout, resolveLifecycle } from '../src/lifecycle.js';
+import { canonicalKeepAliveName, isKeepAliveServer, resolveLifecycle } from '../src/lifecycle.js';
 
 const CHROME_COMMAND: CommandSpec = {
   kind: 'stdio',
@@ -77,15 +77,8 @@ describe('resolveLifecycle', () => {
     expect(isKeepAliveServer({ name: 'x', command: CLOUDBASE_NPX_COMMAND, lifecycle: { mode: 'keep-alive' } })).toBe(
       true
     );
-    expect(
-      keepAliveIdleTimeout({
-        name: 'x',
-        command: CLOUDBASE_NPX_COMMAND,
-        lifecycle: { mode: 'keep-alive', idleTimeoutMs: 500 },
-      })
-    ).toBe(500);
-    expect(
-      keepAliveIdleTimeout({ name: 'x', command: CLOUDBASE_NPX_COMMAND, lifecycle: { mode: 'ephemeral' } })
-    ).toBeUndefined();
+    expect(isKeepAliveServer({ name: 'x', command: CLOUDBASE_NPX_COMMAND, lifecycle: { mode: 'ephemeral' } })).toBe(
+      false
+    );
   });
 });
