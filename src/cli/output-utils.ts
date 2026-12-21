@@ -25,8 +25,7 @@ const PREFERRED_OUTPUT_BY_FORMAT: Record<OutputFormat, RenderableKind[]> = {
 };
 
 export function printCallOutput<T>(wrapped: CallResult<T>, raw: T, format: OutputFormat): void {
-  const preferredKinds = PREFERRED_OUTPUT_BY_FORMAT[format];
-  const renderable = resolveRenderableOutput(wrapped, raw, preferredKinds);
+  const renderable = resolveRenderableOutput(wrapped, raw, format);
   emitRenderableOutput(renderable, format);
 }
 
@@ -92,12 +91,8 @@ function readLastLogLines(filePath: string, lineCount: number): string[] {
   }
 }
 
-function resolveRenderableOutput<T>(
-  wrapped: CallResult<T>,
-  raw: T,
-  preferredKinds: RenderableKind[]
-): RenderableOutput {
-  for (const kind of preferredKinds) {
+function resolveRenderableOutput<T>(wrapped: CallResult<T>, raw: T, format: OutputFormat): RenderableOutput {
+  for (const kind of PREFERRED_OUTPUT_BY_FORMAT[format]) {
     if (kind === 'json') {
       const jsonValue = wrapped.json();
       if (jsonValue !== null) {
@@ -107,7 +102,7 @@ function resolveRenderableOutput<T>(
     }
     if (kind === 'markdown') {
       const markdown = wrapped.markdown();
-      if (typeof markdown === 'string') {
+      if (typeof markdown === 'string' && (format !== 'auto' || markdown.trim() !== '')) {
         return { kind, value: markdown };
       }
       continue;

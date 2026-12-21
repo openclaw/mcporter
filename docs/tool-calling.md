@@ -13,11 +13,12 @@ mcporter accepts multiple argument styles so you can match whatever feels most n
 ```bash
 mcporter linear.list_issues team=ENG
 mcporter context7.resolve-library-id libraryName:value
-mcporter firecrawl.scrape 'url: "https://example.com"'
+mcporter firecrawl.scrape 'url: https://example.com'
 ```
 
 - Dotted tokens (`server.tool`) automatically run the `call` command.
 - Trailing arguments can use `key=value`, `key:value`, or `key: value` formats; multi-word values need normal shell quoting.
+- Quote the whole token for the shell. `'url: x'` sends `x`, while `'url: "x"'` includes the double quotes. In JSON objects and arrays such as `'filter={"query":"x"}'`, the quotes are JSON syntax.
 - `server=value` / `tool=value` behave like their flag counterparts if you need to override the selector.
 
 ## 2. Explicit `call` + Flags

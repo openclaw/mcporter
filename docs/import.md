@@ -19,6 +19,8 @@ Set `"imports": []` to disable imports for that config layer. A non-empty subset
 
 ## Supported Formats
 
+Codex TOML files may start with a UTF-8 byte order mark, as can JSON imports.
+
 - **JSON containers**: Cursor, Claude Code, Windsurf, and VS Code configs use JSON. We accept three shapes:
   - Root-level dictionary where each key is a server (`{ "my-server": { ... } }`).
   - `{ "mcpServers": { ... } }` (Cursor-style).

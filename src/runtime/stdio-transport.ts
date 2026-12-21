@@ -71,12 +71,12 @@ export class McporterStdioTransport extends StdioClientTransport {
   override async start(): Promise<void> {
     this.assertOpen();
     if (STDIO_TRACE_ENABLED && !this.parameters.redactDiagnostics)
-      console.log('[mcporter] STDIO trace: start() invoked for stdio transport.');
+      console.error('[mcporter] STDIO trace: start() invoked for stdio transport.');
     this.installInterceptors();
     await super.start();
     this.assertOpen();
     if (STDIO_TRACE_ENABLED && !this.parameters.redactDiagnostics) {
-      console.log(
+      console.error(
         `[mcporter] STDIO trace: spawned ${this.meta.command ?? 'stdio server'} (pid=${this.pid ?? 'unknown'}).`
       );
     }

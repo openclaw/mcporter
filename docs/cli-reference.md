@@ -47,6 +47,8 @@ List accepts one target. Extra targets and unknown options fail with a usage err
 
 ## `mcporter call <server.tool>`
 
+A text-only response with an empty string prints a blank line. An empty placeholder alongside an image or resource link keeps the other content visible. The same rules apply to generated CLIs. Stdio diagnostics, including `MCPORTER_STDIO_TRACE=1` output, go to stderr so the result on stdout can be piped to another program.
+
 - Invokes a tool once and prints the response; supports positional arguments via
   pseudo-TS syntax and `--arg` flags.
 - Useful flags:

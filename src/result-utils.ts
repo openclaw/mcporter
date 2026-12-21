@@ -92,18 +92,7 @@ function collectCallContent(raw: unknown): CollectedCallContent {
     }
   }
 
-  if (!envelope.content) {
-    return {
-      content: envelope.content,
-      structuredContent: envelope.structuredContent,
-      textEntries,
-      markdownEntries,
-      jsonCandidates,
-      images,
-    };
-  }
-
-  for (const entry of envelope.content) {
+  for (const entry of envelope.content ?? []) {
     if (typeof entry === 'string') {
       jsonCandidates.push(() => tryParseJson(entry));
       continue;
@@ -135,7 +124,7 @@ function collectCallContent(raw: unknown): CollectedCallContent {
     }
 
     const text = asString(entry);
-    if (!text) {
+    if (text === null) {
       continue;
     }
     textEntries.push(text);
@@ -143,6 +132,13 @@ function collectCallContent(raw: unknown): CollectedCallContent {
       markdownEntries.push(text);
     }
     jsonCandidates.push(() => tryParseJson(text));
+  }
+
+  const blockCount = (envelope.content?.length ?? 0) + (rawContents?.length ?? 0);
+  const hasOtherPayload = blockCount > textEntries.length || envelope.structuredContent != null;
+  if (hasOtherPayload && textEntries.every((text) => text === '')) {
+    textEntries.length = 0;
+    markdownEntries.length = 0;
   }
 
   return {
@@ -264,7 +260,7 @@ export function createCallResult<T = unknown>(raw: T): CallResult<T> {
 
       const collected = getCollectedContent();
       const combinedText = collectText(collected.textEntries, joiner);
-      if (combinedText) {
+      if (combinedText !== null) {
         return combinedText;
       }
       return asString(collected.structuredContent);

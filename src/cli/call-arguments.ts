@@ -217,21 +217,17 @@ function applyTrailingArguments(positional: string[], result: CallArgsParseResul
       if (typeof value !== 'string') {
         throw new Error("Argument 'tool' must be a string value.");
       }
-      result.tool = value as string;
+      result.tool = value;
       continue;
     }
     if (parsed.key === 'server' && !result.server) {
       if (typeof value !== 'string') {
         throw new Error("Argument 'server' must be a string value.");
       }
-      result.server = value as string;
+      result.server = value;
       continue;
     }
-    if (typeof value !== 'string') {
-      result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
-      result.schemaStringCoercionCandidates[parsed.key] = schemaValue;
-    }
-    result.args[parsed.key] = value;
+    setNamedArgument(result, parsed.key, value, schemaValue);
   }
   if (trailingPositional.length > 0) {
     result.positionalArgs = [...(result.positionalArgs ?? []), ...trailingPositional];
@@ -322,7 +318,7 @@ function handleJsonArgsFlag(context: FlagHandlerContext): number {
 
 function consumeJsonArgsFlag(context: FlagHandlerContext, flagName: string, missingValueMessage: string): number {
   const rawFlagValue = consumeFlagValue(context.args, context.index, flagName, missingValueMessage);
-  const raw = rawFlagValue === '-' ? fs.readFileSync(0, 'utf8') : rawFlagValue;
+  const raw = rawFlagValue === '-' ? fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '') : rawFlagValue;
   let decoded: unknown;
   try {
     decoded = parseJsonWithPrecision(raw);
@@ -337,7 +333,15 @@ function consumeJsonArgsFlag(context: FlagHandlerContext, flagName: string, miss
   return context.index + 2;
 }
 
-// Explicitly typed values (JSON flags, call expressions) replace earlier raw text, so drop its schema-repair hints.
+function setNamedArgument(result: CallArgsParseResult, key: string, value: unknown, schemaValue: string): void {
+  clearCoercionCandidates(result, [key]);
+  if (typeof value !== 'string') {
+    result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
+    result.schemaStringCoercionCandidates[key] = schemaValue;
+  }
+  result.args[key] = value;
+}
+
 function clearCoercionCandidates(result: CallArgsParseResult, keys: string[]): void {
   for (const key of keys) {
     delete result.schemaStringCoercionCandidates?.[key];
@@ -360,10 +364,7 @@ function handleNamedArgumentFlag(context: FlagHandlerContext): number {
       ? consumeFlagValue(context.args, context.index, token, `Flag '${token}' requires a value.`)
       : body.slice(eqIndex + 1);
   const { value, schemaValue } = resolveNamedArgumentValue(rawValue, context.state.coercionMode);
-  if (typeof value !== 'string') {
-    context.result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
-    context.result.schemaStringCoercionCandidates[key] = schemaValue;
-  }
+  setNamedArgument(context.result, key, value, schemaValue);
   if (
     context.state.coercionMode === 'default' &&
     (typeof value === 'string' || (value instanceof DeferredNumericLiteral && value.wasLiteralString))
@@ -373,7 +374,6 @@ function handleNamedArgumentFlag(context: FlagHandlerContext): number {
   }
   context.result.genericLongFlagArguments ??= [];
   context.result.genericLongFlagArguments.push({ key, token });
-  context.result.args[key] = value;
   return context.index + (eqIndex === -1 ? 2 : 1);
 }
 

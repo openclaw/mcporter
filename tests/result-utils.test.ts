@@ -22,6 +22,37 @@ describe('createCallResult text extraction', () => {
     expect(result.text()).toBe('Hello World');
   });
 
+  it('preserves empty blocks when joining text and markdown', () => {
+    const result = createCallResult({
+      content: [
+        { type: 'text', text: 'first' },
+        { type: 'markdown', text: '' },
+        { type: 'text', text: 'last' },
+      ],
+    });
+    expect(result.text()).toBe('first\n\nlast');
+    expect(result.markdown()).toBe('');
+  });
+
+  it('distinguishes an empty resource from missing text', () => {
+    expect(createCallResult({ contents: [{ uri: 'file:///empty', text: '' }] }).text()).toBe('');
+    expect(createCallResult({ content: [] }).text()).toBeNull();
+  });
+
+  it.each([
+    { type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' },
+    { type: 'resource_link', uri: 'fixture://file', name: 'file' },
+  ])('retains the raw fallback for $type alongside empty text', (block) => {
+    const result = createCallResult({ content: [{ type: 'text', text: '' }, block] });
+    expect(result.text()).toBeNull();
+    expect(result.content()).toContain(block);
+  });
+
+  it('keeps structured text when the content contains only a placeholder', () => {
+    const result = createCallResult({ content: [{ type: 'text', text: '' }], structuredContent: { text: 'kept' } });
+    expect(result.text()).toBe('kept');
+  });
+
   it('treats a modern complete result like the legacy result shape', () => {
     const result = createCallResult({
       resultType: 'complete',
