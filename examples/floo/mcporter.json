@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "floo": {
+      "baseUrl": "https://api.getfloo.com/mcp",
+      "headers": { "Authorization": "Bearer ${FLOO_KEY}" }
+    }
+  },
+  "imports": []
+}

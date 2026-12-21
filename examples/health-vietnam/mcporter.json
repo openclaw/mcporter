@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "health-vietnam": {
+      "baseUrl": "https://healthvietnam.com/mcp",
+      "headers": { "User-Agent": "mcporter/health-vietnam-example" }
+    }
+  },
+  "imports": []
+}
