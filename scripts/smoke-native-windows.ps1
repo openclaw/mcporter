@@ -17,7 +17,7 @@ try {
     $metadata = & $binary --print 'JSON.stringify({bun: process.versions.bun, platform: process.platform, arch: process.arch})'
     if ($LASTEXITCODE -ne 0) { throw 'Embedded runtime probe failed' }
     $runtime = $metadata | ConvertFrom-Json
-    if ($runtime.bun -ne '1.4.4' -or $runtime.platform -ne 'win32' -or $runtime.arch -ne 'x64') {
+    if ($runtime.bun -ne '1.5.0' -or $runtime.platform -ne 'win32' -or $runtime.arch -ne 'x64') {
         throw "Unexpected embedded runtime: $metadata"
     }
     Write-Output "Embedded runtime: $metadata"

@@ -2,9 +2,9 @@
 
 ## [0.18.1] - Unreleased
 
+- Update the MCP client and server to 2.6, refresh build and test tools, and remove a documentation-only dependency from runtime installs.
 - Reduce the npm download by omitting mcporter’s JavaScript and declaration maps. `pnpm dev` still generates both maps for local debugging.
 - Reduce CPU use when large daemon replies arrive in many socket reads.
-
 - Confirm Windows stdio process exit during the existing shutdown grace period, while preserving permission errors for processes that remain alive.
 - Preserve HTTP 401/403 access denials when legacy SSE fallback only reports an absent endpoint. Thanks @lx3133584 (#548).
 - Discover stdio descendants on FreeBSD with separate pid and ppid ps columns. Thanks @SebTardif (#546).

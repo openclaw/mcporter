@@ -16,6 +16,12 @@
     "typescript/no-unnecessary-template-expression": "off",
     "unicorn/prefer-add-event-listener": "off"
   },
+  "overrides": [
+    {
+      "files": ["tests/**/*.ts"],
+      "rules": { "typescript/consistent-return": "off" }
+    }
+  ],
   "env": {
     "builtin": true
   }
