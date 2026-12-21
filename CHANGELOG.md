@@ -1,5 +1,9 @@
 # mcporter Changelog
 
+## [Unreleased]
+
+- Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
+
 ## [0.18.1] - 2026-12-21
 
 **Highlights:** Keep piped results parseable by sending diagnostics to stderr, preserve empty tool output and Windows paths, and reduce CPU use for large daemon replies.
