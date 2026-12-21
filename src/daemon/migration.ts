@@ -57,7 +57,7 @@ function connectDaemon(socketPath: string, method: string): Promise<Probe> {
   });
 }
 
-export async function probeDaemon(socketPath: string, method = 'status'): Promise<StatusResult | boolean | null> {
+async function probeDaemon(socketPath: string, method = 'status'): Promise<StatusResult | boolean | null> {
   return (await connectDaemon(socketPath, method)).result;
 }
 

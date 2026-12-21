@@ -6,7 +6,7 @@ import { resolveServerDefinition } from '../src/cli/generate/definition.js';
 import { resolveGenerateRequestFromArtifact } from '../src/cli/generate/template-data.js';
 import { readCliMetadata, serializeDefinition } from '../src/cli-metadata.js';
 import { generateCli } from '../src/generate-cli.js';
-import { isKeepAliveServer, keepAliveIdleTimeout } from '../src/lifecycle.js';
+import { isKeepAliveServer } from '../src/lifecycle.js';
 
 it('preserves explicit keep-alive settings when serializing and resolving a regeneration target', async () => {
   const definition = {
@@ -17,7 +17,7 @@ it('preserves explicit keep-alive settings when serializing and resolving a rege
   };
   const roundtrip = await resolveServerDefinition(JSON.stringify(serializeDefinition(definition)));
   expect(isKeepAliveServer(roundtrip.definition)).toBe(true);
-  expect(keepAliveIdleTimeout(roundtrip.definition)).toBe(12345);
+  expect(roundtrip.definition.lifecycle).toEqual(definition.lifecycle);
   expect(roundtrip.definition.logging).toEqual(definition.logging);
 });
 

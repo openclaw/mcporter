@@ -553,31 +553,7 @@ function resolveDaemonFastCallArgs(command: string, args: string[]): string[] | 
   if (command === 'call') {
     return args;
   }
-  if (isExplicitNonCallCommand(command) || command.includes('://')) {
-    return undefined;
-  }
-  if (!/[.(]/.test(command)) {
-    return undefined;
-  }
-  return [command, ...args];
-}
-
-function isExplicitNonCallCommand(command: string): boolean {
-  return (
-    command === 'list' ||
-    command === 'auth' ||
-    command === 'resource' ||
-    command === 'resources' ||
-    command === 'daemon' ||
-    command === 'serve' ||
-    command === 'record' ||
-    command === 'replay' ||
-    command === 'config' ||
-    command === 'emit-ts' ||
-    command === 'generate-cli' ||
-    command === 'inspect-cli' ||
-    command === 'describe'
-  );
+  return !command.includes('://') && /[.(]/.test(command) ? [command, ...args] : undefined;
 }
 
 function hasEphemeralServerFlag(args: readonly string[]): boolean {

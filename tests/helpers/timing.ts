@@ -8,7 +8,7 @@
 // time. Assertions that genuinely police real-time behavior (e.g. "close
 // settles promptly") should NOT use this helper; keep those fixed and document
 // them as real-time checks.
-export const CI_SLOWDOWN = process.platform === 'win32' ? 3 : 1;
+const CI_SLOWDOWN = process.platform === 'win32' ? 3 : 1;
 
 // Scale a millisecond budget that guards against hangs, so slow platforms get
 // proportionally more headroom. Pass the value you would use on a fast machine.
