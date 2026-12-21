@@ -1,140 +1,62 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadServerDefinitions } from '../src/config.js';
 
-const TMP_PREFIX = path.join(os.tmpdir(), 'mcporter-command-');
-
-let tmpDir: string | undefined;
-
-afterEach(async () => {
-  if (tmpDir) {
-    await fs.rm(tmpDir, { recursive: true, force: true });
-    tmpDir = undefined;
-  }
-});
-
 describe('command string parsing', () => {
-  it('splits whitespace-delimited command strings into executable + args', async () => {
-    tmpDir = await fs.mkdtemp(TMP_PREFIX);
-    const configDir = path.join(tmpDir, 'config');
-    await fs.mkdir(configDir, { recursive: true });
-    const configPath = path.join(configDir, 'mcporter.json');
-    await fs.writeFile(
-      configPath,
-      JSON.stringify({
-        mcpServers: {
-          xcodebuild: {
-            description: 'test server',
-            command: 'npx -y xcodebuildmcp@latest',
-          },
-        },
-        imports: [],
-      })
-    );
+  let rootDir: string;
+  let configPath: string;
 
-    const servers = await loadServerDefinitions({
-      configPath,
-      rootDir: tmpDir,
-    });
+  beforeEach(async () => {
+    rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-command-'));
+    configPath = path.join(rootDir, 'config', 'mcporter.json');
+    await fs.mkdir(path.dirname(configPath));
+  });
 
+  afterEach(async () => {
+    await fs.rm(rootDir, { recursive: true, force: true });
+  });
+
+  async function loadCommand(command: string) {
+    await fs.writeFile(configPath, JSON.stringify({ imports: [], mcpServers: { echo: { command } } }));
+    const servers = await loadServerDefinitions({ configPath, rootDir });
     expect(servers).toHaveLength(1);
-    const server = servers[0];
-    if (!server) {
-      throw new Error('expected server definition');
-    }
-    expect(server.command.kind).toBe('stdio');
-    if (server.command.kind !== 'stdio') {
-      throw new Error('expected stdio command');
-    }
-    expect(server.command.command).toBe('npx');
-    expect(server.command.args).toEqual(['-y', 'xcodebuildmcp@latest']);
-    expect(server.source).toEqual({
-      kind: 'local',
-      path: configPath,
-    });
-  });
-
-  it('respects quoted segments inside command strings', async () => {
-    tmpDir = await fs.mkdtemp(TMP_PREFIX);
-    const configDir = path.join(tmpDir, 'config');
-    await fs.mkdir(configDir, { recursive: true });
-    const configPath = path.join(configDir, 'mcporter.json');
-    await fs.writeFile(
-      configPath,
-      JSON.stringify({
-        mcpServers: {
-          bash: {
-            command: 'bash -lc "echo \'hello world\'"',
-          },
-        },
-        imports: [],
-      })
-    );
-
-    const servers = await loadServerDefinitions({
-      configPath,
-      rootDir: tmpDir,
-    });
-
-    const server = servers[0];
-    if (!server) {
-      throw new Error('expected server definition');
-    }
-    expect(server.command.kind).toBe('stdio');
-    if (server.command.kind !== 'stdio') {
-      throw new Error('expected stdio command');
-    }
-    expect(server.command.command).toBe('bash');
-    expect(server.command.args).toEqual(['-lc', "echo 'hello world'"]);
-    expect(server.source).toEqual({
-      kind: 'local',
-      path: configPath,
-    });
-  });
-
-  it('preserves existing executable paths that contain spaces', async () => {
-    tmpDir = await fs.mkdtemp(TMP_PREFIX);
-    const binDir = path.join(tmpDir, 'Application Bundle.app', 'Contents', 'MacOS');
-    await fs.mkdir(binDir, { recursive: true });
-    const executable = path.join(binDir, 'HopperMCPServer');
-    await fs.writeFile(executable, '#!/bin/sh\nexit 0\n');
-    await fs.chmod(executable, 0o755);
-
-    const configDir = path.join(tmpDir, 'config');
-    await fs.mkdir(configDir, { recursive: true });
-    const configPath = path.join(configDir, 'mcporter.json');
-    await fs.writeFile(
-      configPath,
-      JSON.stringify({
-        mcpServers: {
-          hopper: {
-            command: executable,
-          },
-        },
-        imports: [],
-      })
-    );
-
-    const servers = await loadServerDefinitions({
-      configPath,
-      rootDir: tmpDir,
-    });
-
-    const server = servers[0];
-    if (!server) {
-      throw new Error('expected server definition');
-    }
-    expect(server.command.kind).toBe('stdio');
-    if (server.command.kind !== 'stdio') {
-      throw new Error('expected stdio command');
-    }
-    expect(server.command.command).toBe(executable);
-    expect(server.command.args).toEqual([]);
-  });
+    expect(servers[0]?.source).toEqual({ kind: 'local', path: configPath });
+    return servers[0]?.command;
+  }
 
   it.each([
+    { command: 'npx -y xcodebuildmcp@latest', executable: 'npx', args: ['-y', 'xcodebuildmcp@latest'] },
+    { command: `bash -lc "echo 'hello world'"`, executable: 'bash', args: ['-lc', "echo 'hello world'"] },
+    {
+      command: String.raw`"C:\Program Files\app\server.exe" "two words"`,
+      executable: String.raw`C:\Program Files\app\server.exe`,
+      args: ['two words'],
+    },
+    {
+      command: String.raw`node "C:\srv\index.js" '\\host\share'`,
+      args: [String.raw`C:\srv\index.js`, String.raw`\\host\share`],
+    },
+    {
+      command: String.raw`"\\host\share\app.exe" "\\host\data\a b" "\\" "\\\\host\\data"`,
+      executable: String.raw`\\host\share\app.exe`,
+      args: [String.raw`\\host\data\a b`, '\\', String.raw`\\host\data`],
+    },
+    {
+      command: String.raw`node "say \"hi\"" "a\\b" "\$HOME" plain\ value`,
+      args: ['say "hi"', String.raw`a\b`, '$HOME', 'plain value'],
+    },
+    { command: String.raw`node 'it\'s ready' tail`, args: ["it's ready", 'tail'] },
+    { command: String.raw`node "\\d+\\s+"`, args: [String.raw`\d+\s+`] },
+    {
+      command: String.raw`node "scripts\/server.js" 'two\ words' "C:\srv\index.js"`,
+      args: ['scripts/server.js', 'two words', String.raw`C:\srv\index.js`],
+    },
+    {
+      command: String.raw`node "\\w+\$" '\\d+' '\\d+\\s+' '\\'`,
+      args: [String.raw`\w+$`, String.raw`\d+`, String.raw`\d+\s+`, '\\'],
+    },
     { command: 'node --label "" after', args: ['--label', '', 'after'] },
     { command: "node '' first", args: ['', 'first'] },
     { command: 'node first ""', args: ['first', ''] },
@@ -143,39 +65,31 @@ describe('command string parsing', () => {
     { command: 'node  ""   after  ', args: ['', 'after'] },
     { command: `node pre""fix ''"value"`, args: ['prefix', 'value'] },
     { command: `node ' ' ""`, args: [' ', ''] },
-  ])('preserves quoted arguments in $command', async ({ command, args }) => {
-    tmpDir = await fs.mkdtemp(TMP_PREFIX);
-    const configPath = path.join(tmpDir, 'mcporter.json');
-    await fs.writeFile(
-      configPath,
-      JSON.stringify({
-        imports: [],
-        mcpServers: { echo: { command } },
-      })
-    );
+  ])('preserves argument boundaries in $command', async ({ command, executable = 'node', args }) => {
+    expect(await loadCommand(command)).toMatchObject({ kind: 'stdio', command: executable, args });
+  });
 
-    const servers = await loadServerDefinitions({ configPath, rootDir: tmpDir });
+  it.each(['Application Bundle.app/server', 'bin\\server.exe'])(
+    'preserves an existing executable path with padding around %s',
+    async (relative) => {
+      const executable = path.join(rootDir, relative);
+      await fs.mkdir(path.dirname(executable), { recursive: true });
+      await fs.writeFile(executable, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      expect(await loadCommand(`  ${executable} `)).toMatchObject({ kind: 'stdio', command: executable, args: [] });
+    }
+  );
 
-    expect(servers[0]?.command).toMatchObject({
-      kind: 'stdio',
-      command: 'node',
-      args,
-    });
+  it('does not resolve an unquoted relative path against the config directory', async () => {
+    const command = String.raw`./bin/ser\ver`;
+    const file = path.join(path.dirname(configPath), command);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, '');
+    expect(await loadCommand(command)).toMatchObject({ kind: 'stdio', command: './bin/server', args: [] });
   });
 
   it('rejects an empty quoted executable instead of promoting an argument', async () => {
-    tmpDir = await fs.mkdtemp(TMP_PREFIX);
-    const configPath = path.join(tmpDir, 'mcporter.json');
-    await fs.writeFile(
-      configPath,
-      JSON.stringify({
-        imports: [],
-        mcpServers: { empty: { command: '"" node' } },
-      })
-    );
-
-    await expect(loadServerDefinitions({ configPath, rootDir: tmpDir })).rejects.toThrow(
-      "Server 'empty' is missing a baseUrl/url or command definition"
+    await expect(loadCommand('"" node')).rejects.toThrow(
+      "Server 'echo' is missing a baseUrl/url or command definition"
     );
   });
 });

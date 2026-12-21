@@ -37,7 +37,7 @@ export function evaluateStdioLogPolicy(
 }
 
 if (STDIO_TRACE_ENABLED) {
-  console.log('[mcporter] STDIO trace logging enabled (set MCPORTER_STDIO_TRACE=0 to disable).');
+  console.error('[mcporter] STDIO trace logging enabled (set MCPORTER_STDIO_TRACE=0 to disable).');
 }
 
 export function ignoreStdioEmitterError(): void {}
@@ -46,7 +46,7 @@ export function flushStdioLogs(meta: ProcessStreamMeta): void {
   if (meta.flushed) return;
   meta.flushed = true;
   if (STDIO_TRACE_ENABLED) {
-    console.log(
+    console.error(
       `[mcporter] STDIO trace summary for ${meta.command ?? 'stdio server'}: stdin=${meta.stdinChunks?.length ?? 0} message(s), stdout=${meta.stdoutChunks?.length ?? 0} chunk(s), stderr=${meta.stderrChunks.length} chunk(s).`
     );
   }
@@ -57,17 +57,17 @@ export function flushStdioLogs(meta: ProcessStreamMeta): void {
   }
   meta.listeners.length = 0;
   if (evaluateStdioLogPolicy(stdioLogMode, meta.stderrChunks.length > 0, meta.code)) {
-    console.log(meta.command ? `[mcporter] stderr from ${meta.command}` : '[mcporter] stderr from stdio server');
-    process.stdout.write(meta.stderrChunks.join(''));
-    if (!meta.stderrChunks.at(-1)?.endsWith('\n')) console.log('');
+    console.error(meta.command ? `[mcporter] stderr from ${meta.command}` : '[mcporter] stderr from stdio server');
+    process.stderr.write(meta.stderrChunks.join(''));
+    if (!meta.stderrChunks.at(-1)?.endsWith('\n')) console.error('');
   }
   if (STDIO_TRACE_ENABLED && meta.stdoutChunks?.length) {
-    console.log(meta.command ? `[mcporter] stdout from ${meta.command}` : '[mcporter] stdout from stdio server');
-    process.stdout.write(meta.stdoutChunks.join(''));
-    if (!meta.stdoutChunks.at(-1)?.endsWith('\n')) console.log('');
+    console.error(meta.command ? `[mcporter] stdout from ${meta.command}` : '[mcporter] stdout from stdio server');
+    process.stderr.write(meta.stdoutChunks.join(''));
+    if (!meta.stdoutChunks.at(-1)?.endsWith('\n')) console.error('');
   }
   if (STDIO_TRACE_ENABLED && meta.stdinChunks?.length) {
-    console.log(meta.command ? `[mcporter] stdin to ${meta.command}` : '[mcporter] stdin to stdio server');
-    for (const entry of meta.stdinChunks) console.log(entry);
+    console.error(meta.command ? `[mcporter] stdin to ${meta.command}` : '[mcporter] stdin to stdio server');
+    for (const entry of meta.stdinChunks) console.error(entry);
   }
 }

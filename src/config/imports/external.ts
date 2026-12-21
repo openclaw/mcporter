@@ -27,7 +27,7 @@ export async function readExternalEntries(
 
   try {
     if (filePath.endsWith('.toml')) {
-      const parsed = parseToml(buffer) as Record<string, unknown>;
+      const parsed = parseToml(buffer.replace(/^\uFEFF/, '')) as Record<string, unknown>;
       return extractFromCodexConfig(parsed);
     }
 

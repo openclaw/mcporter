@@ -28,7 +28,7 @@ Set `protocolVersion` when a deployment needs a fixed policy:
 
 ## Output validation
 
-Tool output validation follows the declared JSON Schema dialect. The already-ignored `uint32` and `uint64` format annotations are omitted only from the validator's private compilation copy, avoiding repeated warnings while keeping returned tool metadata unchanged. Types, explicit numeric bounds, required fields, standard formats, and unrelated diagnostics retain their normal behavior.
+Tool output validation follows the declared JSON Schema dialect. The validator omits the Rust annotations `uint`, `uint32` and `uint64` from its private schema copy to avoid repeated warnings. Tool metadata, types, numeric bounds, required fields and standard formats are unchanged.
 
 ## Interactive requests
 

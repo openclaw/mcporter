@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { CliUsageError } from '../cli/errors.js';
 import { type LoadConfigOptions, type RawConfig, RawConfigSchema } from '../config-schema.js';
 import { expandHome } from '../env.js';
 import { parseJsonBuffer } from './imports/shared.js';
@@ -40,6 +41,14 @@ export async function loadConfigLayers(options: LoadConfigOptions, rootDir: stri
   return layers;
 }
 
+const accessProblems = new Map([
+  ['ENOENT', 'does not exist'],
+  ['ENOTDIR', 'does not exist (a parent path is not a directory)'],
+  ['EISDIR', 'is a directory, not a file'],
+  ['EACCES', 'cannot be read (permission denied)'],
+  ['EPERM', 'cannot be read (permission denied)'],
+]);
+
 export async function readConfigFile(configPath: string, explicit: boolean): Promise<RawConfig> {
   if (!explicit && !(await pathExistsAsync(configPath))) {
     return { mcpServers: {} };
@@ -48,6 +57,13 @@ export async function readConfigFile(configPath: string, explicit: boolean): Pro
     const buffer = await fs.readFile(configPath, 'utf8');
     return RawConfigSchema.parse(parseJsonBuffer(buffer));
   } catch (error) {
+    if (explicit && error instanceof Error && 'code' in error && typeof error.code === 'string') {
+      const problem = accessProblems.get(error.code);
+      if (problem) {
+        const message = `Config file ${configPath} ${problem}. Check the --config path or MCPORTER_CONFIG.`;
+        throw Object.assign(new CliUsageError(message), error, { cause: error, path: configPath });
+      }
+    }
     if (!explicit && isMissingConfigError(error)) {
       return { mcpServers: {} };
     }
