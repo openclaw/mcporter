@@ -1,10 +1,8 @@
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/client';
 
-type UnknownRecord = Record<string, unknown>;
+import { isRecord } from './config/imports/shared.js';
 
-function isRecord(value: unknown): value is UnknownRecord {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
+type UnknownRecord = Record<string, unknown>;
 
 function isOptionalString(record: UnknownRecord, key: string): boolean {
   return record[key] === undefined || typeof record[key] === 'string';

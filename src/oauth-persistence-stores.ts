@@ -68,9 +68,7 @@ export interface TokenCacheSecretStats {
   readonly encrypted: boolean;
 }
 
-// Counts the secret values in a tokenCacheDir without opening any of them, for
-// `config doctor`; 'absent' when the directory does not exist. Unreadable
-// files count as nothing, as the store itself treats them.
+// Count values for config doctor without opening encrypted fields.
 export async function describeTokenCacheDir(root: string): Promise<TokenCacheSecretStats | 'absent'> {
   try {
     await fs.access(root);
@@ -173,7 +171,6 @@ export class DirectoryPersistence implements OAuthPersistence {
     }
   }
 
-  // Seals the named plaintext string fields of a record when a password is set.
   private async sealFields<T extends object>(record: T, file: string, fields: readonly string[]): Promise<T> {
     const password = this.password();
     if (password === undefined) return record;
@@ -187,10 +184,7 @@ export class DirectoryPersistence implements OAuthPersistence {
     return copy as T;
   }
 
-  // Every write goes through here, under the tokens.json lock: without a
-  // password a directory that holds sealed values is refused and left as it
-  // is, as the vault is; with one, the files this write does not touch are
-  // sealed too, so the first write seals the whole directory.
+  // The lock covers both the update and first-write migration of untouched files.
   private async save(written: string, write: () => Promise<void>): Promise<void> {
     await this.reconcileServerUrl();
     await this.ensureDir();
@@ -216,7 +210,6 @@ export class DirectoryPersistence implements OAuthPersistence {
     );
   }
 
-  // The secret files this save did not write are sealed too.
   private async sealOtherFiles(written: string): Promise<void> {
     if (this.password() === undefined) return;
     if (written !== this.tokenPath) await this.sealJsonFile(this.tokenPath, 'tokens.json', TOKEN_SECRET_FIELDS);
@@ -244,7 +237,6 @@ export class DirectoryPersistence implements OAuthPersistence {
     if (fields.some((field) => sealed[field] !== record[field])) await writeJsonFile(file, sealed);
   }
 
-  // Opens the named fields that are sealed; plaintext fields are left as they are.
   private async openFields<T extends object>(
     record: T | undefined,
     file: string,
@@ -253,8 +245,9 @@ export class DirectoryPersistence implements OAuthPersistence {
     if (!record) return record;
     const copy: Record<string, unknown> = { ...(record as Record<string, unknown>) };
     for (const field of fields) {
-      if (!isVaultSecretJwe(copy[field])) continue;
-      copy[field] = await openVaultSecret(copy[field] as string, `${file}/${field}`, this.requirePassword());
+      const value = copy[field];
+      if (!isVaultSecretJwe(value)) continue;
+      copy[field] = await openVaultSecret(value, `${file}/${field}`, this.requirePassword());
     }
     return copy as T;
   }
@@ -280,8 +273,7 @@ export class DirectoryPersistence implements OAuthPersistence {
   }
 
   private async reconcileServerUrl(): Promise<void> {
-    // Every operation starts here: a `required` policy without a password
-    // refuses the directory, as readVaultState refuses the vault.
+    // Enforce the policy even when the directory does not exist yet.
     readVaultEncryptionSettings(process.env, this.vaultPolicy);
     await this.checkEncryptionMarker();
     if (!this.serverUrl) {
@@ -353,8 +345,6 @@ export class DirectoryPersistence implements OAuthPersistence {
   }
 
   async saveTokens(tokens: OAuthTokens): Promise<void> {
-    // Locked (in save) so clearRejectedCredentials cannot compare-then-unlink
-    // across a concurrent write.
     await this.save(this.tokenPath, async () => {
       await writeJsonFile(
         this.tokenPath,
@@ -465,18 +455,11 @@ export class DirectoryPersistence implements OAuthPersistence {
   }
 
   private async readStateAfterReconcile(): Promise<string | undefined> {
-    // Deliberately NOT corrupt-tolerant: a corrupt OAuth state must fail the
-    // flow closed. Returning undefined here would skip the CSRF state check on
-    // the authorization callback (see oauth.ts), so only the credential caches
-    // (tokens/client) degrade to re-auth.
+    // Corrupt state must fail closed. Returning undefined would skip callback state validation.
     return await this.openValue(await readJsonFile<string>(this.statePath), 'state.txt');
   }
 
-  // A present-but-corrupt credential cache (tokens/client) means "no usable
-  // credentials": degrade to re-auth instead of crashing the connection,
-  // mirroring VaultPersistence and the daemon/server-proxy readers. Genuine I/O
-  // faults still propagate (readJsonFile re-throws everything except ENOENT).
-  // OAuth state is intentionally excluded so its CSRF check still fails closed.
+  // A corrupt token or client cache can be replaced by reauthorization. Propagate I/O errors.
   private async readJsonOrUndefined<T>(filePath: string): Promise<T | undefined> {
     try {
       return await readJsonFile<T>(filePath);
@@ -537,12 +520,8 @@ export class DirectoryPersistence implements OAuthPersistence {
 
   async clear(scope: OAuthClearScope): Promise<void> {
     await this.reconcileServerUrl();
-    // Same lock as the saves, so a first-sealing sweep cannot write a file
-    // back after this unlinked it. Deleting is a modification: without a
-    // password a sealed directory is refused here too, as the vault is.
-    await withFileLock(this.tokenPath, async () => {
-      await this.clearFiles(scope);
-    });
+    // A concurrent sealing pass must not recreate the cleared files.
+    await withFileLock(this.tokenPath, () => this.clearFiles(scope));
   }
 
   private async clearFiles(scope: OAuthClearScope): Promise<void> {
@@ -566,7 +545,7 @@ export class DirectoryPersistence implements OAuthPersistence {
   }
 }
 
-export class VaultPersistence implements OAuthPersistence {
+class VaultPersistence implements OAuthPersistence {
   private tokenSnapshots: ReadonlyMap<string, OAuthTokens> | undefined;
   private clientSnapshots: ReadonlyMap<string, OAuthClientInformationMixed> | undefined;
 
@@ -576,12 +555,13 @@ export class VaultPersistence implements OAuthPersistence {
     return `${getOAuthVaultPath()} (vault)`;
   }
 
-  private async reconcileServerUrl(): Promise<void> {
+  private async save(patch: Parameters<typeof saveVaultEntry>[1]): Promise<void> {
     await reconcileVaultServerUrl(this.definition);
+    await saveVaultEntry(this.definition, patch);
   }
 
   async readSnapshot(): Promise<OAuthPersistenceSnapshot> {
-    await this.reconcileServerUrl();
+    await reconcileVaultServerUrl(this.definition);
     const recovery = await loadVaultEntryForRecovery(this.definition);
     this.tokenSnapshots = recovery.tokenSnapshots;
     this.clientSnapshots = recovery.clientSnapshots;
@@ -597,43 +577,36 @@ export class VaultPersistence implements OAuthPersistence {
   }
 
   async readTokens(): Promise<OAuthTokens | undefined> {
-    const snapshot = await this.readSnapshot();
-    return snapshot.tokens;
+    return (await this.readSnapshot()).tokens;
   }
 
   async saveTokens(tokens: OAuthTokens): Promise<void> {
-    await this.reconcileServerUrl();
+    await reconcileVaultServerUrl(this.definition);
     await saveVaultEntry(this.definition, { tokens: prepareStoredTokens(tokens) });
   }
 
   async readClientInfo(): Promise<OAuthClientInformationMixed | undefined> {
-    const snapshot = await this.readSnapshot();
-    return snapshot.clientInfo;
+    return (await this.readSnapshot()).clientInfo;
   }
 
   async saveClientInfo(info: OAuthClientInformationMixed): Promise<void> {
-    await this.reconcileServerUrl();
-    await saveVaultEntry(this.definition, { clientInfo: info });
+    return this.save({ clientInfo: info });
   }
 
   async readCodeVerifier(): Promise<string | undefined> {
-    const snapshot = await this.readSnapshot();
-    return snapshot.codeVerifier;
+    return (await this.readSnapshot()).codeVerifier;
   }
 
   async saveCodeVerifier(value: string): Promise<void> {
-    await this.reconcileServerUrl();
-    await saveVaultEntry(this.definition, { codeVerifier: value });
+    return this.save({ codeVerifier: value });
   }
 
   async readState(): Promise<string | undefined> {
-    const snapshot = await this.readSnapshot();
-    return snapshot.state;
+    return (await this.readSnapshot()).state;
   }
 
   async saveState(value: string): Promise<void> {
-    await this.reconcileServerUrl();
-    await saveVaultEntry(this.definition, { state: value });
+    return this.save({ state: value });
   }
 
   async readDiscoveryState(): Promise<OAuthDiscoveryState | undefined> {
@@ -641,8 +614,7 @@ export class VaultPersistence implements OAuthPersistence {
   }
 
   async saveDiscoveryState(value: OAuthDiscoveryState): Promise<void> {
-    await this.reconcileServerUrl();
-    await saveVaultEntry(this.definition, { discoveryState: value });
+    return this.save({ discoveryState: value });
   }
 
   async readAuthorizationServerUrl(): Promise<string | undefined> {
@@ -650,8 +622,7 @@ export class VaultPersistence implements OAuthPersistence {
   }
 
   async saveAuthorizationServerUrl(value: string): Promise<void> {
-    await this.reconcileServerUrl();
-    await saveVaultEntry(this.definition, { authorizationServerUrl: value });
+    return this.save({ authorizationServerUrl: value });
   }
 
   async readResourceUrl(): Promise<string | undefined> {
@@ -659,12 +630,11 @@ export class VaultPersistence implements OAuthPersistence {
   }
 
   async saveResourceUrl(value: string): Promise<void> {
-    await this.reconcileServerUrl();
-    await saveVaultEntry(this.definition, { resourceUrl: value });
+    return this.save({ resourceUrl: value });
   }
 
   async clear(scope: OAuthClearScope): Promise<void> {
-    await this.reconcileServerUrl();
+    await reconcileVaultServerUrl(this.definition);
     await clearVaultEntry(this.definition, scope);
   }
 
@@ -672,7 +642,7 @@ export class VaultPersistence implements OAuthPersistence {
     expectedTokens?: OAuthTokens,
     expectedClientInfo?: OAuthClientInformationMixed
   ): Promise<void> {
-    await this.reconcileServerUrl();
+    await reconcileVaultServerUrl(this.definition);
     await clearVaultTokensIfMatching(
       this.definition,
       expectedTokens,
@@ -899,60 +869,37 @@ export async function createOAuthPersistenceStores(
   logger?: Logger
 ): Promise<OAuthPersistence> {
   const vault = new VaultPersistence(definition);
-  const stores: OAuthPersistence[] = [vault];
   const serverUrl = definition.command.kind === 'http' ? definition.command.url.toString() : undefined;
 
   if (definition.tokenCacheDir) {
-    stores.unshift(
-      new DirectoryPersistence(definition.tokenCacheDir, logger, serverUrl, false, definition.oauthVaultEncryption)
+    const directory = new DirectoryPersistence(
+      definition.tokenCacheDir,
+      logger,
+      serverUrl,
+      false,
+      definition.oauthVaultEncryption
     );
+    return new CompositePersistence([directory, vault]);
   }
 
-  // Migrate legacy default per-server cache (~/.mcporter/<name>) into the vault if present.
-  const legacyDir = path.join(path.join(runtimeHome(), '.mcporter'), definition.name);
-  if (!definition.tokenCacheDir) {
-    const legacy = new DirectoryPersistence(legacyDir, logger, serverUrl, true, definition.oauthVaultEncryption);
-    const snapshot = await legacy.readSnapshot();
-    if (
-      snapshot.tokens ||
-      snapshot.clientInfo ||
-      snapshot.codeVerifier ||
-      snapshot.state ||
-      snapshot.discoveryState ||
-      snapshot.authorizationServerUrl ||
-      snapshot.resourceUrl
-    ) {
-      if (snapshot.tokens) {
-        await vault.saveTokens(snapshot.tokens);
-      }
-      if (snapshot.clientInfo) {
-        await vault.saveClientInfo(snapshot.clientInfo);
-      }
-      if (snapshot.codeVerifier) {
-        await vault.saveCodeVerifier(snapshot.codeVerifier);
-      }
-      if (snapshot.state) {
-        await vault.saveState(snapshot.state);
-      }
-      if (snapshot.discoveryState) {
-        await vault.saveDiscoveryState(snapshot.discoveryState);
-      }
-      if (snapshot.authorizationServerUrl) {
-        await vault.saveAuthorizationServerUrl(snapshot.authorizationServerUrl);
-      }
-      if (snapshot.resourceUrl) {
-        await vault.saveResourceUrl(snapshot.resourceUrl);
-      }
-      logger?.info?.(`Migrated legacy OAuth cache for '${definition.name}' into vault.`);
-      // With a password set the legacy plaintext files are removed once they
-      // are in the vault; without one they are kept as before.
-      if (readVaultEncryptionSettings(process.env, definition.oauthVaultEncryption).password !== undefined) {
-        await legacy.clear('all');
-      }
-    }
+  const legacyDir = path.join(runtimeHome(), '.mcporter', definition.name);
+  const legacy = new DirectoryPersistence(legacyDir, logger, serverUrl, true, definition.oauthVaultEncryption);
+  const snapshot = await legacy.readSnapshot();
+  if (!Object.values(snapshot).some(Boolean)) return vault;
+  if (snapshot.tokens) await vault.saveTokens(snapshot.tokens);
+  if (snapshot.clientInfo) await vault.saveClientInfo(snapshot.clientInfo);
+  if (snapshot.codeVerifier) await vault.saveCodeVerifier(snapshot.codeVerifier);
+  if (snapshot.state) await vault.saveState(snapshot.state);
+  if (snapshot.discoveryState) await vault.saveDiscoveryState(snapshot.discoveryState);
+  if (snapshot.authorizationServerUrl) await vault.saveAuthorizationServerUrl(snapshot.authorizationServerUrl);
+  if (snapshot.resourceUrl) await vault.saveResourceUrl(snapshot.resourceUrl);
+  logger?.info?.(`Migrated legacy OAuth cache for '${definition.name}' into vault.`);
+  // With a password set the legacy plaintext files are removed once they
+  // are in the vault; without one they are kept as before.
+  if (readVaultEncryptionSettings(process.env, definition.oauthVaultEncryption).password !== undefined) {
+    await legacy.clear('all');
   }
-
-  return stores.length === 1 ? vault : new CompositePersistence(stores);
+  return vault;
 }
 
 // Legacy artifacts are never written by live refresh winners, so clearing
@@ -962,27 +909,18 @@ export async function clearLegacyOAuthArtifacts(
   logger: Logger | undefined,
   scope: OAuthClearScope
 ): Promise<void> {
-  const legacyDir = path.join(path.join(runtimeHome(), '.mcporter'), definition.name);
+  const legacyDir = path.join(runtimeHome(), '.mcporter', definition.name);
   if (!definition.tokenCacheDir || legacyDir !== definition.tokenCacheDir) {
     const legacy = new DirectoryPersistence(legacyDir, logger, undefined, false, definition.oauthVaultEncryption);
     await legacy.clear(scope);
   }
 
-  // Known provider-specific legacy paths (gmail server writes to ~/.gmail-mcp/credentials.json).
-  const legacyFiles: string[] = [];
-  if (definition.name.toLowerCase() === 'gmail') {
-    legacyFiles.push(path.join(runtimeHome(), '.gmail-mcp', 'credentials.json'));
+  if (definition.name.toLowerCase() !== 'gmail') return;
+  const file = path.join(runtimeHome(), '.gmail-mcp', 'credentials.json');
+  try {
+    await fs.unlink(file);
+    logger?.info?.(`Cleared legacy OAuth cache file ${file}`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  await Promise.all(
-    legacyFiles.map(async (file) => {
-      try {
-        await fs.unlink(file);
-        logger?.info?.(`Cleared legacy OAuth cache file ${file}`);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          throw error;
-        }
-      }
-    })
-  );
 }

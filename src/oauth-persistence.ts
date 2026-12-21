@@ -7,7 +7,10 @@ import type {
 } from '@modelcontextprotocol/client';
 import type { ServerDefinition } from './config.js';
 import type { Logger } from './logging.js';
-import { clearLegacyOAuthArtifacts, createOAuthPersistenceStores } from './oauth-persistence-stores.js';
+import {
+  clearLegacyOAuthArtifacts,
+  createOAuthPersistenceStores as buildOAuthPersistence,
+} from './oauth-persistence-stores.js';
 import { readCachedAccessTokenWithPersistence } from './oauth-token-refresh.js';
 
 export type OAuthClearScope = 'all' | 'client' | 'tokens' | 'verifier' | 'state' | 'discovery';
@@ -26,11 +29,8 @@ export interface OAuthPersistence {
   describe(): string;
   readSnapshot(): Promise<OAuthPersistenceSnapshot>;
   readTokens(): Promise<StoredOAuthTokens | undefined>;
-  // Every backing store's own view of the tokens. readTokens() returns the
-  // first store that has any, which hides divergence: a partial save can leave
-  // a spent generation in the higher-priority store while a newer one sits
-  // behind it. Refresh reconciles across these before redeeming. Only the
-  // composite needs it; a single store's readTokens() is already its own view.
+  // A partial write can leave a spent token in the first store. Compare every
+  // store before redeeming a rotating refresh token.
   readTokensPerStore?(): Promise<OAuthTokens[]>;
   saveTokens(tokens: StoredOAuthTokens): Promise<void>;
   readClientInfo(): Promise<StoredOAuthClientInformation | undefined>;
@@ -54,9 +54,7 @@ export interface OAuthPersistence {
   ): Promise<void>;
 }
 
-export async function buildOAuthPersistence(definition: ServerDefinition, logger?: Logger): Promise<OAuthPersistence> {
-  return await createOAuthPersistenceStores(definition, logger);
-}
+export { buildOAuthPersistence };
 
 export async function clearOAuthCaches(
   definition: ServerDefinition,

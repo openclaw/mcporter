@@ -57,7 +57,7 @@ function decideUnderRefreshLock(
     return { kind: 'gone' };
   }
   const adopted = cachedTokensChanged(original, latest);
-  if (!shouldRefreshCachedToken(latest, skewSeconds)) {
+  if (!oauthAccessTokenNeedsRefresh(latest, skewSeconds)) {
     return { kind: 'use', accessToken: latest.access_token, adopted };
   }
   if (typeof latest.refresh_token !== 'string' || latest.refresh_token.trim().length === 0) {
@@ -69,27 +69,9 @@ function decideUnderRefreshLock(
   return { kind: 'redeem', tokens: latest, refreshToken: latest.refresh_token };
 }
 
-/**
- * Chooses which store's generation to redeem when the stores disagree.
- *
- * The composite read returns the first store holding any tokens, so a save that
- * only partly landed can leave a spent generation in the higher-priority store
- * while a newer one sits behind it. Redeeming the spent one is a replay, which
- * revokes the family — the loss the lock exists to prevent, reached through
- * storage rather than concurrency.
- *
- * Two deliberate limits keep this from breaking rejected-credential recovery:
- *
- * - It only overrides store priority when the stores hold *different* refresh
- *   tokens. Stores commonly differ in generation marker or expiry spelling while
- *   holding the same refresh token; redeeming either is identical, and that
- *   per-store divergence is what lets recovery tell a rejected generation apart
- *   from a concurrent winner.
- * - It never writes the winner back to the other stores. Flattening them to one
- *   generation would make recovery clear every copy, discarding a generation
- *   that should have survived. Divergence resolves on its own: the next
- *   successful refresh saves to every store.
- */
+// A partial save can leave a spent refresh token in the first store. Prefer the
+// newest usable token only when refresh tokens differ. Keep per-store generations
+// intact so recovery can distinguish a rejected save from a concurrent winner.
 export async function reconcilePersistedTokens(
   definition: ServerDefinition,
   persistence: OAuthPersistence,
@@ -109,12 +91,7 @@ export async function reconcilePersistedTokens(
     return await persistence.readTokens();
   }
 
-  let selected = candidates[0];
-  for (const candidate of candidates.slice(1)) {
-    if (selected === undefined || outranksForRedemption(candidate, selected)) {
-      selected = candidate;
-    }
-  }
+  const selected = candidates.reduce((best, candidate) => (outranksForRedemption(candidate, best) ? candidate : best));
   logger?.debug?.(
     `Persisted OAuth stores for '${definition.name}' hold different refresh tokens; redeeming the newest.`
   );
@@ -125,8 +102,8 @@ export async function reconcilePersistedTokens(
 // Failing that, the later expiry is the best evidence of which was issued last,
 // since generation markers are opaque and carry no ordering.
 function outranksForRedemption(candidate: OAuthTokens, incumbent: OAuthTokens): boolean {
-  const candidateDue = shouldRefreshCachedToken(candidate);
-  if (candidateDue !== shouldRefreshCachedToken(incumbent)) {
+  const candidateDue = oauthAccessTokenNeedsRefresh(candidate);
+  if (candidateDue !== oauthAccessTokenNeedsRefresh(incumbent)) {
     return !candidateDue;
   }
   const candidateExpiry = tokenExpirySeconds(candidate) ?? Number.NEGATIVE_INFINITY;
@@ -175,18 +152,7 @@ function cachedTokensChanged(original: OAuthTokens, current: OAuthTokens | undef
   return !sameOAuthTokenGeneration(current, original);
 }
 
-/**
- * Whether a persisted token is close enough to expiry that a refresh is due.
- *
- * The OAuth provider needs this to enforce that it never hands the MCP SDK an
- * expired-but-refreshable token: the SDK would redeem it outside the refresh
- * lock, which is the replay this module exists to prevent.
- */
-export function oauthAccessTokenNeedsRefresh(tokens: OAuthTokens): boolean {
-  return shouldRefreshCachedToken(tokens);
-}
-
-function shouldRefreshCachedToken(tokens: OAuthTokens, skewSeconds = TOKEN_EXPIRY_SKEW_SECONDS): boolean {
+export function oauthAccessTokenNeedsRefresh(tokens: OAuthTokens, skewSeconds = TOKEN_EXPIRY_SKEW_SECONDS): boolean {
   const expiresAt = tokenExpirySeconds(tokens);
   if (expiresAt !== undefined) {
     return expiresAt <= Math.floor(Date.now() / 1000) + skewSeconds;
@@ -263,10 +229,7 @@ function oauthErrorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') {
     return undefined;
   }
-  // `code` is where the MCP SDK's OAuthError carries the OAuth error code, so
-  // without it a real rejected grant would skip recovery and be replayed.
-  // Unrelated codes (an errno such as ECONNREFUSED) fall out of the caller's
-  // allowlist, which is what keeps a transport failure recoverable.
+  // The SDK uses code for OAuth errors. Only the allowlisted values trigger recovery.
   const { errorCode, code, name } = error as { errorCode?: unknown; code?: unknown; name?: unknown };
   for (const candidate of [errorCode, code]) {
     if (typeof candidate === 'string' && candidate.length > 0) {
@@ -300,7 +263,7 @@ export async function readCachedAccessTokenWithPersistence(
   if (definition.auth === 'refreshable_bearer') {
     return await readExplicitRefreshableBearerToken(definition, persistence, tokens, logger);
   }
-  if (!shouldRefreshCachedToken(tokens)) {
+  if (!oauthAccessTokenNeedsRefresh(tokens)) {
     return tokens.access_token;
   }
   if (typeof tokens.refresh_token !== 'string' || tokens.refresh_token.trim().length === 0) {
@@ -310,9 +273,8 @@ export async function readCachedAccessTokenWithPersistence(
     return tokens.access_token;
   }
   try {
-    return await withRefreshLock(
-      definition,
-      async () => await refreshCachedOAuthTokenUnderLock(definition, persistence, tokens, logger)
+    return await withRefreshLock(definition, () =>
+      refreshCachedOAuthTokenUnderLock(definition, persistence, tokens, logger)
     );
   } catch (error) {
     if (isFileLockTimeoutError(error)) {
@@ -435,7 +397,7 @@ async function refreshCachedOAuthTokenUnderLock(
 }
 
 // Every request issued while the refresh lock is held carries a deadline.
-export function boundedRefreshFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+function boundedRefreshFetch(input: string | URL, init?: RequestInit): Promise<Response> {
   return withRefreshRequestTimeout(fetch)(input, init);
 }
 
@@ -445,19 +407,8 @@ export function withRefreshRequestTimeout(fetchFn: FetchLike): FetchLike {
     await fetchFn(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS) });
 }
 
-/**
- * After a refresh fails with an unrecoverable OAuth error code, adopt the
- * tokens a concurrent refresh persisted first, or clear the dead credentials
- * so the rejected refresh token is never replayed (providers that rotate
- * refresh tokens treat replays as stolen-token signals and revoke the grant).
- * Returns the concurrent winner's access token, or undefined after clearing.
- *
- * The rejected token and the specific dynamic client registration used by the
- * refresh are compare-and-cleared under each store's lock. State and PKCE
- * verifier data belong to interactive auth and are never removed here. There
- * is no later unconditional live-store sweep, so any different generation is
- * preserved and adopted.
- */
+// Compare-and-clear only the rejected generation. Interactive state and PKCE
+// belong to the pending authorization. Adopt any concurrent winner below.
 async function recoverFromUnrecoverableRefresh(
   definition: ServerDefinition,
   persistence: OAuthPersistence,
@@ -495,7 +446,7 @@ async function readExplicitRefreshableBearerToken(
 ): Promise<string> {
   const refresh = definition.refresh;
   const skewSeconds = refresh?.refreshSkewSeconds ?? TOKEN_EXPIRY_SKEW_SECONDS;
-  if (!shouldRefreshCachedToken(tokens, skewSeconds)) {
+  if (!oauthAccessTokenNeedsRefresh(tokens, skewSeconds)) {
     return tokens.access_token;
   }
   if (!refresh) {
@@ -505,9 +456,8 @@ async function readExplicitRefreshableBearerToken(
     throw new Error(`Cached bearer token for '${definition.name}' is expired, but no refresh_token is available.`);
   }
   try {
-    return await withRefreshLock(
-      definition,
-      async () => await refreshBearerTokenUnderLock(definition, persistence, tokens, skewSeconds, logger)
+    return await withRefreshLock(definition, () =>
+      refreshBearerTokenUnderLock(definition, persistence, tokens, skewSeconds, logger)
     );
   } catch (error) {
     if (!isFileLockTimeoutError(error)) {
@@ -601,17 +551,9 @@ async function refreshBearerToken(definition: ServerDefinition, refreshToken: st
     'content-type': 'application/x-www-form-urlencoded',
   };
 
-  if (method === 'client_secret_post') {
-    if (clientId) {
-      body.set('client_id', clientId);
-    }
-    if (clientSecret) {
-      body.set('client_secret', clientSecret);
-    }
-  } else if (method === 'none') {
-    if (clientId) {
-      body.set('client_id', clientId);
-    }
+  if (method === 'client_secret_post' || method === 'none') {
+    if (clientId) body.set('client_id', clientId);
+    if (method === 'client_secret_post' && clientSecret) body.set('client_secret', clientSecret);
   } else {
     if (!clientId || !clientSecret) {
       throw new Error(`Refresh client credentials are required for '${method}'.`);
