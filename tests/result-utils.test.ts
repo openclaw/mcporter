@@ -552,3 +552,53 @@ describe('createCallResult structured accessors', () => {
     expect(result.text()).toBe('Structured fallback');
   });
 });
+
+describe('result collection', () => {
+  it('reads a resource getter once and still collects ordinary content', () => {
+    let reads = 0;
+    const result = createCallResult({
+      get contents() {
+        return ++reads === 1 ? [] : undefined;
+      },
+      content: [{ type: 'text', text: 'kept' }],
+    });
+    expect(result.text()).toBe('kept');
+    expect(result.images()).toBeNull();
+    expect(reads).toBe(1);
+  });
+
+  it('takes content and structured data independently in raw-before-result order', () => {
+    const content = [{ type: 'text', text: 'first' }];
+    const structuredContent = { json: { from: 'result' } };
+    const result = createCallResult({
+      raw: { raw: { content } },
+      result: { content: [{ type: 'text', text: 'second' }], structuredContent },
+    });
+    expect(result.content()).toBe(content);
+    expect(result.text()).toBe('first');
+    expect(result.structuredContent()).toBe(structuredContent);
+    expect(result.json()).toEqual({ from: 'result' });
+  });
+
+  it('keeps resource and tool blocks ordered across repeated reads', () => {
+    const result = createCallResult({
+      contents: [{ text: '{"from":"resource"}', mimeType: 'text/markdown' }],
+      content: [
+        { type: 'text', text: 'null' },
+        { type: 'resource', resource: { text: '{"from":"embedded"}' } },
+        { type: 'markdown', text: 'plain' },
+      ],
+    });
+    expect(result.markdown(' / ')).toBe('{"from":"resource"} / plain');
+    expect(result.json()).toEqual([{ from: 'resource' }, null, { from: 'embedded' }]);
+    expect(result.text('|')).toBe('{"from":"resource"}|null|{"from":"embedded"}|plain');
+  });
+
+  it('waits for JSON access before rejecting precision loss in a resource', () => {
+    const text = '{"id":730027840032501799}';
+    const result = createCallResult({ contents: [{ text }] });
+    expect(result.text()).toBe(text);
+    expect(() => result.json()).toThrow('Unsupported numeric precision');
+    expect(result.text()).toBe(text);
+  });
+});

@@ -16,11 +16,6 @@ import { consumeOutputFormat } from './output-format.js';
 import type { OutputFormat } from './output-utils.js';
 import { consumeTimeoutFlag } from './timeouts.js';
 
-export interface GenericLongFlagArgument {
-  key: string;
-  token: string;
-}
-
 export interface CallArgsParseResult {
   selector?: string;
   server?: string;
@@ -30,7 +25,7 @@ export interface CallArgsParseResult {
   args: Record<string, unknown>;
   schemaStringCoercionCandidates?: Record<string, string>;
   schemaArrayCoercionCandidates?: Record<string, string>;
-  genericLongFlagArguments?: GenericLongFlagArgument[];
+  genericLongFlagArguments?: Array<{ key: string; token: string }>;
   positionalArgs?: unknown[];
   tailLog: boolean;
   output: OutputFormat;
