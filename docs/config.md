@@ -6,10 +6,6 @@ read_when:
 
 # Configuration Guide
 
-## Overview
-
-mcporter keeps three configuration buckets in sync: repository-scoped JSON (`config/mcporter.json`), imported editor configs (Cursor, Claude, Codex, Windsurf, OpenCode, VS Code), and ad-hoc definitions supplied on the CLI. This guide explains how those sources merge, how to mutate them with `mcporter config ...`, and the safety rails around OAuth, env interpolation, and persistence.
-
 ## Quick Start
 
 1. Create `config/mcporter.json` at the repo root:
@@ -27,7 +23,7 @@ mcporter keeps three configuration buckets in sync: repository-scoped JSON (`con
    }
    ```
    The `$schema` property enables IDE autocomplete and validation. Use the raw GitHub URL for the latest schema, or copy `mcporter.schema.json` locally.
-2. Run `mcporter list linear` (or `mcporter config list linear`) to make sure the runtime can reach it.
+2. Run `mcporter config get linear` to inspect the definition. Run `mcporter list linear` to check connectivity.
 3. Use `mcporter config add shadcn https://www.shadcn.io/api/mcp` to persist another server without editing JSON.
 4. Authenticate any OAuth-backed server with either `mcporter auth <name>` or `mcporter config login <name>`; tokens land in the shared vault (`~/.mcporter/credentials.json`, or `$XDG_DATA_HOME/mcporter/credentials.json` when set) unless you override `tokenCacheDir`.
 
@@ -35,49 +31,43 @@ JSON and JSONC config files, including editor imports, accept a leading UTF-8 BO
 
 ## Config Resolution Order
 
-mcporter now merges home and project config files by default so global servers stay available inside repos. The order depends on how you invoke the CLI:
+An explicit path selects a single MCPorter config layer. That layer can still import editor servers. Set `"imports": []` in the selected file to limit discovery to its own entries.
 
-1. If you pass `--config <file>` (or set `--config` programmatically), only that file is used—no merging. Quoted home-relative paths such as `--config '~/.mcporter/mcporter.json'` expand consistently for reads and writes.
-2. If `MCPORTER_CONFIG` is set, only that file is used. With either explicit setting, a read failure names the path and the reason. `mcporter config add` can still create a missing file.
+1. `--config <file>` or the programmatic `configPath` takes precedence. Quoted home-relative paths such as `--config '~/.mcporter/mcporter.json'` expand consistently for reads and writes.
+2. Otherwise, `MCPORTER_CONFIG` can select a file. With either explicit setting, a read failure names the path and the reason. `mcporter config add` can still create a missing file.
 3. Otherwise, mcporter loads both of these layers (when present):
    - `$XDG_CONFIG_HOME/mcporter/mcporter.json[c]` when `XDG_CONFIG_HOME` is set, falling back to `~/.mcporter/mcporter.json[c]` when no XDG mcporter config exists
    - `<root>/config/mcporter.json`
      Entries from the project file override entries with the same name from the home file. Each layer still pulls in its own imports before merging.
 
-All `mcporter config …` mutations still write back to a single file: the explicit path when provided; otherwise the project config path (`<root>/config/mcporter.json`). To edit the home file explicitly, run commands like `mcporter config --config ~/.mcporter/mcporter.json add <name> …` or set `MCPORTER_CONFIG` in your shell profile.
+MCPorter uses absolute XDG paths when set. Empty or relative values fall back to `~/.mcporter`.
 
-mcporter honors XDG Base Directory env vars for its own paths when they are explicitly set to absolute paths:
+| Kind                       | XDG path                                        | Default                            |
+| -------------------------- | ----------------------------------------------- | ---------------------------------- |
+| Config                     | `$XDG_CONFIG_HOME/mcporter/mcporter.json[c]`    | `~/.mcporter/mcporter.json[c]`     |
+| [Vault](#vault-encryption) | `$XDG_DATA_HOME/mcporter/credentials.json`      | `~/.mcporter/credentials.json`     |
+| Schema cache               | `$XDG_CACHE_HOME/mcporter/<server>/schema.json` | `~/.mcporter/<server>/schema.json` |
 
-| Kind   | Env var           | mcporter path                                   | Legacy fallback      |
-| ------ | ----------------- | ----------------------------------------------- | -------------------- |
-| config | `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/mcporter/mcporter.json[c]`    | `~/.mcporter/...`    |
-| data   | `XDG_DATA_HOME`   | `$XDG_DATA_HOME/mcporter/credentials.json`      | `~/.mcporter/...`    | — see [Vault Encryption](#vault-encryption) |
-| cache  | `XDG_CACHE_HOME`  | `$XDG_CACHE_HOME/mcporter/<server>/schema.json` | `~/.mcporter/...`    |
-| state  | `XDG_STATE_HOME`  | `$XDG_STATE_HOME/mcporter/...`                  | `~/.mcporter/daemon` |
-
-Unset, empty, or relative XDG vars fall back to `~/.mcporter` for backwards compatibility. For config files only, an absolute `XDG_CONFIG_HOME` is XDG-first but still probes `~/.mcporter/mcporter.json[c]` when no XDG mcporter config exists, so embedders that sandbox unrelated tools with `XDG_CONFIG_HOME` do not accidentally hide the user's registry. Explicit overrides still win: `--config`/`MCPORTER_CONFIG` for config files, `tokenCacheDir` for per-server OAuth/schema cache directories, and `MCPORTER_DAEMON_DIR` for explicit isolated daemon namespaces. The production singleton daemon uses the OS account home independently of HOME/XDG; see [daemon isolation and migration](daemon.md).
+`tokenCacheDir` selects a per-server directory for OAuth and schema files. The shared daemon uses the OS account home independently of `HOME` and XDG settings. Migration also checks the old `$XDG_STATE_HOME/mcporter/daemon` location. See [daemon isolation and migration](daemon.md) for `MCPORTER_DAEMON_DIR`.
 
 ## Discovery & Precedence
 
-mcporter builds a merged view of all known servers before executing any command. The sources load in this order:
+Imports fill missing names. The first valid import wins across layers, so changing the project import order cannot replace a server already loaded from the home layer. To override it, define that name in the project's `mcpServers`. Ad-hoc targets take precedence for the current command.
 
-| Priority | Source                                                           | Notes                                                                                                                                                                                                                                                     |
-| -------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1        | Explicit `--http-url`, `--stdio`, or bare URL passed to commands | Highest priority, never cached unless `--persist` is supplied. Requires `--allow-http` for plain HTTP URLs.                                                                                                                                               |
-| 2        | `config/mcporter.json` (or the file passed via `--config`)       | Default path is `<root>/config/mcporter.json`; missing file returns an empty config so commands continue to work.                                                                                                                                         |
-| 3        | Imports listed in `"imports"`                                    | When you omit `imports`, mcporter loads `['cursor','claude-code','claude-desktop','codex','windsurf','opencode','vscode']`. When you specify a non-empty array, mcporter appends any omitted defaults after your list so shared presets remain available. |
+Omit `imports` to use Cursor, Claude Code, Claude Desktop, Codex, Windsurf, OpenCode and VS Code in that order. A nonempty list gives the named sources priority, then checks the remaining defaults. Use `"imports": []` to disable imports for that layer.
 
-Rules:
-
-- Later sources never override earlier ones. Local config always wins over imports; ad-hoc descriptors override both for the duration of a command.
-- Each merged server tracks its origin (local path vs. import path), so `mcporter config get <name>` can show you the path before you edit or remove the local copy with `mcporter config remove <name>`.
-- Imports remain read-only until you explicitly copy an entry via `mcporter config import <kind> --copy` or run `mcporter config add --copy-from claude-code:linear`.
+`mcporter config get <name>` shows the origin of a definition. Imports are read-only. To edit one locally, copy it with `mcporter config import <kind> --copy` or `mcporter config add linear --copy-from claude-code:linear`.
 
 ## CLI Workflows
 
-`mcporter config` is the entry point for reading and writing configuration files. Use the existing ad-hoc flags on `mcporter list|call|auth` when you want ephemeral definitions; once you’re ready to persist them, switch back to `mcporter config add`.
+`config add` writes to one file. The first matching choice wins.
 
-Use `--scope home|project` with `mcporter config add` to pick the write target explicitly. `project` is always the default (creating `config/mcporter.json` if needed); `home` writes to the XDG config path when `XDG_CONFIG_HOME` is set, otherwise `~/.mcporter/mcporter.json`, even when a project config is present. `--persist <path>` still takes precedence when you need a custom file.
+1. `--persist <path>` selects a custom file.
+2. `--scope home` selects the XDG or default home JSON file. `--scope project` selects `<root>/config/mcporter.json`.
+3. `--config` or `MCPORTER_CONFIG` selects the explicit file.
+4. Otherwise the target is `<root>/config/mcporter.json`, even if a home file exists.
+
+`--scope home` always writes `mcporter.json`. Creating that file can hide the `mcporter.jsonc` you currently use, or the fallback registry in `~/.mcporter` when XDG is set. Check the active paths with `mcporter config doctor`. To update an existing file, pass its path without `--scope`, for example `mcporter --config ~/.mcporter/mcporter.jsonc config add demo --stdio node --arg server.mjs`.
 
 `config add`, `config remove`, and `config import --copy` preserve supported unrelated top-level settings, including `daemonIdleTimeoutMs` and `daemon_idle_timeout_ms` as written, along with the `imports` list and unaffected server entries. Adding an existing server name or copying an import with a colliding name replaces the whole server entry rather than patching individual fields; omitted fields from the old entry are not retained.
 
@@ -140,13 +130,7 @@ Use `--scope home|project` with `mcporter config add` to pick the write target e
 
 ## Ad-hoc & Persistence
 
-- `--http-url` and `--stdio` flags live on `mcporter list|call|auth`, keeping `mcporter config` focused on persistent config files. Ad-hoc HTTP targets also accept repeatable `--header KEY=value` flags for private endpoints.
-- Names default to slugified hostnames or executable/script combos. Supply `--name` to improve reuse; mcporter uses that slug for OAuth caches even before persistence.
-- `--allow-http` is mandatory for cleartext endpoints so we never downgrade transport silently.
-- Add `--persist <path>` (defaulting to `config/mcporter.json` when omitted) to copy the ad-hoc definition into config. We reuse the same serializer as the import pipeline, so copying from Cursor → local config produces identical structure and preserves custom env/header fields.
-- When an ad-hoc HTTP server returns an OAuth challenge during `list`, `call`, or `auth`, the persisted entry is rewritten with `auth: "oauth"` so later commands use the cached OAuth path instead of retrying unauthenticated HTTP.
-- `--env KEY=VAL` entries merge with existing `env` dictionaries if you later persist the same server; nothing is lost when you alternate between CLI flags and JSON edits.
-- `--header KEY=VAL` entries merge into the persisted HTTP `headers` object when used with `--persist`; values support the same `$env:VAR`, `${VAR}`, and `${VAR:-fallback}` placeholders as config-file headers.
+Use `--http-url` or `--stdio` with `list`, `call` or `auth`. Plain HTTP requires `--allow-http`. Add `--persist <path>` to save the definition. This replaces any same-name entry, including its environment and headers. See [ad-hoc servers](adhoc.md#save-a-server) for examples and credential handling.
 
 ## Requested OAuth Scopes
 
