@@ -1,11 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildToolMetadata } from '../src/cli/generate/tools.js';
 import type { ListSummaryResult } from '../src/cli/list-format.js';
 import {
   buildAuthCommandHint,
   buildJsonListEntry,
   createEmptyStatusCounts,
-  printBriefTool,
   printSingleServerHeader,
   printToolDetail,
 } from '../src/cli/list-output.js';
@@ -13,6 +12,8 @@ import type { ServerDefinition } from '../src/config.js';
 import type { ServerToolInfo } from '../src/runtime.js';
 
 describe('list output helpers', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   const definition: ServerDefinition = {
     name: 'demo',
     description: 'Demo server',
@@ -21,15 +22,14 @@ describe('list output helpers', () => {
   };
 
   it('renders single server headers with tool counts and transport info', () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
     const summary = printSingleServerHeader(definition, 2, 42, 'HTTP https://demo.example.com/mcp', 'config/demo');
     expect(summary).toContain('2 tools');
     expect(summary).toContain('42ms');
     expect(summary).toContain('HTTP https://demo.example.com/mcp');
-    logSpy.mockRestore();
   });
 
-  it('prints tool details and indicates optional fields', () => {
+  it.each([false, true])('prints optional tool signatures (brief: %s)', (brief) => {
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const tool: ServerToolInfo = {
       name: 'add',
@@ -48,44 +48,17 @@ describe('list output helpers', () => {
       },
       outputSchema: { type: 'number' },
     };
-    const metadata = buildToolMetadata(tool);
-    const detail = printToolDetail(definition, metadata, true, true);
-    expect(detail.optionalOmitted).toBe(true);
-    expect(detail.examples.length).toBeGreaterThan(0);
-    logSpy.mockRestore();
-  });
-
-  it('prints brief tool signatures without examples or doc comments', () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const tool: ServerToolInfo = {
-      name: 'add',
-      description: 'Add numbers',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          a: { type: 'number', description: 'First operand' },
-          b: { type: 'number', description: 'Second operand' },
-          format: { type: 'string', enum: ['json', 'markdown'], description: 'Format' },
-          projectId: { type: 'string', description: 'Project context' },
-          initiativeId: { type: 'string', description: 'Initiative context' },
-          creatorId: { type: 'string', description: 'Creator filter' },
-        },
-        required: ['a', 'b'],
-      },
-      outputSchema: { type: 'number' },
-    };
-    const metadata = buildToolMetadata(tool);
-    const detail = printBriefTool(definition, metadata, true);
+    const detail = printToolDetail(definition, buildToolMetadata(tool), { brief, schema: true, requiredOnly: true });
     const lines = logSpy.mock.calls.map((call) => call.join(' '));
     expect(lines.some((line) => line.includes('function add('))).toBe(true);
-    expect(lines.some((line) => line.includes('@param a'))).toBe(false);
-    expect(lines.some((line) => line.includes('Examples:'))).toBe(false);
+    expect(lines.some((line) => line.includes('@param a'))).toBe(!brief);
+    expect(lines.some((line) => line.includes('"properties"'))).toBe(!brief);
+    expect(detail.examples.length > 0).toBe(!brief);
     expect(detail.optionalOmitted).toBe(true);
-    logSpy.mockRestore();
   });
 
   it('prints URL-based examples for ad-hoc HTTP servers', () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
     const adhocDefinition: ServerDefinition = {
       name: 'mcp-sentry-dev-mcp',
       description: 'Ad-hoc Sentry',
@@ -105,9 +78,8 @@ describe('list output helpers', () => {
       outputSchema: { type: 'object' },
     };
     const metadata = buildToolMetadata(tool);
-    const detail = printToolDetail(adhocDefinition, metadata, false, true);
+    const detail = printToolDetail(adhocDefinition, metadata, { brief: false, schema: false, requiredOnly: true });
     expect(detail.examples[0]).toContain("'https://mcp.sentry.dev/mcp?agent=1.use_sentry(");
-    logSpy.mockRestore();
   });
 
   it('builds JSON summaries for successful servers', () => {
@@ -119,7 +91,7 @@ describe('list output helpers', () => {
         { name: 'add', description: 'Add numbers', inputSchema: { type: 'object' }, outputSchema: { type: 'number' } },
       ],
     };
-    const entry = buildJsonListEntry(summary, 30, { includeSchemas: true });
+    const entry = buildJsonListEntry(summary, { includeSchemas: true });
     expect(entry.status).toBe('ok');
     expect(entry.tools?.[0]?.name).toBe('add');
     expect(entry.tools?.[0]?.inputSchema).toBeDefined();
@@ -132,7 +104,7 @@ describe('list output helpers', () => {
       durationMs: 1000,
       error: new Error('HTTP error 401'),
     };
-    const entry = buildJsonListEntry(summary, 5, { includeSchemas: false });
+    const entry = buildJsonListEntry(summary, { includeSchemas: false });
     expect(entry.status).toBe('auth');
     expect(entry.authCommand).toBe(buildAuthCommandHint(definition));
   });
@@ -164,10 +136,10 @@ describe('list output helpers', () => {
       tools: [],
     };
 
-    const minimal = buildJsonListEntry(summary, 30, { includeSchemas: false });
+    const minimal = buildJsonListEntry(summary, { includeSchemas: false });
     expect(minimal.sources).toBeUndefined();
 
-    const verbose = buildJsonListEntry(summary, 30, { includeSchemas: false, includeSources: true });
+    const verbose = buildJsonListEntry(summary, { includeSchemas: false, includeSources: true });
     expect(verbose.sources).toEqual(withSources.sources);
     expect(verbose.source).toEqual(withSources.source);
   });

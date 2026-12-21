@@ -22,6 +22,37 @@ describe('createCallResult text extraction', () => {
     expect(result.text()).toBe('Hello World');
   });
 
+  it('preserves empty blocks when joining text and markdown', () => {
+    const result = createCallResult({
+      content: [
+        { type: 'text', text: 'first' },
+        { type: 'markdown', text: '' },
+        { type: 'text', text: 'last' },
+      ],
+    });
+    expect(result.text()).toBe('first\n\nlast');
+    expect(result.markdown()).toBe('');
+  });
+
+  it('distinguishes an empty resource from missing text', () => {
+    expect(createCallResult({ contents: [{ uri: 'file:///empty', text: '' }] }).text()).toBe('');
+    expect(createCallResult({ content: [] }).text()).toBeNull();
+  });
+
+  it.each([
+    { type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' },
+    { type: 'resource_link', uri: 'fixture://file', name: 'file' },
+  ])('retains the raw fallback for $type alongside empty text', (block) => {
+    const result = createCallResult({ content: [{ type: 'text', text: '' }, block] });
+    expect(result.text()).toBeNull();
+    expect(result.content()).toContain(block);
+  });
+
+  it('keeps structured text when the content contains only a placeholder', () => {
+    const result = createCallResult({ content: [{ type: 'text', text: '' }], structuredContent: { text: 'kept' } });
+    expect(result.text()).toBe('kept');
+  });
+
   it('treats a modern complete result like the legacy result shape', () => {
     const result = createCallResult({
       resultType: 'complete',
@@ -519,5 +550,55 @@ describe('createCallResult structured accessors', () => {
     };
     const result = createCallResult(response);
     expect(result.text()).toBe('Structured fallback');
+  });
+});
+
+describe('result collection', () => {
+  it('reads a resource getter once and still collects ordinary content', () => {
+    let reads = 0;
+    const result = createCallResult({
+      get contents() {
+        return ++reads === 1 ? [] : undefined;
+      },
+      content: [{ type: 'text', text: 'kept' }],
+    });
+    expect(result.text()).toBe('kept');
+    expect(result.images()).toBeNull();
+    expect(reads).toBe(1);
+  });
+
+  it('takes content and structured data independently in raw-before-result order', () => {
+    const content = [{ type: 'text', text: 'first' }];
+    const structuredContent = { json: { from: 'result' } };
+    const result = createCallResult({
+      raw: { raw: { content } },
+      result: { content: [{ type: 'text', text: 'second' }], structuredContent },
+    });
+    expect(result.content()).toBe(content);
+    expect(result.text()).toBe('first');
+    expect(result.structuredContent()).toBe(structuredContent);
+    expect(result.json()).toEqual({ from: 'result' });
+  });
+
+  it('keeps resource and tool blocks ordered across repeated reads', () => {
+    const result = createCallResult({
+      contents: [{ text: '{"from":"resource"}', mimeType: 'text/markdown' }],
+      content: [
+        { type: 'text', text: 'null' },
+        { type: 'resource', resource: { text: '{"from":"embedded"}' } },
+        { type: 'markdown', text: 'plain' },
+      ],
+    });
+    expect(result.markdown(' / ')).toBe('{"from":"resource"} / plain');
+    expect(result.json()).toEqual([{ from: 'resource' }, null, { from: 'embedded' }]);
+    expect(result.text('|')).toBe('{"from":"resource"}|null|{"from":"embedded"}|plain');
+  });
+
+  it('waits for JSON access before rejecting precision loss in a resource', () => {
+    const text = '{"id":730027840032501799}';
+    const result = createCallResult({ contents: [{ text }] });
+    expect(result.text()).toBe(text);
+    expect(() => result.json()).toThrow('Unsupported numeric precision');
+    expect(result.text()).toBe(text);
   });
 });

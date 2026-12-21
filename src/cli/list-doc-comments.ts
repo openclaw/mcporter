@@ -15,115 +15,43 @@ export function buildDocComment(
     return undefined;
   }
   const tint = colorize ? extraDimText : (value: string): string => value;
-  const highlightParam = colorize ? (value: string): string => yellowText(value) : (value: string): string => value;
-  const highlightName = colorize ? (value: string): string => cyanText(value) : (value: string): string => value;
-  const lines: string[] = [];
-  lines.push(tint('/**'));
-  let hasDescription = false;
+  const lines = [tint('/**')];
+
   for (const line of descriptionLines) {
-    const trimmed = line.trimEnd();
-    if (trimmed.trim().length > 0) {
-      const wrapped = wrapCommentText(trimmed);
-      for (const segment of wrapped) {
-        lines.push(tint(` * ${segment}`));
-      }
-      hasDescription = true;
-    }
+    for (const segment of wrapCommentText(line)) lines.push(tint(` * ${segment}`));
   }
-  if (hasDescription && paramDocs.length > 0) {
+  if (lines.length > 1 && paramDocs.length > 0) {
     lines.push(tint(' *'));
   }
   for (const option of paramDocs) {
-    const optionLines = formatParamDoc(option, DEFAULT_WRAP_WIDTH, {
-      colorize,
-      highlightParam,
-      highlightName,
-    });
-    lines.push(...optionLines);
+    const name = option.property + (option.required ? '' : '?');
+    const label = `@param ${name}`;
+    const prefix = tint(` * ${' '.repeat(label.length + 1)}`);
+    const width = DEFAULT_WRAP_WIDTH - label.length - 1;
+    const [first = '', ...rest] = option.description?.split(/\r?\n/) ?? [];
+    const [start, ...continuations] = wrapCommentText(first, width);
+    const heading = colorize ? yellowText('@param ') + cyanText(name) : label;
+    lines.push(tint(' * ') + heading + (start ? tint(` ${start}`) : ''));
+    for (const line of continuations) lines.push(prefix + tint(line));
+    for (const text of rest) {
+      for (const line of wrapCommentText(text, width)) lines.push(prefix + tint(line));
+    }
   }
   lines.push(tint(' */'));
   return lines;
 }
 
-function formatParamDoc(
-  option: GeneratedOption,
-  wrapWidth: number,
-  config: {
-    colorize: boolean;
-    highlightParam: (value: string) => string;
-    highlightName: (value: string) => string;
-  }
-): string[] {
-  const { colorize, highlightParam, highlightName } = config;
-  const descriptionLines = option.description?.split(/\r?\n/) ?? [''];
-  const optionalSuffix = option.required ? '' : '?';
-  const plainLabel = `@param ${option.property}${optionalSuffix}`;
-  const continuationPrefix = colorize
-    ? extraDimText(` * ${' '.repeat(plainLabel.length + 1)}`)
-    : ` * ${' '.repeat(plainLabel.length + 1)}`;
-  const rendered: string[] = [];
-  descriptionLines.forEach((entry, index) => {
-    const suffix = entry.trimEnd();
-    if (index === 0) {
-      const lineParts = [
-        colorize ? extraDimText(' * ') : ' * ',
-        highlightParam('@param '),
-        highlightName(`${option.property}${optionalSuffix}`),
-      ];
-      if (suffix.length > 0) {
-        const wrapped = wrapCommentText(suffix, wrapWidth - plainLabel.length - 1);
-        if (wrapped.length > 0) {
-          lineParts.push(colorize ? extraDimText(` ${wrapped[0]}`) : ` ${wrapped[0]}`);
-          rendered.push(lineParts.join(''));
-          for (const continuation of wrapped.slice(1)) {
-            rendered.push(`${continuationPrefix}${colorize ? extraDimText(continuation) : continuation}`);
-          }
-          return;
-        }
-      }
-      rendered.push(lineParts.join(''));
-      return;
-    }
-    if (suffix.length > 0) {
-      const wrapped = wrapCommentText(suffix, wrapWidth - plainLabel.length - 1);
-      if (wrapped.length === 0) {
-        return;
-      }
-      const [first, ...rest] = wrapped;
-      if (!first) {
-        return;
-      }
-      rendered.push(`${continuationPrefix}${colorize ? extraDimText(first) : first}`);
-      for (const segment of rest) {
-        rendered.push(`${continuationPrefix}${colorize ? extraDimText(segment) : segment}`);
-      }
-    }
-  });
-  return rendered;
-}
-
 export function wrapCommentText(text: string, width = DEFAULT_WRAP_WIDTH): string[] {
-  if (!text) {
-    return [];
-  }
-  const words = text.split(/\s+/).filter(Boolean);
-  if (words.length === 0) {
-    return [];
-  }
   const lines: string[] = [];
-  let current = words[0] ?? '';
-  for (let index = 1; index < words.length; index += 1) {
-    const word = words[index];
-    if (!word) {
-      continue;
-    }
-    if (`${current} ${word}`.length > width) {
+  let current = '';
+  for (const word of text.split(/\s+/)) {
+    if (!word) continue;
+    if (current && current.length + 1 + word.length > width) {
       lines.push(current);
-      current = word;
-    } else {
-      current += ` ${word}`;
+      current = '';
     }
+    current = current ? `${current} ${word}` : word;
   }
-  lines.push(current);
+  if (current) lines.push(current);
   return lines;
 }

@@ -7,7 +7,7 @@ import { Client as ModernClient } from '@modelcontextprotocol/client';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport, TransportSendOptions } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ServerDefinition } from '../src/config.js';
 import { createRuntime, MCPORTER_VERSION } from '../src/runtime.js';
 import { RecordTransport, type RecordedMessage } from '../src/runtime/record-transport.js';
@@ -35,6 +35,11 @@ class StubTransport implements Transport {
 }
 
 describe('record/replay transports', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
   it('records one NDJSON line per send and recv with metadata', async () => {
     const recordPath = await tempRecordingPath();
     const inner = new StubTransport();
@@ -494,15 +499,10 @@ describe('record/replay transports', () => {
     );
   });
 
-  it('surfaces unused recorded requests through normal runtime close', async () => {
-    const tempHome = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-replay-runtime-'));
+  it.each(['runtime', 'CLI'])('surfaces unused recorded requests through normal %s close', async (caller) => {
+    const tempHome = await recordingHome();
     const configPath = path.join(tempHome, 'mcporter.json');
     const recordingPath = path.join(tempHome, '.mcporter', 'recordings', 'partial.ndjson');
-    const originalHome = process.env.HOME;
-    const originalUserProfile = process.env.USERPROFILE;
-    const originalReplay = process.env.MCPORTER_REPLAY;
-    const originalReplayServer = process.env.MCPORTER_REPLAY_SERVER;
-
     await fs.writeFile(
       configPath,
       JSON.stringify({
@@ -541,47 +541,31 @@ describe('record/replay transports', () => {
       'utf8'
     );
 
-    process.env.HOME = tempHome;
-    process.env.USERPROFILE = tempHome;
-    process.env.MCPORTER_REPLAY = 'partial';
-    process.env.MCPORTER_REPLAY_SERVER = 'linear';
-
-    try {
+    vi.stubEnv('MCPORTER_REPLAY', 'partial');
+    vi.stubEnv('MCPORTER_REPLAY_SERVER', 'linear');
+    const message = `Replay ended for server 'linear' with 1 recorded request still unused; next expected recv tools/call {"name":"second","arguments":{}}.`;
+    if (caller === 'runtime') {
       const runtime = await createRuntime({ configPath });
       await runtime.callTool('linear', 'first');
-
-      await expect(runtime.close()).rejects.toThrow(
-        'Replay ended for server \'linear\' with 1 recorded request still unused; next expected recv tools/call {"name":"second","arguments":{}}.'
-      );
-    } finally {
-      if (originalHome === undefined) {
-        delete process.env.HOME;
-      } else {
-        process.env.HOME = originalHome;
-      }
-      if (originalUserProfile === undefined) {
-        delete process.env.USERPROFILE;
-      } else {
-        process.env.USERPROFILE = originalUserProfile;
-      }
-      if (originalReplay === undefined) {
-        delete process.env.MCPORTER_REPLAY;
-      } else {
-        process.env.MCPORTER_REPLAY = originalReplay;
-      }
-      if (originalReplayServer === undefined) {
-        delete process.env.MCPORTER_REPLAY_SERVER;
-      } else {
-        process.env.MCPORTER_REPLAY_SERVER = originalReplayServer;
-      }
-      await fs.rm(tempHome, { recursive: true, force: true });
+      await expect(runtime.close()).rejects.toThrow(message);
+      return;
     }
+    const exitCode = process.exitCode;
+    onTestFinished(() => {
+      process.exitCode = exitCode;
+    });
+    vi.stubEnv('MCPORTER_DISABLE_AUTORUN', '1');
+    vi.stubEnv('MCPORTER_NO_FORCE_EXIT', '1');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { runCli } = await import('../src/cli.js');
+    await expect(runCli(['--config', configPath, 'call', 'linear.first', '--output', 'json'])).rejects.toThrow(message);
+    expect(log).toHaveBeenCalled();
   });
 
   it(
     'replays an accepted modern MRTR recording with the caller elicitation handler',
     async () => {
-      const tempHome = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-replay-mrtr-'));
+      await recordingHome();
       const session = 'accepted-mrtr';
       const definition: ServerDefinition = {
         name: 'modern',
@@ -597,47 +581,19 @@ describe('record/replay transports', () => {
         action: 'accept' as const,
         content: { confirm: true },
       }));
-      const originalEnvironment = {
-        HOME: process.env.HOME,
-        USERPROFILE: process.env.USERPROFILE,
-        MCPORTER_RECORD: process.env.MCPORTER_RECORD,
-        MCPORTER_REPLAY: process.env.MCPORTER_REPLAY,
-      };
-
-      process.env.HOME = tempHome;
-      process.env.USERPROFILE = tempHome;
-      process.env.MCPORTER_RECORD = session;
-      delete process.env.MCPORTER_REPLAY;
-
-      try {
-        const recordingRuntime = await createRuntime({ servers: [definition], elicitationHandler: acceptingHandler });
+      for (const mode of ['record', 'replay']) {
+        vi.stubEnv('MCPORTER_RECORD', mode === 'record' ? session : undefined);
+        vi.stubEnv('MCPORTER_REPLAY', mode === 'replay' ? session : undefined);
+        const runtime = await createRuntime({ servers: [definition], elicitationHandler: acceptingHandler });
         try {
           await expect(
-            recordingRuntime.callTool('modern', 'confirm_delete', { args: { target: 'recorded-item' } })
+            runtime.callTool('modern', 'confirm_delete', { args: { target: 'recorded-item' } })
           ).resolves.toMatchObject({ content: [{ type: 'text', text: 'deleted recorded-item' }] });
         } finally {
-          await recordingRuntime.close();
+          await runtime.close();
         }
-
-        delete process.env.MCPORTER_RECORD;
-        process.env.MCPORTER_REPLAY = session;
-        const replayRuntime = await createRuntime({ servers: [definition], elicitationHandler: acceptingHandler });
-        try {
-          await expect(
-            replayRuntime.callTool('modern', 'confirm_delete', { args: { target: 'recorded-item' } })
-          ).resolves.toMatchObject({ content: [{ type: 'text', text: 'deleted recorded-item' }] });
-        } finally {
-          await replayRuntime.close();
-        }
-
-        expect(acceptingHandler).toHaveBeenCalledTimes(2);
-      } finally {
-        for (const [key, value] of Object.entries(originalEnvironment)) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-        await fs.rm(tempHome, { recursive: true, force: true });
       }
+      expect(acceptingHandler).toHaveBeenCalledTimes(2);
     },
     budget(15_000)
   );
@@ -692,9 +648,24 @@ describe('record/replay transports', () => {
   });
 });
 
-async function tempRecordingPath(): Promise<string> {
+async function recordingTempDir(): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-record-replay-'));
-  return path.join(dir, 'session.ndjson');
+  onTestFinished(() => fs.rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function recordingHome(): Promise<string> {
+  const home = await recordingTempDir();
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('MCPORTER_RECORD', undefined);
+  vi.stubEnv('MCPORTER_RECORD_SERVER', undefined);
+  vi.stubEnv('MCPORTER_REPLAY_SERVER', undefined);
+  return home;
+}
+
+async function tempRecordingPath(): Promise<string> {
+  return path.join(await recordingTempDir(), 'session.ndjson');
 }
 
 async function writeRecording(entries: RecordedMessage[]): Promise<string> {

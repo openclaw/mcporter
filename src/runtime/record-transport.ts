@@ -20,7 +20,7 @@ export type RecordedMessage = JSONRPCMessage & {
 };
 
 const initializedRecordingPaths = new Map<string, Promise<void>>();
-export const PRIVATE_RECORDING_DIR_MODE = 0o700;
+const PRIVATE_RECORDING_DIR_MODE = 0o700;
 export const PRIVATE_RECORDING_FILE_MODE = 0o600;
 
 export class RecordTransport implements Transport {
@@ -43,8 +43,7 @@ export class RecordTransport implements Transport {
         pid: { get: () => (opts.inner as { pid?: unknown }).pid },
       });
     }
-    const finishAuth = (opts.inner as { finishAuth?: (authorizationCode: string, iss?: string) => Promise<void> })
-      .finishAuth;
+    const finishAuth = (opts.inner as Pick<RecordTransport, 'finishAuth'>).finishAuth;
     if (finishAuth) {
       this.finishAuth = (authorizationCode, iss) => finishAuth.call(opts.inner, authorizationCode, iss);
     }
@@ -192,7 +191,7 @@ export function resolveRecordingConfigPath(sessionName: string): string {
   return path.join(legacyMcporterDir(), 'recordings', `${normalized}.config.json`);
 }
 
-export function normalizeRecordingSessionName(sessionName: string): string {
+function normalizeRecordingSessionName(sessionName: string): string {
   const normalized = sessionName.trim();
   if (!normalized) {
     throw new Error('Recording session name is required.');

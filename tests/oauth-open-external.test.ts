@@ -1,117 +1,31 @@
-import { EventEmitter } from 'node:events';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChildProcess } from 'node:child_process';
+import { describe, expect, it, vi } from 'vitest';
 import { __oauthInternals } from '../src/oauth.js';
 
 describe('openExternal', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('opens the browser with the macOS open command', () => {
-    const child = new EventEmitter() as EventEmitter & { unref: () => void };
-    child.unref = vi.fn();
-    const launch = vi.fn(() => child as unknown as ReturnType<typeof import('node:child_process').spawn>);
-    const url = 'https://example.com/auth';
-
-    __oauthInternals.openExternal(url, 'darwin', launch as unknown as typeof import('node:child_process').spawn);
-
-    expect(launch).toHaveBeenCalledWith('open', [url], {
+  const url = 'https://example.com/auth?q="quoted"&redirect_uri=http://127.0.0.1:1234/callback';
+  it.each([
+    ['darwin', 'open', [url]],
+    ['linux', 'xdg-open', [url]],
+    ['win32', 'rundll32', ['url.dll,FileProtocolHandler', url]],
+  ] as const)('passes the URL as a single argument and handles a missing helper on %s', (platform, command, args) => {
+    const child = new ChildProcess();
+    const unref = vi.spyOn(child, 'unref').mockImplementation(() => {});
+    const launch = vi.fn(() => child);
+    __oauthInternals.openExternal(url, platform, launch);
+    expect(launch).toHaveBeenCalledWith(command, args, {
       stdio: 'ignore',
       detached: true,
+      ...(platform === 'win32' ? { windowsHide: true } : {}),
     });
-    expect(child.unref).toHaveBeenCalled();
-  });
-
-  it('swallows xdg-open error events on linux', () => {
-    const child = new EventEmitter() as EventEmitter & { unref: () => void };
-    child.unref = vi.fn();
-    const launch = vi.fn(() => child as unknown as ReturnType<typeof import('node:child_process').spawn>);
-
-    expect(() =>
-      __oauthInternals.openExternal(
-        'https://example.com/auth',
-        'linux',
-        launch as unknown as typeof import('node:child_process').spawn
-      )
-    ).not.toThrow();
-    expect(launch).toHaveBeenCalledWith('xdg-open', ['https://example.com/auth'], {
-      stdio: 'ignore',
-      detached: true,
-    });
+    expect(unref).toHaveBeenCalledOnce();
     expect(() => child.emit('error', Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))).not.toThrow();
-    expect(child.unref).toHaveBeenCalled();
   });
-
-  it('swallows open error events on darwin', () => {
-    const child = new EventEmitter() as EventEmitter & { unref: () => void };
-    child.unref = vi.fn();
-    const launch = vi.fn(() => child as unknown as ReturnType<typeof import('node:child_process').spawn>);
-
+  it('allows the printed URL fallback when spawning fails synchronously', () => {
     expect(() =>
-      __oauthInternals.openExternal(
-        'https://example.com/auth',
-        'darwin',
-        launch as unknown as typeof import('node:child_process').spawn
-      )
+      __oauthInternals.openExternal(url, 'linux', () => {
+        throw new Error('headless');
+      })
     ).not.toThrow();
-    expect(launch).toHaveBeenCalledWith('open', ['https://example.com/auth'], {
-      stdio: 'ignore',
-      detached: true,
-    });
-    expect(child.listenerCount('error')).toBeGreaterThan(0);
-    expect(() => child.emit('error', Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))).not.toThrow();
-    expect(child.unref).toHaveBeenCalled();
-  });
-
-  it('swallows rundll32 error events on win32', () => {
-    const child = new EventEmitter() as EventEmitter & { unref: () => void };
-    child.unref = vi.fn();
-    const launch = vi.fn(() => child as unknown as ReturnType<typeof import('node:child_process').spawn>);
-    const url = 'https://example.com/auth?client_id=abc&redirect_uri=http://127.0.0.1:1234/callback';
-
-    expect(() =>
-      __oauthInternals.openExternal(url, 'win32', launch as unknown as typeof import('node:child_process').spawn)
-    ).not.toThrow();
-    expect(launch).toHaveBeenCalledWith('rundll32', ['url.dll,FileProtocolHandler', url], {
-      stdio: 'ignore',
-      detached: true,
-      windowsHide: true,
-    });
-    expect(child.listenerCount('error')).toBeGreaterThan(0);
-    expect(() => child.emit('error', Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))).not.toThrow();
-    expect(child.unref).toHaveBeenCalled();
-  });
-
-  it('opens the browser via rundll32 FileProtocolHandler on Windows (no cmd.exe)', () => {
-    const child = new EventEmitter() as EventEmitter & { unref: () => void };
-    child.unref = vi.fn();
-    const launch = vi.fn(() => child as unknown as ReturnType<typeof import('node:child_process').spawn>);
-    const url = 'https://example.com/auth?client_id=abc&redirect_uri=http://127.0.0.1:1234/callback';
-
-    __oauthInternals.openExternal(url, 'win32', launch as unknown as typeof import('node:child_process').spawn);
-
-    expect(launch).toHaveBeenCalledWith('rundll32', ['url.dll,FileProtocolHandler', url], {
-      stdio: 'ignore',
-      detached: true,
-      windowsHide: true,
-    });
-    expect(child.unref).toHaveBeenCalled();
-  });
-
-  it('does not pass quote- or ampersand-bearing OAuth URLs through cmd.exe on Windows', () => {
-    const child = new EventEmitter() as EventEmitter & { unref: () => void };
-    child.unref = vi.fn();
-    const launch = vi.fn(() => child as unknown as ReturnType<typeof import('node:child_process').spawn>);
-    const url = 'https://example.com/auth?q="evil"&redirect_uri=http://127.0.0.1:1234/callback';
-
-    __oauthInternals.openExternal(url, 'win32', launch as unknown as typeof import('node:child_process').spawn);
-
-    const [exe, args] = launch.mock.calls[0] as unknown as [string, string[]];
-    expect(exe).toBe('rundll32');
-    expect(args).toEqual(['url.dll,FileProtocolHandler', url]);
-    // Must not use cmd /c start (command-interpreter boundary).
-    expect(exe.toLowerCase()).not.toContain('cmd');
-    expect(args.some((a) => a === '/c' || a.toLowerCase() === 'start')).toBe(false);
-    expect(child.unref).toHaveBeenCalled();
   });
 });

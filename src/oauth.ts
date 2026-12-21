@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcess, type SpawnOptions, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { URL } from 'node:url';
@@ -105,36 +105,22 @@ export class OAuthRedirectUriMismatchError extends Error {
   }
 }
 
-// openExternal attempts to launch the system browser cross-platform.
-function openExternal(url: string, platform: NodeJS.Platform = process.platform, launch: typeof spawn = spawn) {
-  const stdio = 'ignore';
+type BrowserLauncher = (command: string, args: string[], options: SpawnOptions) => Pick<ChildProcess, 'on' | 'unref'>;
+function openExternal(url: string, platform: NodeJS.Platform = process.platform, launch: BrowserLauncher = spawn) {
+  // Pass the URL directly to FileProtocolHandler. cmd.exe would interpret query metacharacters.
+  const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'rundll32' : 'xdg-open';
+  const args = platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
   try {
-    if (platform === 'darwin') {
-      const child = launch('open', [url], { stdio, detached: true });
-      child.on('error', () => {}); // swallow ENOENT when `open` is missing
-      child.unref();
-    } else if (platform === 'win32') {
-      // Shell-free: do not pass the OAuth URL through cmd.exe. Command metacharacters
-      // such as `&` in query strings are still parsed by cmd even when argv is split.
-      // rundll32 FileProtocolHandler treats the URL as a document path, not command text.
-      const child = launch('rundll32', ['url.dll,FileProtocolHandler', url], {
-        stdio,
-        detached: true,
-        windowsHide: true,
-      });
-      child.on('error', () => {}); // swallow ENOENT when rundll32 is missing
-      child.unref();
-    } else {
-      try {
-        const child = launch('xdg-open', [url], { stdio, detached: true });
-        child.on('error', () => {}); // swallow ENOENT on headless servers
-        child.unref();
-      } catch {
-        // headless server — no browser available
-      }
-    }
+    const child = launch(command, args, {
+      stdio: 'ignore',
+      detached: true,
+      ...(platform === 'win32' ? { windowsHide: true } : {}),
+    });
+    // A missing browser helper can fail asynchronously. The caller also prints the URL.
+    child.on('error', () => {});
+    child.unref();
   } catch {
-    // best-effort: fall back to printing URL
+    // Spawn can also fail synchronously on a headless host.
   }
 }
 
@@ -142,41 +128,31 @@ type AuthorizationDeferred = ReturnType<typeof Promise.withResolvers<OAuthAuthor
 
 class PersistentOAuthClientProvider implements OAuthClientProvider {
   private readonly metadata: OAuthClientMetadata;
-  private readonly logger: OAuthLogger;
-  private readonly persistence: OAuthPersistence;
-  private redirectUrlValue: URL;
   private authorizationDeferred: AuthorizationDeferred | null = null;
   private authorizationRedirectStarted = false;
   // One interactive authorization transaction per provider: concurrent SDK auth() flows
   // (background GET reconnect + bridged POST both hitting 401) must not each open a
   // prompt, because only one persisted PKCE verifier can complete (issue #247).
-  private interactiveAuthorization: { challenge: string | null; claimedAt: number } | null = null;
+  private authorizationStartedAt: number | undefined;
   private readonly pendingVerifiersByChallenge = new Map<string, string>();
   private freshClientRegistration?: StoredOAuthClientInformation;
   private server?: http.Server;
 
   private constructor(
     private readonly definition: ServerDefinition,
-    persistence: OAuthPersistence,
-    redirectUrl: URL,
-    logger: OAuthLogger,
+    private readonly persistence: OAuthPersistence,
+    private readonly redirectUrlValue: URL,
+    private readonly logger: OAuthLogger,
     private readonly usesDynamicPort: boolean,
     private readonly options: OAuthSessionOptions = {}
   ) {
-    this.redirectUrlValue = redirectUrl;
-    this.logger = logger;
-    this.persistence = persistence;
     this.metadata = {
       client_name: definition.clientName ?? `mcporter (${definition.name})`,
       redirect_uris: [this.redirectUrlValue.toString()],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
-      // Omit scope so the MCP SDK can derive it from the server's metadata
-      // (resource metadata scopes_supported or auth server scopes_supported).
-      // Hardcoding 'mcp:tools' breaks providers like Granola whose auth server
-      // does not recognise that scope value.
-      // If oauthScope is explicitly configured, prefer that exact value.
+      // Leave scope to SDK discovery unless the operator supplied it.
       ...(definition.oauthScope !== undefined ? { scope: definition.oauthScope || undefined } : {}),
     };
   }
@@ -216,7 +192,7 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
           reject(new Error('Failed to determine callback port'));
         }
       });
-      server.once('error', (error) => reject(error));
+      server.once('error', reject);
     });
 
     const redirectUrl = overrideRedirect
@@ -241,22 +217,15 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
       options
     );
     provider.attachServer(server);
-    return {
-      provider,
-      close: async () => {
-        await provider.close();
-      },
-    };
+    return { provider, close: () => provider.close() };
   }
 
-  // attachServer listens for the OAuth redirect and resolves/rejects the deferred code promise.
   private attachServer(server: http.Server) {
     this.server = server;
     server.on('request', async (req, res) => {
       try {
-        const url = req.url ?? '';
-        const parsed = new URL(url, this.redirectUrlValue);
-        const expectedPath = this.redirectUrlValue.pathname || '/callback';
+        const parsed = new URL(req.url ?? '', this.redirectUrlValue);
+        const expectedPath = this.redirectUrlValue.pathname || CALLBACK_PATH;
         if (parsed.pathname !== expectedPath) {
           res.statusCode = 404;
           res.end('Not found');
@@ -272,37 +241,27 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
           res.setHeader('Content-Type', 'text/html');
           res.end('<html><body><h1>Authorization failed</h1><p>Invalid OAuth state</p></body></html>');
           this.authorizationDeferred?.reject(new Error('Invalid OAuth state'));
-          this.authorizationDeferred = null;
-          this.clearInteractiveAuthorization();
-          return;
-        }
-        if (code) {
+        } else if (code) {
           this.logger.info(`Received OAuth authorization code for ${this.definition.name}`);
           res.statusCode = 200;
           res.setHeader('Content-Type', 'text/html');
           res.end('<html><body><h1>Authorization successful</h1><p>You can return to the CLI.</p></body></html>');
           this.authorizationDeferred?.resolve({ code, iss });
-          this.authorizationDeferred = null;
-          this.clearInteractiveAuthorization();
         } else if (error) {
           res.statusCode = 400;
           res.setHeader('Content-Type', 'text/html');
           res.end('<html><body><h1>Authorization failed</h1><p>Return to the CLI for details.</p></body></html>');
           this.authorizationDeferred?.reject(new Error('OAuth authorization failed.'));
-          this.authorizationDeferred = null;
-          this.clearInteractiveAuthorization();
         } else {
           res.statusCode = 400;
           res.end('Missing authorization code');
           this.authorizationDeferred?.reject(new Error('Missing authorization code'));
-          this.authorizationDeferred = null;
-          this.clearInteractiveAuthorization();
         }
       } catch (error) {
         this.authorizationDeferred?.reject(error);
-        this.authorizationDeferred = null;
-        this.clearInteractiveAuthorization();
       }
+      this.authorizationDeferred = null;
+      this.clearInteractiveAuthorization();
     });
   }
 
@@ -375,28 +334,8 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
     return await this.refreshedTokens(stored);
   }
 
-  /**
-   * Refreshes an expiring token under the cross-process refresh lock before the
-   * SDK sees it.
-   *
-   * This is the interception point for SDK-driven refresh. The SDK redeems a
-   * rotating refresh token itself whenever tokens() hands it an expired one.
-   * Returning an already-refreshed token starves the proactive branch, so the
-   * redemption happens once under the lock instead of racing every other
-   * process that shares the credential. The distinct fresh-token post-401 path
-   * is wrapped by onOAuthUnauthorized().
-   *
-   * The locked transaction is re-entrant per call chain, so an SDK auth() flow
-   * that already holds the lock does not deadlock on this read.
-   *
-   * Returning an expired token that still carries a refresh token is never
-   * safe here: the SDK redeems whenever this method yields a refresh token — it
-   * never checks expiry — so the redemption would land outside the lock. That
-   * cannot be avoided by withholding the refresh token either, because the SDK
-   * re-persists this method's return value when `issuer` is unset and would
-   * destroy the token instead. So when a due refresh does not produce a usable
-   * token, this fails the connect rather than offering a redeemable stale one.
-   */
+  // The SDK can redeem any refresh token it sees outside our lock. Refresh first,
+  // then refuse stale credentials if another process has not yet saved a usable set.
   private async refreshedTokens(stored: StoredOAuthTokens | undefined): Promise<StoredOAuthTokens | undefined> {
     if (!stored || this.definition.auth === 'refreshable_bearer') {
       return stored;
@@ -487,7 +426,7 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
       return;
     }
     // Claim synchronously, before any await, so a concurrent redirect sees the claim.
-    this.interactiveAuthorization = { challenge, claimedAt: Date.now() };
+    this.authorizationStartedAt = Date.now();
     const claimedVerifier = challenge ? this.pendingVerifiersByChallenge.get(challenge) : undefined;
     if (challenge) {
       this.pendingVerifiersByChallenge.delete(challenge);
@@ -506,11 +445,8 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
         await this.options.onAuthorizationUrl(request);
         return;
       }
-      // No callback registered (serve/daemon path): reject the pending
-      // authorization so waiters fail fast with a server-named
-      // error instead of waiting out the timeout on a browser handshake nobody
-      // will complete. Never throw here: the SDK invokes this from unawaited send
-      // paths, where a throw becomes an unhandled rejection that kills the daemon.
+      // SDK send paths may not await this method. Reject the deferred so callers see
+      // the error without an unhandled rejection or a browser timeout.
       const suppressed = new BrowserLaunchSuppressedError(this.definition.name);
       this.logger.warn(suppressed.message);
       const deferred = this.ensureAuthorizationDeferred();
@@ -548,7 +484,6 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
     return value.trim();
   }
 
-  // invalidateCredentials removes cached files to force the next OAuth flow.
   async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): Promise<void> {
     if (scope === 'all' || scope === 'verifier') {
       // The pending transaction's verifier is gone; let the next flow claim a new prompt.
@@ -591,7 +526,6 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
     return this.ensureAuthorizationDeferred().promise;
   }
 
-  // close stops the temporary callback server created for the OAuth session.
   async close(): Promise<void> {
     if (this.authorizationDeferred) {
       // If the CLI is tearing down mid-flow, reject the pending wait promise so runtime shutdown isn't blocked.
@@ -615,19 +549,19 @@ class PersistentOAuthClientProvider implements OAuthClientProvider {
   }
 
   private hasActiveInteractiveAuthorization(): boolean {
-    if (!this.interactiveAuthorization) {
+    if (this.authorizationStartedAt === undefined) {
       return false;
     }
-    if (Date.now() - this.interactiveAuthorization.claimedAt > INTERACTIVE_AUTHORIZATION_TTL_MS) {
+    if (Date.now() - this.authorizationStartedAt > INTERACTIVE_AUTHORIZATION_TTL_MS) {
       // The prompt outlived the authorization-code timeout; treat it as abandoned.
-      this.interactiveAuthorization = null;
+      this.authorizationStartedAt = undefined;
       return false;
     }
     return true;
   }
 
   private clearInteractiveAuthorization(): void {
-    this.interactiveAuthorization = null;
+    this.authorizationStartedAt = undefined;
     this.pendingVerifiersByChallenge.clear();
   }
 
@@ -689,24 +623,21 @@ export interface OAuthSession {
   close: () => Promise<void>;
 }
 
-// createOAuthSession spins up a file-backed OAuth provider and callback server for the target definition.
 export async function createOAuthSession(
   definition: ServerDefinition,
   logger: OAuthLogger,
   options: OAuthSessionOptions = {}
 ): Promise<OAuthSession> {
   const { provider, close } = await PersistentOAuthClientProvider.create(definition, logger, options);
-  const waitForAuthorizationCode = () => provider.waitForAuthorizationCode();
-  const waitForAuthorizationResponse = () => provider.waitForAuthorizationResponse();
-  const hasAuthorizationRedirectStarted = () => provider.hasAuthorizationRedirectStarted();
   return {
     provider,
-    waitForAuthorizationCode,
-    waitForAuthorizationResponse,
-    hasAuthorizationRedirectStarted,
+    waitForAuthorizationCode: () => provider.waitForAuthorizationCode(),
+    waitForAuthorizationResponse: () => provider.waitForAuthorizationResponse(),
+    hasAuthorizationRedirectStarted: () => provider.hasAuthorizationRedirectStarted(),
     close,
   };
 }
+
 export interface OAuthLogger {
   info(message: string): void;
   warn(message: string): void;

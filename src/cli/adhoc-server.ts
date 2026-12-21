@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { CommandSpec, ServerDefinition } from '../config.js';
-import { __configInternals } from '../config.js';
+import { ensureHttpAcceptHeader } from '../config-normalize.js';
 import { isRecord } from '../config/imports/shared.js';
 import { expandHome } from '../env.js';
 import { withFileLock, writeTextFileAtomic } from '../fs-json.js';
@@ -31,14 +31,13 @@ export interface EphemeralServerResolution {
 const TEMP_SOURCE = { kind: 'local', path: '<adhoc>' } as const;
 
 export function resolveEphemeralServer(spec: EphemeralServerSpec): EphemeralServerResolution {
-  if (!spec.httpUrl && !spec.stdioCommand) {
-    throw new CliUsageError('Ad-hoc servers require either --http-url or --stdio.');
-  }
-  if (spec.httpUrl && spec.stdioCommand) {
-    throw new CliUsageError('Cannot combine --http-url and --stdio in the same ad-hoc server.');
-  }
-
+  let command: CommandSpec;
+  let inferredName: string;
+  const persistedEntry: Record<string, unknown> = {};
   if (spec.httpUrl) {
+    if (spec.stdioCommand) {
+      throw new CliUsageError('Cannot combine --http-url and --stdio in the same ad-hoc server.');
+    }
     const url = new URL(spec.httpUrl);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
       throw new CliUsageError(`Unsupported protocol '${url.protocol}' for --http-url.`);
@@ -46,67 +45,34 @@ export function resolveEphemeralServer(spec: EphemeralServerSpec): EphemeralServ
     if (url.protocol === 'http:' && !spec.allowInsecureHttp) {
       throw new CliUsageError('HTTP endpoints require --allow-http to confirm insecure usage.');
     }
-    const command: CommandSpec = {
-      kind: 'http',
-      url,
-      headers: __configInternals.ensureHttpAcceptHeader(spec.headers),
-    };
-    const canonical = spec.name ? undefined : canonicalKeepAliveName(command);
-    const name = normalizeEphemeralName(spec.name ?? canonical ?? inferNameFromUrl(url));
-    const lifecycle = resolveLifecycle(name, undefined, command);
-    const definition: ServerDefinition = {
-      name,
-      description: spec.description,
-      command,
-      env: spec.env && Object.keys(spec.env).length > 0 ? spec.env : undefined,
-      source: TEMP_SOURCE,
-      lifecycle,
-    };
-    const persistedEntry: Record<string, unknown> = {
-      baseUrl: url.href,
-      ...(spec.description ? { description: spec.description } : {}),
-      ...(spec.env && Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
-      ...(spec.headers && Object.keys(spec.headers).length > 0 ? { headers: spec.headers } : {}),
-      ...(lifecycle ? { lifecycle: serializeLifecycle(lifecycle) } : {}),
-    };
-    return { definition, name, persistedEntry };
+    command = { kind: 'http', url, headers: ensureHttpAcceptHeader(spec.headers) };
+    inferredName = inferNameFromUrl(url);
+    persistedEntry.baseUrl = url.href;
+  } else if (spec.stdioCommand) {
+    const parts = splitCommandLine(spec.stdioCommand);
+    const [binary, ...rest] = parts;
+    if (!binary) throw new CliUsageError('--stdio requires a non-empty command.');
+    const args = rest.concat(spec.stdioArgs ?? []);
+    command = { kind: 'stdio', command: binary, args, cwd: spec.cwd ? path.resolve(spec.cwd) : process.cwd() };
+    inferredName = inferNameFromCommand(parts);
+    persistedEntry.command = binary;
+    if (args.length) persistedEntry.args = args;
+  } else {
+    throw new CliUsageError('Ad-hoc servers require either --http-url or --stdio.');
   }
 
-  const stdioCommand = spec.stdioCommand as string;
-  const parts = splitCommandLine(stdioCommand);
-  if (parts.length === 0 || parts[0] === '') {
-    throw new CliUsageError('--stdio requires a non-empty command.');
-  }
-  const [commandBinary, ...commandRest] = parts as [string, ...string[]];
-  const commandArgs = commandRest.concat(spec.stdioArgs ?? []);
-  const cwd = spec.cwd ? path.resolve(spec.cwd) : process.cwd();
-  const command: CommandSpec = {
-    kind: 'stdio',
-    command: commandBinary,
-    args: commandArgs,
-    cwd,
-  };
-  const canonical = spec.name ? undefined : canonicalKeepAliveName(command);
-  const name = normalizeEphemeralName(spec.name ?? canonical ?? inferNameFromCommand(parts));
+  const name = normalizeEphemeralName(spec.name ?? canonicalKeepAliveName(command) ?? inferredName);
   const lifecycle = resolveLifecycle(name, undefined, command);
-  const definition: ServerDefinition = {
-    name,
-    description: spec.description,
-    command,
-    env: spec.env && Object.keys(spec.env).length > 0 ? spec.env : undefined,
-    source: TEMP_SOURCE,
-    lifecycle,
-  };
-  const persistedEntry: Record<string, unknown> = {
-    command: commandBinary,
-    ...(commandArgs.length > 0 ? { args: commandArgs } : {}),
-    ...(spec.description ? { description: spec.description } : {}),
-    ...(spec.env && Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
-    ...(lifecycle ? { lifecycle: serializeLifecycle(lifecycle) } : {}),
-  };
-  if (spec.cwd) {
-    persistedEntry.cwd = spec.cwd;
-  }
+  const env = spec.env && Object.keys(spec.env).length ? spec.env : undefined;
+  const definition = { name, description: spec.description, command, env, source: TEMP_SOURCE, lifecycle };
+  if (spec.description) persistedEntry.description = spec.description;
+  if (env) persistedEntry.env = env;
+  if (command.kind === 'http' && spec.headers && Object.keys(spec.headers).length)
+    persistedEntry.headers = spec.headers;
+  if (lifecycle)
+    persistedEntry.lifecycle =
+      lifecycle.mode === 'keep-alive' && lifecycle.idleTimeoutMs !== undefined ? lifecycle : lifecycle.mode;
+  if (command.kind === 'stdio' && spec.cwd) persistedEntry.cwd = spec.cwd;
   return { definition, name, persistedEntry };
 }
 
@@ -187,18 +153,8 @@ function inferPackageFromWrapper(parts: string[]): string | undefined {
 }
 
 function stripPackageVersion(token: string): string {
-  if (token.startsWith('@')) {
-    const secondAt = token.indexOf('@', 1);
-    if (secondAt !== -1) {
-      return token.slice(0, secondAt);
-    }
-    return token;
-  }
-  const versionAt = token.indexOf('@');
-  if (versionAt > 0) {
-    return token.slice(0, versionAt);
-  }
-  return token;
+  const versionAt = token.indexOf('@', 1);
+  return versionAt === -1 ? token : token.slice(0, versionAt);
 }
 
 function normalizeEphemeralName(value: string): string {
@@ -257,19 +213,4 @@ export function splitCommandLine(input: string): string[] {
     result.push(current);
   }
   return result;
-}
-
-function serializeLifecycle(
-  lifecycle: ReturnType<typeof resolveLifecycle>
-): string | { mode: 'keep-alive'; idleTimeoutMs?: number } | undefined {
-  if (!lifecycle) {
-    return undefined;
-  }
-  if (lifecycle.mode === 'keep-alive' && lifecycle.idleTimeoutMs === undefined) {
-    return 'keep-alive';
-  }
-  if (lifecycle.mode === 'keep-alive') {
-    return { mode: 'keep-alive', idleTimeoutMs: lifecycle.idleTimeoutMs };
-  }
-  return 'ephemeral';
 }

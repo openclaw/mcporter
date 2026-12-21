@@ -7,7 +7,7 @@ import { renderAdhocServerHelpLines } from './adhoc-help.js';
 import { persistPreparedEphemeralServer, prepareEphemeralServerTarget } from './ephemeral-target.js';
 import { splitHttpToolSelector } from './http-utils.js';
 import { chooseClosestIdentifier, renderIdentifierResolutionMessages } from './identifier-helpers.js';
-import { formatExampleBlock } from './list-detail-helpers.js';
+import { formatExampleBlock } from './list-signature.js';
 import type { ListSummaryResult, StatusCategory } from './list-format.js';
 import { classifyListError, formatSourceSuffix, renderServerListRow } from './list-format.js';
 import { CliUsageError } from './errors.js';
@@ -16,9 +16,6 @@ import type { ToolMetadata } from './generate/tools.js';
 import {
   buildAuthCommandHint,
   buildJsonListEntry,
-  createEmptyStatusCounts,
-  type ListJsonServerEntry,
-  printBriefTool,
   printSingleServerHeader,
   printToolDetail,
   summarizeStatusCounts,
@@ -62,100 +59,11 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
     }
     const previousStdioLogMode = setStdioLogMode('silent');
     try {
-      const servers = runtime.getDefinitions();
-      const perServerTimeoutMs = resolveListTimeout(flags.timeoutMs);
-      const serverChecks = servers.map((server) => ({
-        server,
-        timeoutMs: resolveListTimeout(flags.timeoutMs, server),
-      }));
-      const perServerTimeoutSeconds = Math.round(perServerTimeoutMs / 1000);
-
-      if (servers.length === 0) {
-        if (flags.quiet) {
-          return;
-        }
-        if (flags.format === 'json') {
-          const payload = {
-            mode: 'list',
-            counts: createEmptyStatusCounts(),
-            servers: [] as ListJsonServerEntry[],
-          };
-          console.log(JSON.stringify(payload, null, 2));
-        } else {
-          console.log('No MCP servers configured.');
-        }
-        return;
-      }
-
-      if (!flags.quiet && flags.format === 'text') {
-        console.log(
-          `mcporter ${MCPORTER_VERSION} — Listing ${servers.length} server(s) (per-server timeout: ${perServerTimeoutSeconds}s${serverChecks.some(({ timeoutMs }) => timeoutMs !== perServerTimeoutMs) ? `; Chrome auto-connect: ${Math.max(...serverChecks.map(({ timeoutMs }) => timeoutMs)) / 1000}s` : ''})`
-        );
-      }
-      const spinner =
-        !flags.quiet && flags.format === 'text' && supportsSpinner
-          ? ora(`Discovering ${servers.length} server(s)…`).start()
-          : undefined;
-      const renderResults = !flags.quiet && flags.format === 'text';
-      let completedCount = 0;
-
-      const tasks = serverChecks.map(({ server, timeoutMs }) =>
-        checkListServer(runtime, server, timeoutMs, flags.disableOAuth).then((result) => {
-          if (renderResults) {
-            const rendered = renderServerListRow(result, timeoutMs, { verbose: flags.verbose });
-            completedCount += 1;
-            if (spinner) {
-              spinner.stop();
-              console.log(rendered.line);
-              const remaining = servers.length - completedCount;
-              if (remaining > 0) {
-                spinner.text = `Listing servers… ${completedCount}/${servers.length}`;
-                spinner.start();
-              }
-            } else {
-              console.log(rendered.line);
-            }
-          }
-          return { result, timeoutMs };
-        })
-      );
-
-      const results = await Promise.all(tasks);
-      const jsonEntries = results.map(({ result, timeoutMs }) =>
-        buildJsonListEntry(result, Math.round(timeoutMs / 1000), {
-          includeSchemas: Boolean(flags.schema),
-          includeSources: Boolean(flags.verbose || flags.includeSources),
-          includeConnectionInfo: flags.verbose,
-        })
-      );
-      const counts = summarizeStatusCounts(jsonEntries);
-      maybeSetListExitCode(jsonEntries, flags);
-
-      if (flags.quiet) {
-        return;
-      }
-
-      if (flags.format === 'json') {
-        console.log(JSON.stringify({ mode: 'list', counts, servers: jsonEntries }, null, 2));
-        return;
-      }
-
-      if (spinner) {
-        spinner.stop();
-      }
-      const okSummary = `${counts.ok} healthy`;
-      const parts = [
-        okSummary,
-        ...(counts.auth > 0 ? [`${counts.auth} auth required`] : []),
-        ...(counts.offline > 0 ? [`${counts.offline} offline`] : []),
-        ...(counts.http > 0 ? [`${counts.http} http errors`] : []),
-        ...(counts.error > 0 ? [`${counts.error} errors`] : []),
-      ];
-      console.log(`✔ Listed ${servers.length} server${servers.length === 1 ? '' : 's'} (${parts.join('; ')}).`);
-      return;
+      await listAllServers(runtime, flags);
     } finally {
       setStdioLogMode(previousStdioLogMode);
     }
+    return;
   }
 
   if (!requestedTool) {
@@ -183,16 +91,12 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       : undefined;
   const transportSummary = formatTransportSummary(definition);
   const startedAt = Date.now();
-  if (flags.statusOnly) {
-    const previousStdioLogMode = flags.quiet || flags.format === 'json' ? setStdioLogMode('silent') : undefined;
-    try {
+  const previousStdioLogMode = flags.quiet || flags.format === 'json' ? setStdioLogMode('silent') : undefined;
+  try {
+    if (flags.statusOnly) {
       const result = await checkListServer(runtime, definition, timeoutMs, flags.disableOAuth);
       await persistPreparedEphemeralServer(runtime, prepared);
-      const entry = buildJsonListEntry(result, Math.round(timeoutMs / 1000), {
-        includeSchemas: false,
-        includeSources: Boolean(flags.verbose || flags.includeSources),
-        includeConnectionInfo: flags.verbose,
-      });
+      const entry = buildJsonListEntry(result, listEntryOptions(flags));
       maybeSetListExitCode([entry], flags);
       if (flags.quiet) {
         return;
@@ -203,49 +107,48 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
         );
         return;
       }
-      const rendered = renderServerListRow(result, timeoutMs, { verbose: flags.verbose });
-      console.log(rendered.line);
+      console.log(renderServerListRow(result, flags.verbose));
       console.log(
         `✔ Listed 1 server (${entry.status === 'ok' ? '1 healthy' : `0 healthy; 1 ${statusLabel(entry.status)}`}).`
       );
       return;
-    } finally {
-      if (previousStdioLogMode !== undefined) {
-        setStdioLogMode(previousStdioLogMode);
-      }
     }
-  }
-  const previousStdioLogMode = flags.quiet || flags.format === 'json' ? setStdioLogMode('silent') : undefined;
-  try {
-    if (flags.format === 'json') {
-      try {
-        const metadataEntries = filterToolMetadata(
-          await withTimeout(
-            loadToolMetadata(runtime, target, {
-              includeSchema: true,
-              autoAuthorize: false,
-              allowCachedAuth: true,
-              disableOAuth: flags.disableOAuth,
-            }),
-            timeoutMs
-          ),
-          requestedTool
-        );
-        await persistPreparedEphemeralServer(runtime, prepared);
-        const durationMs = Date.now() - startedAt;
-        if (requestedTool && metadataEntries.length === 0) {
-          if (!flags.quiet) {
+    try {
+      const metadataEntries = filterToolMetadata(
+        await withTimeout(
+          loadToolMetadata(runtime, target, {
+            includeSchema: true,
+            autoAuthorize: false,
+            allowCachedAuth: true,
+            disableOAuth: flags.disableOAuth,
+          }),
+          timeoutMs
+        ),
+        requestedTool
+      );
+      await persistPreparedEphemeralServer(runtime, prepared);
+      const durationMs = Date.now() - startedAt;
+      if (requestedTool && metadataEntries.length === 0) {
+        if (!flags.quiet) {
+          if (flags.format === 'json') {
             printMissingToolJson(definition, requestedTool, durationMs, transportSummary, flags);
+          } else {
+            printMissingToolText(definition, requestedTool, durationMs, transportSummary, sourcePath);
           }
-          process.exitCode = 1;
-          return;
         }
-        const instructions = await loadServerInstructions(runtime, target);
-        const connectionInfo = flags.verbose ? await loadConnectionInfo(runtime, target) : undefined;
+        process.exitCode = 1;
+        return;
+      }
+      if (flags.quiet && flags.format === 'text') {
+        return;
+      }
+      const instructions = await runtime.getInstructions?.(target);
+      const connectionInfo = flags.verbose ? await runtime.getConnectionInfo?.(target) : undefined;
+      if (flags.format === 'json') {
         const payload = {
           mode: 'server',
           name: definition.name,
-          status: 'ok' as StatusCategory,
+          status: 'ok',
           durationMs,
           description: definition.description,
           instructions,
@@ -266,59 +169,7 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
           console.log(JSON.stringify(payload, null, 2));
         }
         return;
-      } catch (error) {
-        await persistPreparedEphemeralServer(runtime, prepared);
-        const durationMs = Date.now() - startedAt;
-        const authCommand = buildAuthCommandHint(definition);
-        const advice = classifyListError(error, definition.name, timeoutMs, { authCommand });
-        const payload = {
-          mode: 'server',
-          name: definition.name,
-          status: advice.category,
-          durationMs,
-          description: definition.description,
-          transport: transportSummary,
-          source: definition.source,
-          sources: flags.verbose || flags.includeSources ? definition.sources : undefined,
-          issue: advice.issue,
-          authCommand: advice.authCommand,
-          error: advice.summary,
-        };
-        if (!flags.quiet) {
-          console.log(JSON.stringify(payload, null, 2));
-        }
-        process.exitCode = 1;
-        return;
       }
-    }
-    try {
-      // Always request schemas so we can render CLI-style parameter hints without re-querying per tool.
-      const metadataEntries = filterToolMetadata(
-        await withTimeout(
-          loadToolMetadata(runtime, target, {
-            includeSchema: true,
-            autoAuthorize: false,
-            allowCachedAuth: true,
-            disableOAuth: flags.disableOAuth,
-          }),
-          timeoutMs
-        ),
-        requestedTool
-      );
-      await persistPreparedEphemeralServer(runtime, prepared);
-      const durationMs = Date.now() - startedAt;
-      if (requestedTool && metadataEntries.length === 0) {
-        if (!flags.quiet) {
-          printMissingToolText(definition, requestedTool, durationMs, transportSummary, sourcePath);
-        }
-        process.exitCode = 1;
-        return;
-      }
-      if (flags.quiet) {
-        return;
-      }
-      const instructions = await loadServerInstructions(runtime, target);
-      const connectionInfo = flags.verbose ? await loadConnectionInfo(runtime, target) : undefined;
       const summaryLine = printSingleServerHeader(
         definition,
         metadataEntries.length,
@@ -341,24 +192,10 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
         console.log('');
         return;
       }
-      if (flags.brief) {
-        let optionalOmitted = false;
-        for (const entry of metadataEntries) {
-          const detail = printBriefTool(definition, entry, flags.requiredOnly);
-          optionalOmitted ||= detail.optionalOmitted;
-        }
-        if (flags.requiredOnly && optionalOmitted) {
-          console.log(`  ${extraDimText('Optional parameters hidden; run with --all-parameters to view all fields.')}`);
-          console.log('');
-        }
-        console.log(summaryLine);
-        console.log('');
-        return;
-      }
       const examples: string[] = [];
       let optionalOmitted = false;
       for (const entry of metadataEntries) {
-        const detail = printToolDetail(definition, entry, Boolean(flags.schema), flags.requiredOnly);
+        const detail = printToolDetail(definition, entry, flags);
         examples.push(...detail.examples);
         optionalOmitted ||= detail.optionalOmitted;
       }
@@ -379,15 +216,37 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       return;
     } catch (error) {
       await persistPreparedEphemeralServer(runtime, prepared);
-      maybeSetListExitCode([{ status: 'error' }], flags);
-      if (flags.quiet) {
-        return;
+      if (flags.format === 'text') {
+        maybeSetListExitCode([{ status: 'error' }], flags);
+        if (flags.quiet) {
+          return;
+        }
       }
       const durationMs = Date.now() - startedAt;
+      const authCommand = buildAuthCommandHint(definition);
+      const advice = classifyListError(error, definition.name, authCommand);
+      if (flags.format === 'json') {
+        const payload = {
+          mode: 'server',
+          name: definition.name,
+          status: advice.category,
+          durationMs,
+          description: definition.description,
+          transport: transportSummary,
+          source: definition.source,
+          sources: flags.verbose || flags.includeSources ? definition.sources : undefined,
+          issue: advice.issue,
+          authCommand: advice.authCommand,
+          error: advice.summary,
+        };
+        if (!flags.quiet) {
+          console.log(JSON.stringify(payload, null, 2));
+        }
+        process.exitCode = 1;
+        return;
+      }
       printSingleServerHeader(definition, undefined, durationMs, transportSummary, sourcePath);
       const message = error instanceof Error ? error.message : 'Failed to load tool list.';
-      const authCommand = buildAuthCommandHint(definition);
-      const advice = classifyListError(error, definition.name, timeoutMs, { authCommand });
       const timedOut = message === 'Timeout' || /\btimed out\b/i.test(message);
       console.warn(`  Tools: ${timedOut ? `<timed out after ${timeoutMs}ms>` : '<unavailable>'}`);
       console.warn(`  Reason: ${message}`);
@@ -400,6 +259,67 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       setStdioLogMode(previousStdioLogMode);
     }
   }
+}
+
+function listEntryOptions(flags: ReturnType<typeof extractListFlags>) {
+  return {
+    includeSchemas: flags.schema,
+    includeSources: flags.verbose || flags.includeSources,
+    includeConnectionInfo: flags.verbose,
+  };
+}
+
+async function listAllServers(runtime: Runtime, flags: ReturnType<typeof extractListFlags>): Promise<void> {
+  const servers = runtime.getDefinitions();
+  const showText = !flags.quiet && flags.format === 'text';
+  if (showText && !servers.length) {
+    console.log('No MCP servers configured.');
+    return;
+  }
+  const checks = servers.map((server) => ({ server, timeoutMs: resolveListTimeout(flags.timeoutMs, server) }));
+  if (showText) {
+    const timeout = resolveListTimeout(flags.timeoutMs);
+    const extra = checks.some(({ timeoutMs }) => timeoutMs !== timeout)
+      ? `; Chrome auto-connect: ${Math.max(...checks.map(({ timeoutMs }) => timeoutMs)) / 1000}s`
+      : '';
+    console.log(
+      `mcporter ${MCPORTER_VERSION} — Listing ${servers.length} server(s) (per-server timeout: ${Math.round(timeout / 1000)}s${extra})`
+    );
+  }
+  const spinner = showText && supportsSpinner ? ora(`Discovering ${servers.length} server(s)…`).start() : undefined;
+  let completed = 0;
+  const results = await Promise.all(
+    checks.map(async ({ server, timeoutMs }) => {
+      const result = await checkListServer(runtime, server, timeoutMs, flags.disableOAuth);
+      if (showText) {
+        const line = renderServerListRow(result, flags.verbose);
+        spinner?.stop();
+        console.log(line);
+        completed++;
+        if (spinner && completed < servers.length) {
+          spinner.text = `Listing servers… ${completed}/${servers.length}`;
+          spinner.start();
+        }
+      }
+      return result;
+    })
+  );
+  const options = listEntryOptions(flags);
+  const entries = results.map((result) => buildJsonListEntry(result, options));
+  maybeSetListExitCode(entries, flags);
+  if (flags.quiet) return;
+  const counts = summarizeStatusCounts(entries);
+  if (flags.format === 'json') {
+    console.log(JSON.stringify({ mode: 'list', counts, servers: entries }, null, 2));
+    return;
+  }
+  spinner?.stop();
+  const parts = [`${counts.ok} healthy`];
+  if (counts.auth) parts.push(`${counts.auth} auth required`);
+  if (counts.offline) parts.push(`${counts.offline} offline`);
+  if (counts.http) parts.push(`${counts.http} http errors`);
+  if (counts.error) parts.push(`${counts.error} errors`);
+  console.log(`✔ Listed ${servers.length} server${servers.length === 1 ? '' : 's'} (${parts.join('; ')}).`);
 }
 
 async function checkListServer(
@@ -419,10 +339,10 @@ async function checkListServer(
       }),
       timeoutMs
     );
-    const connectionInfo = await loadConnectionInfo(runtime, server.name);
+    const connectionInfo = await runtime.getConnectionInfo?.(server.name);
     return {
       server,
-      status: 'ok' as const,
+      status: 'ok',
       tools,
       connectionInfo,
       durationMs: Date.now() - startedAt,
@@ -443,7 +363,7 @@ async function checkListServer(
     }
     return {
       server,
-      status: 'error' as const,
+      status: 'error',
       error: failure,
       durationMs: Date.now() - startedAt,
     };
@@ -466,16 +386,14 @@ function statusLabel(status: StatusCategory): string {
   switch (status) {
     case 'auth':
       return 'auth required';
-    case 'offline':
-      return 'offline';
+
     case 'http':
       return 'http error';
-    case 'error':
-      return 'error';
+
     case 'ok':
       return 'healthy';
     default:
-      return 'error';
+      return status;
   }
 }
 
@@ -529,7 +447,10 @@ function resolveServerDefinition(
     if (!(error instanceof Error) || !/Unknown MCP server/i.test(error.message)) {
       throw error;
     }
-    const suggestion = suggestServerName(runtime, name);
+    const suggestion = chooseClosestIdentifier(
+      name,
+      runtime.getDefinitions().map((entry) => entry.name)
+    );
     if (!suggestion) {
       if (!options.quiet) {
         console.error(error.message);
@@ -555,12 +476,6 @@ function resolveServerDefinition(
     }
     return undefined;
   }
-}
-
-function suggestServerName(runtime: Runtime, attempted: string) {
-  const definitions = runtime.getDefinitions();
-  const names = definitions.map((entry) => entry.name);
-  return chooseClosestIdentifier(attempted, names);
 }
 
 function resolveConfiguredToolSelector(
@@ -601,7 +516,6 @@ function printMissingToolText(
 ): void {
   printSingleServerHeader(definition, 0, durationMs, transportSummary, sourcePath);
   console.warn(`  Tool '${tool}' not found on '${definition.name}'.`);
-  process.exitCode = 1;
 }
 
 function printMissingToolJson(
@@ -616,7 +530,7 @@ function printMissingToolJson(
       {
         mode: 'server',
         name: definition.name,
-        status: 'error' as StatusCategory,
+        status: 'error',
         durationMs,
         description: definition.description,
         transport: transportSummary,
@@ -629,17 +543,4 @@ function printMissingToolJson(
       2
     )
   );
-  process.exitCode = 1;
-}
-
-async function loadServerInstructions(runtime: Runtime, serverName: string): Promise<string | undefined> {
-  if (typeof runtime.getInstructions !== 'function') {
-    return undefined;
-  }
-  return runtime.getInstructions(serverName);
-}
-
-async function loadConnectionInfo(runtime: Runtime, serverName: string) {
-  if (typeof runtime.getConnectionInfo !== 'function') return undefined;
-  return runtime.getConnectionInfo(serverName);
 }

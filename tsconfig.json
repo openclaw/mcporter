@@ -7,6 +7,7 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": false,
     "strict": true,
+    "noImplicitReturns": true,
     "noUncheckedIndexedAccess": true,
     "resolveJsonModule": true,
     "skipLibCheck": true,

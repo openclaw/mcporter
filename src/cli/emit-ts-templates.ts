@@ -6,7 +6,6 @@ import { formatParameterObjectType } from './list-signature.js';
 
 export interface ToolDocEntry {
   toolName: string;
-  methodName: string;
   doc: ToolDocModel;
   inputSchema?: unknown;
 }
@@ -19,7 +18,7 @@ export interface EmitMetadata {
 
 // `positional` is the `mcporter list` spelling that `--mode types` has always emitted; `object`
 // is the one-arguments-object form the generated client implements.
-export type SignatureStyle = 'positional' | 'object';
+type SignatureStyle = 'positional' | 'object';
 
 export interface EmitTypesTemplateInput {
   interfaceName: string;
@@ -52,7 +51,7 @@ export function renderClientModule(input: EmitClientTemplateInput): string {
   // here would resolve to this module.
   lines.push(...renderInterface({ ...input, signatureStyle: 'object' }));
   lines.push('');
-  const clientType = `${input.interfaceName.replace(/Tools$/, 'Client')}`;
+  const clientType = input.interfaceName.replace(/Tools$/, 'Client');
   const factoryName = `create${input.interfaceName.replace(/Tools$/, '')}Client`;
   const serverName = input.metadata.server.name;
   lines.push(`export type ${clientType} = ${input.interfaceName} & { close(): Promise<void> };`);

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isRecord } from '../config/imports/shared.js';
 import { parseJsonWithPrecision } from '../json-precision.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { JSONRPCMessage, Transport, TransportSendOptions } from '@modelcontextprotocol/client';
@@ -220,7 +221,7 @@ function paramsMatch(method: string, expected: unknown, actual: unknown): boolea
 }
 
 function normalizeClientIdentityMeta(params: unknown): unknown {
-  if (!isJsonRpcRecord(params) || !isJsonRpcRecord(params._meta)) {
+  if (!isRecord(params) || !isRecord(params._meta)) {
     return params;
   }
   const meta = { ...params._meta };
@@ -231,7 +232,7 @@ function normalizeClientIdentityMeta(params: unknown): unknown {
 }
 
 function normalizeInitializeParams(params: unknown): unknown {
-  if (!isJsonRpcRecord(params)) {
+  if (!isRecord(params)) {
     return params;
   }
   const normalized = { ...params };
@@ -242,11 +243,11 @@ function normalizeInitializeParams(params: unknown): unknown {
 }
 
 function adaptInitializeResponse(method: string, response: JSONRPCMessage, requestParams: unknown): JSONRPCMessage {
-  if (method !== 'initialize' || !isJsonRpcRecord(requestParams) || !('result' in response)) {
+  if (method !== 'initialize' || !isRecord(requestParams) || !('result' in response)) {
     return response;
   }
   const protocolVersion = requestParams.protocolVersion;
-  if (typeof protocolVersion !== 'string' || !isJsonRpcRecord(response.result)) {
+  if (typeof protocolVersion !== 'string' || !isRecord(response.result)) {
     return response;
   }
 
@@ -255,10 +256,6 @@ function adaptInitializeResponse(method: string, response: JSONRPCMessage, reque
     ...response,
     result: { ...response.result, protocolVersion },
   };
-}
-
-function isJsonRpcRecord(value: unknown): value is JsonRpcRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function withActiveRequestId(response: JSONRPCMessage, requestId: string | number | undefined): JSONRPCMessage {
@@ -271,14 +268,16 @@ function withActiveRequestId(response: JSONRPCMessage, requestId: string | numbe
   } as JSONRPCMessage;
 }
 
+function describeExpectedSend(expected: ExpectedSend | undefined): string {
+  return expected ? `${expected.method} ${JSON.stringify(expected.params ?? {})}` : 'no remaining recorded recv';
+}
+
 function formatReplayMismatch(
   server: string,
   request: { readonly method: string; readonly params?: unknown },
   expected: ExpectedSend | undefined
 ): string {
-  const expectedText = expected
-    ? `${expected.method} ${JSON.stringify(expected.params ?? {})}`
-    : 'no remaining recorded recv';
+  const expectedText = describeExpectedSend(expected);
   return `Replay mismatch for server '${server}': request ${request.method} ${JSON.stringify(
     request.params ?? {}
   )} did not match next expected recv ${expectedText}.`;
@@ -288,8 +287,6 @@ function formatReplayRemainder(server: string, expectedSends: readonly ExpectedS
   const expected = expectedSends[0];
   const count = expectedSends.length;
   const requestText = count === 1 ? 'request' : 'requests';
-  const expectedText = expected
-    ? `${expected.method} ${JSON.stringify(expected.params ?? {})}`
-    : 'no remaining recorded recv';
+  const expectedText = describeExpectedSend(expected);
   return `Replay ended for server '${server}' with ${count} recorded ${requestText} still unused; next expected recv ${expectedText}.`;
 }

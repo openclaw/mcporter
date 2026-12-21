@@ -7,12 +7,12 @@ import {
   computeCompileTarget,
   resolveBundleTarget,
 } from './cli/generate/artifacts.js';
-import { ensureInvocationDefaults, fetchTools, resolveServerDefinition } from './cli/generate/definition.js';
+import { fetchTools, resolveServerDefinition } from './cli/generate/definition.js';
 import { resolveRuntimeKind } from './cli/generate/runtime.js';
 import { readPackageMetadata, writeTemplate } from './cli/generate/template.js';
 import { validateToolSelection } from './cli/generate/tool-selection.js';
 import type { ToolMetadata } from './cli/generate/tools.js';
-import { buildToolMetadataList, toolsTestHelpers } from './cli/generate/tools.js';
+import { buildToolMetadataList } from './cli/generate/tools.js';
 import { type CliArtifactMetadata, serializeDefinition } from './cli-metadata.js';
 import { stableJsonStringify } from './stable-json.js';
 import type { ServerDefinition } from './config.js';
@@ -35,7 +35,6 @@ export interface GenerateCliOptions {
 
 const REPRODUCIBLE_GENERATED_AT = '1970-01-01T00:00:00.000Z';
 
-// generateCli produces a standalone CLI (and optional bundle/binary) for a given MCP server.
 export async function generateCli(
   options: GenerateCliOptions
 ): Promise<{ outputPath: string; bundlePath?: string; compilePath?: string }> {
@@ -65,23 +64,6 @@ export async function generateCli(
   const serializedDefinition = serializeDefinition(embeddedDefinition);
   const toolMetadata: ToolMetadata[] = buildToolMetadataList(tools, { reservedOptionNames: ['raw'] });
   const generator = await readPackageMetadata();
-  const baseInvocation = ensureInvocationDefaults(
-    {
-      serverRef: options.serverRef,
-      configPath: options.configPath,
-      rootDir: options.rootDir,
-      runtime: runtimeKind,
-      bundler: bundlerKind,
-      outputPath: options.outputPath,
-      bundle: options.bundle,
-      compile: options.compile,
-      timeoutMs,
-      minify: options.minify ?? false,
-      includeTools: options.includeTools,
-      excludeTools: options.excludeTools,
-    },
-    embeddedDefinition
-  );
   const embeddedMetadata: CliArtifactMetadata = {
     schemaVersion: 1,
     generatedAt: REPRODUCIBLE_GENERATED_AT,
@@ -94,7 +76,17 @@ export async function generateCli(
       path: '',
       kind: 'template',
     },
-    invocation: buildEmbeddedInvocation(baseInvocation, serializedDefinition),
+    invocation: {
+      serverRef: stableJsonStringify(serializedDefinition),
+      runtime: runtimeKind,
+      bundler: bundlerKind,
+      timeoutMs,
+      minify: options.minify ?? false,
+      includeTools: options.includeTools,
+      excludeTools: options.excludeTools,
+      bundle: typeof options.bundle === 'boolean' ? options.bundle : undefined,
+      compile: options.compile,
+    },
   };
 
   const shouldBundle = Boolean(options.bundle ?? options.compile);
@@ -105,7 +97,7 @@ export async function generateCli(
     await fs.mkdir(templateTmpDir, { recursive: true });
     templateOutputPath = path.join(templateTmpDir, `${sanitizePathSegment(name) || 'server'}.ts`);
   }
-  const templateSourcePath = path.resolve(templateOutputPath ?? path.resolve(process.cwd(), `${name}.ts`));
+  const templateSourcePath = path.resolve(templateOutputPath ?? `${name}.ts`);
   let resolvedBundleTarget: string | undefined;
   let resolvedCompileTarget: string | undefined;
   if (shouldBundle) {
@@ -120,7 +112,7 @@ export async function generateCli(
       })
     );
     if (options.compile) {
-      resolvedCompileTarget = path.resolve(computeCompileTarget(options.compile, resolvedBundleTarget, name));
+      resolvedCompileTarget = path.resolve(computeCompileTarget(options.compile, name));
     }
   }
   const runtimeScriptPath = resolvedCompileTarget ?? resolvedBundleTarget ?? templateSourcePath;
@@ -141,7 +133,7 @@ export async function generateCli(
   let compilePath: string | undefined;
 
   try {
-    if (shouldBundle && resolvedBundleTarget) {
+    if (resolvedBundleTarget) {
       bundlePath = await bundleOutput({
         sourcePath: outputPath,
         runtimeKind,
@@ -150,13 +142,12 @@ export async function generateCli(
         bundler: bundlerKind,
       });
 
-      if (options.compile) {
+      if (resolvedCompileTarget) {
         if (runtimeKind !== 'bun') {
           throw new Error('--compile is only supported when --runtime bun');
         }
-        const compileTarget = resolvedCompileTarget ?? computeCompileTarget(options.compile, bundlePath, name);
-        await compileBundleWithBun(bundlePath, compileTarget);
-        compilePath = compileTarget;
+        await compileBundleWithBun(bundlePath, resolvedCompileTarget);
+        compilePath = resolvedCompileTarget;
         if (!options.bundle) {
           await fs.rm(bundlePath).catch(() => {});
           bundlePath = undefined;
@@ -177,23 +168,6 @@ export async function generateCli(
 function stripBuildSources(definition: ServerDefinition): ServerDefinition {
   const { source: _source, sources: _sources, ...runtimeDefinition } = definition;
   return runtimeDefinition;
-}
-
-function buildEmbeddedInvocation(
-  invocation: CliArtifactMetadata['invocation'],
-  definition: ReturnType<typeof serializeDefinition>
-): CliArtifactMetadata['invocation'] {
-  return {
-    serverRef: stableJsonStringify(definition),
-    runtime: invocation.runtime,
-    bundler: invocation.bundler,
-    timeoutMs: invocation.timeoutMs,
-    minify: invocation.minify,
-    includeTools: invocation.includeTools,
-    excludeTools: invocation.excludeTools,
-    bundle: typeof invocation.bundle === 'boolean' ? invocation.bundle : undefined,
-    compile: invocation.compile,
-  };
 }
 
 function resolveImplicitTemplateDir(serverName: string, definition: ReturnType<typeof serializeDefinition>): string {
@@ -225,18 +199,19 @@ function sanitizePathSegment(value: string): string {
   return segment.slice(start, end);
 }
 
-function applyToolFilters(tools: ServerToolInfo[], includeTools?: string[], excludeTools?: string[]): ServerToolInfo[] {
-  validateToolSelection(includeTools, excludeTools, {
-    mutuallyExclusiveMessage: 'Internal error: both includeTools and excludeTools provided to generateCli.',
-  });
+export function applyToolFilters(
+  tools: ServerToolInfo[],
+  includeTools?: string[],
+  excludeTools?: string[]
+): ServerToolInfo[] {
+  validateToolSelection(
+    includeTools,
+    excludeTools,
+    'Internal error: both includeTools and excludeTools provided to generateCli.'
+  );
 
-  if (!includeTools && !excludeTools) {
-    return tools;
-  }
-
-  const toolMap = new Map(tools.map((tool) => [tool.name, tool]));
-
-  if (includeTools && includeTools.length > 0) {
+  if (includeTools) {
+    const toolMap = new Map(tools.map((tool) => [tool.name, tool]));
     const result: ServerToolInfo[] = [];
     const missing: string[] = [];
 
@@ -255,14 +230,10 @@ function applyToolFilters(tools: ServerToolInfo[], includeTools?: string[], excl
       );
     }
 
-    if (result.length === 0) {
-      throw new Error('No tools remain after applying --include-tools filter.');
-    }
-
     return result;
   }
 
-  if (excludeTools && excludeTools.length > 0) {
+  if (excludeTools) {
     const excludeSet = new Set(excludeTools);
     const filtered = tools.filter((tool) => !excludeSet.has(tool.name));
     if (filtered.length === 0) {
@@ -275,5 +246,3 @@ function applyToolFilters(tools: ServerToolInfo[], includeTools?: string[], excl
 
   return tools;
 }
-
-export const __test = { ...toolsTestHelpers, applyToolFilters };

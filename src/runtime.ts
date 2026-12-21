@@ -4,12 +4,11 @@ import type { ServerMetadata } from './daemon/protocol.js';
 import {
   type CallToolRequest,
   type ListResourcesRequest,
-  type ReadResourceRequest,
   specTypeSchemas,
   type ProtocolEra,
 } from '@modelcontextprotocol/client';
 import { loadServerDefinitions, type ServerDefinition } from './config.js';
-import { createPrefixedConsoleLogger, type Logger, type LogLevel, resolveLogLevelFromEnv } from './logging.js';
+import { createPrefixedConsoleLogger, type Logger, resolveLogLevelFromEnv } from './logging.js';
 import type { OAuthSessionOptions } from './oauth.js';
 import { RuntimeConnectionCache } from './runtime/connection-cache.js';
 import {
@@ -137,9 +136,7 @@ export interface ServerToolInfo {
   readonly outputSchema?: unknown;
 }
 
-// createRuntime spins up a pooled MCP runtime from config JSON or provided definitions.
 export async function createRuntime(options: RuntimeOptions = {}): Promise<Runtime> {
-  // Build the runtime with either the provided server list or the config file contents.
   const servers =
     options.servers ??
     (await loadServerDefinitions({
@@ -147,11 +144,9 @@ export async function createRuntime(options: RuntimeOptions = {}): Promise<Runti
       rootDir: options.rootDir,
     }));
 
-  const runtime = new McpRuntime(servers, options);
-  return runtime;
+  return new McpRuntime(servers, options);
 }
 
-// callOnce connects to a server, invokes a single tool, and disposes the connection immediately.
 export async function callOnce(params: {
   server: string;
   toolName: string;
@@ -181,7 +176,7 @@ class McpRuntime implements Runtime {
       validateToolFilters(server.name, server);
     }
     this.definitions = new Map(servers.map((entry) => [entry.name, entry]));
-    this.logger = options.logger ?? createConsoleLogger();
+    this.logger = options.logger ?? createPrefixedConsoleLogger(PACKAGE_NAME, resolveLogLevelFromEnv());
     const clientInfo = options.clientInfo ?? {
       name: PACKAGE_NAME,
       version: MCPORTER_VERSION,
@@ -216,17 +211,14 @@ class McpRuntime implements Runtime {
     return { ...this.clientInfo };
   }
 
-  // listServers returns configured names sorted alphabetically for stable CLI output.
   listServers(): string[] {
     return [...this.definitions.keys()].toSorted((a, b) => a.localeCompare(b));
   }
 
-  // getDefinitions exposes raw server metadata to consumers such as the CLI.
   getDefinitions(): ServerDefinition[] {
     return [...this.definitions.values()];
   }
 
-  // getDefinition throws when the caller requests an unknown server name.
   getDefinition(server: string): ServerDefinition {
     const definition = this.definitions.get(server);
     if (!definition) {
@@ -253,20 +245,15 @@ class McpRuntime implements Runtime {
     return this.connectionCache.getConnectionInfo(server);
   }
 
-  // listTools queries tool metadata and optionally includes schemas when requested.
   async listTools(server: string, options: ListToolsOptions = {}): Promise<ServerToolInfo[]> {
-    // Toggle auto authorization so list can run without forcing OAuth flows.
-    // `disableOAuth` is the cache-friendly suppression path; when present it
-    // supersedes the legacy `autoAuthorize: false` uncached behavior.
-    const autoAuthorize = options.autoAuthorize !== false;
-    const disableOAuth = this.effectiveDisableOAuthForOperation(server, options.disableOAuth);
-    const allowCachedAuth = this.effectiveAllowCachedAuthForOperation(
+    const { allowCachedAuth, disableOAuth } = this.connectionCache.operationAuth(
       server,
+      options.disableOAuth,
       options.allowCachedAuth,
-      disableOAuth,
       true
     );
-    const useLegacyNoAuthorize = !autoAuthorize && disableOAuth !== true;
+    // Legacy autoAuthorize:false bypasses the cache. Explicit disableOAuth uses its own cache slot.
+    const useLegacyNoAuthorize = options.autoAuthorize === false && !disableOAuth;
     const timeoutMs = normalizeTimeout(options.timeoutMs);
     const context = await this.connect(server, {
       maxOAuthAttempts: useLegacyNoAuthorize ? 0 : undefined,
@@ -294,12 +281,12 @@ class McpRuntime implements Runtime {
     } catch (error) {
       // Keep-alive STDIO transports often die when Chrome closes; drop the cached client
       // so the next call spins up a fresh process instead of reusing the broken handle.
-      await this.resetConnectionOnError(server, error, context);
+      await this.connectionCache.resetConnectionOnError(server, error, context);
       throw error;
     } finally {
       if (useLegacyNoAuthorize) {
         try {
-          await this.closeContext(context);
+          await this.connectionCache.closeContext(context);
         } catch (error) {
           closeError = error;
         }
@@ -312,7 +299,6 @@ class McpRuntime implements Runtime {
     return filterTools(tools, this.definitions.get(server.trim()));
   }
 
-  // callTool executes a tool using the args provided by the caller.
   async callTool(server: string, toolName: string, options: CallOptions = {}): Promise<unknown> {
     const args = normalizeSupportedJson(options.args, 'arguments');
     const definition = this.definitions.get(server.trim());
@@ -323,11 +309,10 @@ class McpRuntime implements Runtime {
     }
     let context: ClientContext | undefined;
     try {
-      const disableOAuth = this.effectiveDisableOAuthForOperation(server, options.disableOAuth);
-      context = await this.connect(server, {
-        allowCachedAuth: this.effectiveAllowCachedAuthForOperation(server, undefined, disableOAuth, true),
-        disableOAuth,
-      });
+      context = await this.connect(
+        server,
+        this.connectionCache.operationAuth(server, options.disableOAuth, undefined, true)
+      );
       const { client } = context;
       const params: CallToolRequest['params'] = {
         name: toolName,
@@ -339,7 +324,6 @@ class McpRuntime implements Runtime {
       await validateBrokerRequestAuthority(definition);
       const resultPromise = client.callTool(params, {
         timeout: timeoutMs,
-        // Long runs (e.g., GPT-5 Pro) emit progress/logging; allow that to refresh the timer.
         resetTimeoutOnProgress: true,
         maxTotalTimeout: timeoutMs,
       });
@@ -350,42 +334,25 @@ class McpRuntime implements Runtime {
     } catch (error) {
       // Runtime timeouts and transport crashes should tear down the cached connection so
       // the daemon (or direct runtime) can relaunch the MCP server on the next attempt.
-      await this.resetConnectionOnError(server, error, context);
+      await this.connectionCache.resetConnectionOnError(server, error, context);
       throw error;
     }
   }
 
-  // listResources delegates to the MCP resources/list method with passthrough params.
   async listResources(server: string, options: ListResourcesOptions = {}): Promise<unknown> {
     const { allowCachedAuth, disableOAuth, oauthSessionOptions, ...params } = options;
     let context: ClientContext | undefined;
     try {
-      const effectiveDisableOAuth = this.effectiveDisableOAuthForOperation(server, disableOAuth);
       context = await this.connect(server, {
-        allowCachedAuth: this.effectiveAllowCachedAuthForOperation(
-          server,
-          allowCachedAuth,
-          effectiveDisableOAuth,
-          undefined
-        ),
+        ...this.connectionCache.operationAuth(server, disableOAuth, allowCachedAuth),
         oauthSessionOptions,
-        disableOAuth: effectiveDisableOAuth,
       });
       const { client } = context;
-      const requestParams = params as NonNullable<ListResourcesRequest['params']>;
-      if (requestParams.cursor !== undefined) {
-        await validateBrokerRequestAuthority(this.definitions.get(server.trim()));
-        return await client.listResources(requestParams);
-      }
-
-      // v2 auto-aggregation throws when listMaxPages is reached, while
-      // mcporter's existing resource contract returns the bounded partial
-      // result. Use the low-level typed request path to preserve that behavior.
       await validateBrokerRequestAuthority(this.definitions.get(server.trim()));
-      let response = await client.request(
-        { method: 'resources/list', params: requestParams },
-        specTypeSchemas.ListResourcesResult
-      );
+      if (params.cursor !== undefined) return await client.listResources(params);
+
+      // Preserve the partial result at our page limit. SDK auto-aggregation throws there.
+      let response = await client.request({ method: 'resources/list', params }, specTypeSchemas.ListResourcesResult);
       const resources = [...response.resources];
       const seenCursors = new Set<string>();
       for (let page = 1; page < MAX_RESOURCE_LIST_PAGES && response.nextCursor; page += 1) {
@@ -393,15 +360,14 @@ class McpRuntime implements Runtime {
         seenCursors.add(response.nextCursor);
         await validateBrokerRequestAuthority(this.definitions.get(server.trim()));
         response = await client.request(
-          { method: 'resources/list', params: { ...requestParams, cursor: response.nextCursor } },
+          { method: 'resources/list', params: { ...params, cursor: response.nextCursor } },
           specTypeSchemas.ListResourcesResult
         );
         resources.push(...response.resources);
       }
       return { ...response, resources };
     } catch (error) {
-      // Fatal listResources errors usually mean the underlying transport has gone away.
-      await this.resetConnectionOnError(server, error, context);
+      await this.connectionCache.resetConnectionOnError(server, error, context);
       throw error;
     }
   }
@@ -409,37 +375,16 @@ class McpRuntime implements Runtime {
   async readResource(server: string, uri: string, options: ReadResourceOptions = {}): Promise<unknown> {
     let context: ClientContext | undefined;
     try {
-      const effectiveDisableOAuth = this.effectiveDisableOAuthForOperation(server, options.disableOAuth);
       context = await this.connect(server, {
-        allowCachedAuth: this.effectiveAllowCachedAuthForOperation(
-          server,
-          options.allowCachedAuth,
-          effectiveDisableOAuth,
-          undefined
-        ),
+        ...this.connectionCache.operationAuth(server, options.disableOAuth, options.allowCachedAuth),
         oauthSessionOptions: options.oauthSessionOptions,
-        disableOAuth: effectiveDisableOAuth,
       });
-      const { client } = context;
       await validateBrokerRequestAuthority(this.definitions.get(server.trim()));
-      return await client.readResource({ uri } satisfies ReadResourceRequest['params']);
+      return await context.client.readResource({ uri });
     } catch (error) {
-      await this.resetConnectionOnError(server, error, context);
+      await this.connectionCache.resetConnectionOnError(server, error, context);
       throw error;
     }
-  }
-
-  private effectiveDisableOAuthForOperation(server: string, requested: boolean | undefined): boolean | undefined {
-    return this.connectionCache.effectiveDisableOAuthForOperation(server, requested);
-  }
-
-  private effectiveAllowCachedAuthForOperation(
-    server: string,
-    requested: boolean | undefined,
-    disableOAuth: boolean | undefined,
-    defaultValue: boolean | undefined
-  ): boolean | undefined {
-    return this.connectionCache.effectiveAllowCachedAuthForOperation(server, requested, disableOAuth, defaultValue);
   }
 
   async connect(server: string, options: ConnectOptions = {}): Promise<ClientContext> {
@@ -449,19 +394,4 @@ class McpRuntime implements Runtime {
   async close(server?: string): Promise<void> {
     await this.connectionCache.close(server);
   }
-
-  private async closeContext(context: ClientContext): Promise<void> {
-    await this.connectionCache.closeContext(context);
-  }
-
-  private async resetConnectionOnError(server: string, error: unknown, context?: ClientContext): Promise<void> {
-    await this.connectionCache.resetConnectionOnError(server, error, context);
-  }
 }
-
-// createConsoleLogger produces the default runtime logger honoring MCPORTER_LOG_LEVEL.
-function createConsoleLogger(level: LogLevel = resolveLogLevelFromEnv()): RuntimeLogger {
-  return createPrefixedConsoleLogger('mcporter', level);
-}
-
-export { readJsonFile, writeJsonFile } from './fs-json.js';

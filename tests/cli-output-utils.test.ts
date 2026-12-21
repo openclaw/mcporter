@@ -12,6 +12,41 @@ function demo() {}
 describe('printCallOutput format selection', () => {
   it.each([
     [
+      'auto keeps text around an empty Markdown block',
+      'auto',
+      {
+        content: [
+          { type: 'text', text: 'first' },
+          { type: 'markdown', text: '' },
+          { type: 'text', text: 'last' },
+        ],
+      },
+      (logged: unknown) => {
+        expect(logged).toBe('first\n\nlast');
+      },
+    ],
+    [
+      'explicit Markdown keeps an empty block even when plain text is available',
+      'markdown',
+      {
+        content: [
+          { type: 'markdown', text: '' },
+          { type: 'text', text: 'fallback' },
+        ],
+      },
+      (logged: unknown) => {
+        expect(logged).toBe('');
+      },
+    ],
+    [
+      'text prints an empty tool response as a blank line',
+      'text',
+      { content: [{ type: 'text', text: '' }] },
+      (logged: unknown) => {
+        expect(logged).toBe('');
+      },
+    ],
+    [
       'auto prefers json payloads when available',
       'auto',
       {

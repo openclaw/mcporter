@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { LoadConfigOptions } from '../config.js';
 import { listConfigLayerPaths } from '../config.js';
 
-export async function statConfigMtime(configPath: string): Promise<number | null> {
+async function statConfigMtime(configPath: string): Promise<number | null> {
   try {
     const stats = await fs.stat(configPath);
     return stats.mtimeMs;

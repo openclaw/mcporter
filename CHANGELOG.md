@@ -1,15 +1,35 @@
 # mcporter Changelog
 
-## [0.18.1] - Unreleased
+## [0.18.2] - Unreleased
 
-- Reduce the npm download by omitting mcporter’s JavaScript and declaration maps. `pnpm dev` still generates both maps for local debugging.
+- Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
 
-- Confirm Windows stdio process exit during the existing shutdown grace period, while preserving permission errors for processes that remain alive.
+## [0.18.1] - 2026-12-21
+
+**Highlights:** Keep piped results parseable by sending diagnostics to stderr, preserve empty tool output and Windows paths, and reduce CPU use for large daemon replies.
+
+- Send stdio diagnostics to stderr so piped results stay parseable. Thanks @burkan2 (#557).
+- Preserve empty text and Markdown from tools and resources, including in generated CLIs. Thanks @Oscar-Williams (#549).
+- Keep backslashes in quoted Windows paths and recognize existing absolute executable paths in string commands. Thanks @SanderYaz (#550).
+- Accept a leading UTF-8 byte order mark in Codex TOML imports and JSON arguments read from stdin. Thanks @alialrikabi313 (#553).
+- Discard stale schema coercion hints when a tool argument is replaced. Thanks @noamn99 (#554).
 - Preserve HTTP 401/403 access denials when legacy SSE fallback only reports an absent endpoint. Thanks @lx3133584 (#548).
+- Share generic stdio connections across caller shell history changes while preserving explicit environment inputs. Thanks @machineyearningengineer (#536).
+- Reduce CPU use when large daemon replies arrive in many socket reads.
+- Reduce the npm download by omitting mcporter’s JavaScript and declaration maps. `pnpm dev` still generates both maps for local debugging.
+- Confirm Windows stdio process exit during the existing shutdown grace period, while preserving permission errors for processes that remain alive.
 - Discover stdio descendants on FreeBSD with separate pid and ppid ps columns. Thanks @SebTardif (#546).
 - Report already-exited stdio children accurately in hang diagnostics. Thanks @KrasimirKralev (#541).
-- Share generic stdio connections across caller shell history changes while preserving explicit environment inputs. Thanks @machineyearningengineer (#536).
+- Suppress repeated warnings for Rust `uint` annotations while continuing to validate integer bounds. Thanks @burkan2 (#558).
+- Explain unreadable explicit config paths in one line and preserve the filesystem error code. Thanks @KrasimirKralev (#559).
+- Correct the missing-value hint and shell examples so copied arguments do not include unintended quotation marks. Thanks @KrasimirKralev (#552).
+- Update the MCP client and server to 2.6, refresh build and test tools, and remove a documentation-only dependency from runtime installs.
 - Update JOSE, Ora, Vite and lint/format tooling within the dependency cooldown policy.
+- Add a Floo example that shares one server definition between the CLI and TypeScript. Thanks @pdonohoe02 (#542).
+- Show how to search the web and fetch a page with a Sofya API key. Thanks @yusufgurdogan (#555).
+- Demonstrate nested calculator inputs using synthetic data and the public Health Vietnam server. Thanks @pluginmd (#567).
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.18.1), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.18.1.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/50838678321), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/50832926287), and [native assets](https://github.com/openclaw/mcporter/actions/runs/50838058971). npm integrity: `sha512-Olx3TTfGk8T5hnS3BELCgQz9B5UAGbDBeesu78v1ujf3Gic1rW9xmr5Su2uBiyKD4zBW6n9UJmAl9qMRz5832Q==`.
 
 ## [0.18.0] - 2026-12-09
 

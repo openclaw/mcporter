@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "sofya": {
+      "baseUrl": "https://mcp.sofya.co/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SOFYA_API_KEY}",
+        "User-Agent": "mcporter/sofya-search-example"
+      }
+    }
+  },
+  "imports": []
+}

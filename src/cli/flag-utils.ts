@@ -2,7 +2,6 @@ import { CliUsageError } from './errors.js';
 
 export type FlagMap = Partial<Record<string, string>>;
 
-// extractFlags snacks out targeted flags (and their values) from argv in place.
 export function extractFlags(args: string[], keys: readonly string[]): FlagMap {
   const flags: FlagMap = {};
   let index = 0;
@@ -15,17 +14,12 @@ export function extractFlags(args: string[], keys: readonly string[]): FlagMap {
       index += 1;
       continue;
     }
-    const value = args[index + 1];
-    if (value === undefined) {
-      throw new CliUsageError(`Flag '${token}' requires a value.`);
-    }
-    flags[token] = value;
+    flags[token] = expectValue(token, args[index + 1]);
     args.splice(index, 2);
   }
   return flags;
 }
 
-// expectValue asserts that a flag is followed by a value.
 export function expectValue(flag: string, value: string | undefined): string {
   if (value === undefined) {
     throw new CliUsageError(`Flag '${flag}' requires a value.`);

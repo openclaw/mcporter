@@ -107,11 +107,6 @@ export function normalizeServerEntry(
   };
 }
 
-export const __configInternals = {
-  ensureHttpAcceptHeader,
-  resolveConfigEnvPlaceholders,
-};
-
 function resolveConfigEnvPlaceholders(name: string, raw: RawEntry, env = process.env): RawEntry {
   return resolveConfigEnvValue(name, raw, [], env) as RawEntry;
 }
@@ -223,7 +218,7 @@ function getCommand(raw: RawEntry, baseDir: string, home?: string): { command: s
       return { command: commandValue, args };
     }
     if (isExistingCommandPath(commandValue, baseDir, home)) {
-      return { command: commandValue, args: [] };
+      return { command: commandValue.trim(), args: [] };
     }
     const tokens = parseCommandString(commandValue);
     if (tokens.length === 0) {
@@ -240,13 +235,14 @@ function getCommand(raw: RawEntry, baseDir: string, home?: string): { command: s
 
 function isExistingCommandPath(value: string, baseDir: string, home?: string): boolean {
   const trimmed = value.trim();
-  if (!trimmed.includes(' ')) {
-    return false;
-  }
-  if (!looksLikePath(trimmed)) {
+  if ((!trimmed.includes(' ') && !trimmed.includes('\\')) || !looksLikePath(trimmed)) {
     return false;
   }
   const expanded = expandHome(trimmed, home);
+  // Unquoted relative paths resolve against the child cwd, which can differ from baseDir.
+  if (!trimmed.includes(' ') && !path.isAbsolute(expanded)) {
+    return false;
+  }
   const resolved = path.isAbsolute(expanded) ? expanded : path.resolve(baseDir, expanded);
   try {
     return fs.statSync(resolved).isFile();
@@ -302,22 +298,27 @@ function hasRequiredAcceptTokens(value: string): boolean {
 }
 
 function parseCommandString(value: string): string[] {
+  const command = value.trim();
   const result: string[] = [];
   let current = '';
   let inSingleQuote = false;
   let inDoubleQuote = false;
-  let escapeNext = false;
   let hasQuotedSegment = false;
 
-  for (const char of value.trim()) {
-    if (escapeNext) {
-      current += char;
-      escapeNext = false;
-      continue;
-    }
-
+  for (let index = 0; index < command.length; index++) {
+    const char = command.charAt(index);
     if (char === '\\') {
-      escapeNext = true;
+      const next = command.charAt(index + 1);
+      const quoted = inSingleQuote || inDoubleQuote;
+      if (quoted && !current && /^\\\\[^\\/"']+\\[^\\/"'$\s]/.test(command.slice(index))) {
+        current += '\\\\';
+        index++;
+      } else if (next && (!quoted || /[\s"'/\\$]/.test(next))) {
+        current += next;
+        index++;
+      } else {
+        current += char;
+      }
       continue;
     }
 
@@ -343,10 +344,6 @@ function parseCommandString(value: string): string[] {
     }
 
     current += char;
-  }
-
-  if (escapeNext) {
-    current += '\\';
   }
 
   if (current.length > 0 || hasQuotedSegment) {

@@ -2,11 +2,11 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { CliUsageError } from './cli/errors.js';
 import type { ServerDefinition, ServerSource } from './config.js';
-import { pickSharedDefinitionFields } from './definition-fields.js';
+import { pickSharedDefinitionFields, type SharedDefinitionFields } from './definition-fields.js';
 
-export type CliArtifactKind = 'template' | 'bundle' | 'binary';
+type CliArtifactKind = 'template' | 'bundle' | 'binary';
 
-export interface SerializedServerDefinition {
+export interface SerializedServerDefinition extends SharedDefinitionFields {
   readonly name: string;
   readonly description?: string;
   readonly command:
@@ -22,26 +22,8 @@ export interface SerializedServerDefinition {
         cwd: string;
       };
   readonly env?: Record<string, string>;
-  readonly auth?: string;
-  readonly tokenCacheDir?: string;
-  readonly clientName?: string;
-  readonly protocolVersion?: ServerDefinition['protocolVersion'];
-  readonly chromeDevtoolsRelay?: ServerDefinition['chromeDevtoolsRelay'];
-  readonly oauthClientId?: string;
-  readonly oauthClientSecretEnv?: string;
-  readonly oauthTokenEndpointAuthMethod?: string;
-  readonly oauthRedirectUrl?: string;
-  readonly oauthCallbackListen?: string;
-  readonly oauthClientMetadataUrl?: string;
-  readonly oauthScope?: string;
-  readonly oauthRequestedScope?: string;
-  readonly oauthVaultEncryption?: ServerDefinition['oauthVaultEncryption'];
-  readonly refresh?: ServerDefinition['refresh'];
-  readonly httpFetch?: ServerDefinition['httpFetch'];
   readonly lifecycle?: ServerDefinition['lifecycle'];
   readonly logging?: ServerDefinition['logging'];
-  readonly allowedTools?: readonly string[];
-  readonly blockedTools?: readonly string[];
 }
 
 export interface CliArtifactMetadata {
@@ -76,7 +58,6 @@ export interface CliArtifactMetadata {
   };
 }
 
-// metadataPathForArtifact derives the metadata file path for a given artifact output path.
 export function metadataPathForArtifact(artifactPath: string): string {
   return `${artifactPath}.metadata.json`;
 }
@@ -121,7 +102,7 @@ async function readMetadataFromCli(artifactPath: string): Promise<CliArtifactMet
   // A missing header must not suppress native PATH lookup or Windows .exe resolution.
   const interpreter =
     process.platform === 'win32' ? await readGeneratedInterpreter(artifactPath).catch(() => undefined) : undefined;
-  return await new Promise<CliArtifactMetadata>((resolve, reject) => {
+  return new Promise<CliArtifactMetadata>((resolve, reject) => {
     const child = spawn(interpreter ?? artifactPath, [...(interpreter ? [artifactPath] : []), '__mcporter_inspect'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -136,7 +117,7 @@ async function readMetadataFromCli(artifactPath: string): Promise<CliArtifactMet
     child.stderr.on('data', (data) => {
       stderr += String(data);
     });
-    child.on('error', (error) => reject(error));
+    child.on('error', reject);
     child.on('close', (code) => {
       if (code !== 0) {
         reject(
@@ -180,36 +161,18 @@ function isErrno(error: unknown, code: string): error is NodeJS.ErrnoException {
   return Boolean(error && typeof error === 'object' && (error as NodeJS.ErrnoException).code === code);
 }
 
-// serializeDefinition converts an in-memory server definition into the metadata-friendly JSON form.
 export function serializeDefinition(definition: ServerDefinition): SerializedServerDefinition {
-  const sharedFields = {
-    ...pickSharedDefinitionFields(definition),
-    lifecycle: definition.lifecycle,
-    logging: definition.logging,
-  };
-  if (definition.command.kind === 'http') {
-    return {
-      name: definition.name,
-      description: definition.description,
-      command: {
-        kind: 'http',
-        url: definition.command.url.toString(),
-        headers: definition.command.headers,
-      },
-      env: definition.env,
-      ...sharedFields,
-    };
-  }
+  const { name, description, command, env, lifecycle, logging } = definition;
   return {
-    name: definition.name,
-    description: definition.description,
-    command: {
-      kind: 'stdio',
-      command: definition.command.command,
-      args: [...definition.command.args],
-      cwd: definition.command.cwd,
-    },
-    env: definition.env,
-    ...sharedFields,
+    name,
+    description,
+    command:
+      command.kind === 'http'
+        ? { kind: 'http', url: command.url.toString(), headers: command.headers }
+        : { kind: 'stdio', command: command.command, args: [...command.args], cwd: command.cwd },
+    env,
+    ...pickSharedDefinitionFields(definition),
+    lifecycle,
+    logging,
   };
 }

@@ -1,12 +1,12 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { __test as emitInternals } from '../src/cli/emit-ts-command.js';
+import { buildInterfaceName, deriveTypesOutPath, parseEmitTsArgs } from '../src/cli/emit-ts-command.js';
 import { CliUsageError } from '../src/cli/errors.js';
 import { consumeOutputFormat } from '../src/cli/output-format.js';
-import { parseRecordArgs, parseReplayArgs } from '../src/cli/record-command.js';
+import { parseSessionCommandArgs } from '../src/cli/record-replay-command.js';
 
 describe('emit-ts argument validation', () => {
-  it.each([
+  it.each<[string[], string]>([
     [[], 'Usage: mcporter emit-ts'],
     [['linear'], "Flag '--out' is required"],
     [['linear', '--out'], "Flag '--out' requires a path"],
@@ -16,12 +16,12 @@ describe('emit-ts argument validation', () => {
     [['linear', '--out', 'types.ts', '--mode', 'javascript'], "--mode must be 'types' or 'client'"],
     [['linear', '--out', 'types.ts', '--mystery'], "Unknown flag '--mystery' for emit-ts"],
   ])('rejects invalid emit-ts arguments %#', (args, message) => {
-    expect(() => emitInternals.parseEmitTsArgs([...(args as string[])])).toThrow(message as string);
-    expect(() => emitInternals.parseEmitTsArgs([...(args as string[])])).toThrow(CliUsageError);
+    expect(() => parseEmitTsArgs([...args])).toThrow(message);
+    expect(() => parseEmitTsArgs([...args])).toThrow(CliUsageError);
   });
 
   it('parses explicit client and types paths and derives safe identifiers', () => {
-    const parsed = emitInternals.parseEmitTsArgs([
+    const parsed = parseEmitTsArgs([
       'linear-api',
       '--out',
       'generated/client.ts',
@@ -40,12 +40,12 @@ describe('emit-ts argument validation', () => {
       outPath: path.resolve('generated/client.ts'),
       typesOutPath: path.resolve('generated/schema.d.ts'),
     });
-    expect(emitInternals.buildInterfaceName('123 !!!')).toBe('Server123Tools');
-    expect(emitInternals.buildInterfaceName('!!!')).toBe('ServerTools');
+    expect(buildInterfaceName('123 !!!')).toBe('Server123Tools');
+    expect(buildInterfaceName('!!!')).toBe('ServerTools');
     // These helpers join with the platform separator, so build the fixture and the
     // expectation the same way instead of hardcoding POSIX paths.
     const clientTs = path.join(path.sep, 'tmp', 'client.ts');
-    expect(emitInternals.deriveTypesOutPath(clientTs)).toBe(path.join(path.sep, 'tmp', 'client.d.ts'));
+    expect(deriveTypesOutPath(clientTs)).toBe(path.join(path.sep, 'tmp', 'client.d.ts'));
   });
 });
 
@@ -60,7 +60,7 @@ describe('shared output format parsing', () => {
     expect(jsonArgs).toEqual(['target']);
   });
 
-  it.each([
+  it.each<[string[], Parameters<typeof consumeOutputFormat>[1], string]>([
     [['--output'], {}, "Flag '--output' requires a value"],
     [['--output', 'yaml'], {}, '--output format must be one of'],
     [['--output', 'raw'], { allowed: ['json'] }, "--output format 'raw' is not supported"],
@@ -68,14 +68,14 @@ describe('shared output format parsing', () => {
     [['--json'], { allowed: ['text'], jsonShortcutFlag: '--json' }, '--json is not supported'],
     [[], { allowed: ['json'], defaultFormat: 'text' }, "Format 'text' is not supported"],
   ])('rejects invalid output formats %#', (args, options, message) => {
-    expect(() => consumeOutputFormat([...(args as string[])], options as never)).toThrow(message as string);
-    expect(() => consumeOutputFormat([...(args as string[])], options as never)).toThrow(CliUsageError);
+    expect(() => consumeOutputFormat([...args], options)).toThrow(message);
+    expect(() => consumeOutputFormat([...args], options)).toThrow(CliUsageError);
   });
 });
 
 describe('record and replay argument validation', () => {
   it('parses equals-style server filters and child commands', () => {
-    expect(parseRecordArgs(['session', '--server=linear', '--', 'node', 'script.js'])).toEqual({
+    expect(parseSessionCommandArgs('record', ['session', '--server=linear', '--', 'node', 'script.js'])).toEqual({
       sessionName: 'session',
       server: 'linear',
       command: ['node', 'script.js'],
@@ -83,12 +83,12 @@ describe('record and replay argument validation', () => {
   });
 
   it.each([
-    [() => parseRecordArgs([]), 'Usage: mcporter record'],
-    [() => parseReplayArgs([]), 'Usage: mcporter replay'],
-    [() => parseRecordArgs(['session', '--server']), "Flag '--server' requires a server name"],
-    [() => parseReplayArgs(['session', '--server=']), "Flag '--server' requires a server name"],
-    [() => parseRecordArgs(['session', '--bad']), "Unknown record flag '--bad'"],
-    [() => parseReplayArgs(['one', 'two']), "Unexpected replay argument 'two'"],
+    [() => parseSessionCommandArgs('record', []), 'Usage: mcporter record'],
+    [() => parseSessionCommandArgs('replay', []), 'Usage: mcporter replay'],
+    [() => parseSessionCommandArgs('record', ['session', '--server']), "Flag '--server' requires a server name"],
+    [() => parseSessionCommandArgs('replay', ['session', '--server=']), "Flag '--server' requires a server name"],
+    [() => parseSessionCommandArgs('record', ['session', '--bad']), "Unknown record flag '--bad'"],
+    [() => parseSessionCommandArgs('replay', ['one', 'two']), "Unexpected replay argument 'two'"],
   ])('rejects invalid record/replay arguments %#', (run, message) => {
     expect(run).toThrow(message as string);
     expect(run).toThrow(CliUsageError);

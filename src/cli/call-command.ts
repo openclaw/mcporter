@@ -4,7 +4,7 @@ import { UnsupportedNumericPrecisionError } from '../json-precision.js';
 import { DeferredNumericLiteral } from './call-argument-values.js';
 import type { ServerDefinition } from '../config.js';
 import type { Runtime } from '../runtime.js';
-import { type CallArgsParseResult, type GenericLongFlagArgument, parseCallArguments } from './call-arguments.js';
+import { type CallArgsParseResult, parseCallArguments } from './call-arguments.js';
 import {
   buildUnknownCallFlagMessage,
   buildUnvalidatedCallFlagMessage,
@@ -46,8 +46,7 @@ interface PreparedCallRequest extends ResolvedCallTarget {
   parsed: CallArgsParseResult;
   hydratedArgs: Record<string, unknown>;
   timeoutMs: number;
-  disableOAuth?: boolean;
-  ephemeralTarget?: PrepareEphemeralServerTargetResult;
+  ephemeralTarget: PrepareEphemeralServerTargetResult;
 }
 
 export async function handleCall(runtime: Runtime, args: string[]): Promise<void> {
@@ -85,34 +84,9 @@ async function prepareCallRequest(runtime: Runtime, args: string[]): Promise<Pre
     // Invocation owns unknown-server diagnostics; timeout selection is best effort.
   }
   const timeoutMs = resolveServerCallTimeout(parsed.timeoutMs, definition, server);
-  const hydratedArgs = await hydratePositionalArguments(
-    runtime,
-    server,
-    tool,
-    parsed.args,
-    parsed.positionalArgs,
-    parsed.disableOAuth
-  );
-  const schemaAwareArgs = await enforceSchemaAwareArgumentTypes(
-    runtime,
-    server,
-    tool,
-    hydratedArgs,
-    parsed.schemaStringCoercionCandidates,
-    parsed.schemaArrayCoercionCandidates,
-    parsed.genericLongFlagArguments,
-    timeoutMs,
-    parsed.disableOAuth
-  );
-  return {
-    parsed,
-    server,
-    tool,
-    hydratedArgs: schemaAwareArgs,
-    timeoutMs,
-    disableOAuth: parsed.disableOAuth,
-    ephemeralTarget,
-  };
+  const argsByName = await hydratePositionalArguments(runtime, server, tool, parsed);
+  const hydratedArgs = await enforceSchemaAwareArgumentTypes(runtime, server, tool, argsByName, parsed, timeoutMs);
+  return { parsed, server, tool, hydratedArgs, timeoutMs, ephemeralTarget };
 }
 
 async function normalizeParsedCallArguments(
@@ -129,11 +103,7 @@ async function normalizeParsedCallArguments(
     if (!normalized) {
       return value;
     }
-    if (!ephemeralSpec) {
-      ephemeralSpec = { httpUrl: normalized };
-    } else if (!ephemeralSpec.httpUrl) {
-      ephemeralSpec = { ...ephemeralSpec, httpUrl: normalized };
-    }
+    if (!ephemeralSpec?.httpUrl) ephemeralSpec = { ...ephemeralSpec, httpUrl: normalized };
     return undefined;
   };
 
@@ -177,9 +147,22 @@ async function normalizeParsedCallArguments(
 }
 
 async function resolveServerAndTool(runtime: Runtime, parsed: CallArgsParseResult): Promise<ResolvedCallTarget> {
-  const target = resolveCallTarget(parsed, { allowMissingTool: true });
-  const server = target.server;
-  let tool = target.tool;
+  const selector = parsed.selector;
+  let server = parsed.server;
+  let tool = parsed.tool;
+
+  if (selector && !server && selector.includes('.')) {
+    // Only the first dot separates the server. Tool names may contain dots.
+    const split = splitServerToolSelector(selector);
+    server = split?.server ?? selector.slice(0, selector.indexOf('.'));
+    // An explicit --tool / tool= overrides the selector's tool, as on the ad-hoc HTTP path.
+    tool = parsed.toolFromPositional ? split?.tool : (tool ?? split?.tool);
+  } else if (selector && !server) {
+    server = selector;
+  } else if (selector && !tool && selector !== server) {
+    tool = selector;
+  }
+
   if (!server) {
     throw new Error('Missing server name. Provide it via <server>.<tool> or --server.');
   }
@@ -195,18 +178,9 @@ async function resolveServerAndTool(runtime: Runtime, parsed: CallArgsParseResul
 async function invokePreparedCall(
   runtime: Runtime,
   prepared: PreparedCallRequest
-): Promise<{ result: unknown; resolvedTool: string } | undefined> {
-  let invocation: { result: unknown; resolvedTool: string };
+): Promise<{ result: unknown } | undefined> {
   try {
-    invocation = await invokeWithAutoCorrection(
-      runtime,
-      prepared.server,
-      prepared.tool,
-      prepared.hydratedArgs,
-      prepared.timeoutMs,
-      prepared.parsed.output,
-      prepared.disableOAuth
-    );
+    return await attemptCall(runtime, prepared);
   } catch (error) {
     const issue = maybeReportConnectionIssue(prepared.server, prepared.tool, error);
     if (prepared.parsed.output === 'json' || prepared.parsed.output === 'raw') {
@@ -217,7 +191,6 @@ async function invokePreparedCall(
     }
     throw error;
   }
-  return invocation;
 }
 
 function renderCallResult(result: unknown, parsed: CallArgsParseResult): void {
@@ -232,7 +205,7 @@ function renderCallResult(result: unknown, parsed: CallArgsParseResult): void {
 }
 
 function isErrorCallResult(result: unknown): boolean {
-  return !!result && typeof result === 'object' && (result as { isError?: unknown }).isError === true;
+  return !!result && typeof result === 'object' && 'isError' in result && result.isError === true;
 }
 
 export function printCallHelp(): void {
@@ -273,31 +246,18 @@ async function maybeDescribeServer(
 ): Promise<boolean> {
   if (tool === 'list_tools') {
     console.log(dimText(`[mcporter] ${server}.list_tools is a shortcut for 'mcporter list ${server}'.`));
-    const listArgs = [server];
-    if (disableOAuth) {
-      listArgs.push('--no-oauth');
+  } else if (tool === 'help') {
+    const tools = await runtime
+      .listTools(server, { includeSchema: false, autoAuthorize: false, disableOAuth })
+      .catch(() => undefined);
+    if (!tools || tools.some((entry) => entry.name === 'help')) {
+      return false;
     }
-    if (outputFormat === 'json') {
-      listArgs.push('--json');
-    }
-    const { handleList } = await import('./list-command.js');
-    await handleList(runtime, listArgs);
-    return true;
-  }
-  if (tool !== 'help') {
+    console.log(dimText(`[mcporter] ${server} does not expose a 'help' tool; showing mcporter list output instead.`));
+  } else {
     return false;
   }
-  const tools = await runtime
-    .listTools(server, { includeSchema: false, autoAuthorize: false, disableOAuth })
-    .catch(() => undefined);
-  if (!tools) {
-    return false;
-  }
-  const hasHelpTool = tools.some((entry) => entry.name === 'help');
-  if (hasHelpTool) {
-    return false;
-  }
-  console.log(dimText(`[mcporter] ${server} does not expose a 'help' tool; showing mcporter list output instead.`));
+
   const listArgs = [server];
   if (disableOAuth) {
     listArgs.push('--no-oauth');
@@ -308,41 +268,6 @@ async function maybeDescribeServer(
   const { handleList } = await import('./list-command.js');
   await handleList(runtime, listArgs);
   return true;
-}
-
-interface ResolveCallTargetOptions {
-  allowMissingTool?: boolean;
-}
-
-function resolveCallTarget(
-  parsed: CallArgsParseResult,
-  options: ResolveCallTargetOptions = {}
-): { server?: string; tool?: string } {
-  const selector = parsed.selector;
-  let server = parsed.server;
-  let tool = parsed.tool;
-
-  if (selector && !server && selector.includes('.')) {
-    // Tool names may contain dots, so only the first one separates the server. Keep the
-    // remainder intact the way the ad-hoc HTTP path and the call-expression parser do.
-    const split = splitServerToolSelector(selector);
-    server = split?.server ?? selector.slice(0, selector.indexOf('.'));
-    // An explicit --tool / tool= overrides the selector's tool, as on the ad-hoc HTTP path.
-    tool = parsed.toolFromPositional ? split?.tool : (tool ?? split?.tool);
-  } else if (selector && !server) {
-    server = selector;
-  } else if (selector && !tool && selector !== server) {
-    tool = selector;
-  }
-
-  if (!server) {
-    throw new Error('Missing server name. Provide it via <server>.<tool> or --server.');
-  }
-  if (!tool && !options.allowMissingTool) {
-    throw new Error('Missing tool name. Provide it via <server>.<tool> or --tool.');
-  }
-
-  return { server, tool };
 }
 
 function splitServerToolSelector(selector: string): { server: string; tool: string } | undefined {
@@ -361,12 +286,15 @@ async function enforceSchemaAwareArgumentTypes(
   server: string,
   tool: string,
   args: Record<string, unknown>,
-  stringCandidates: Record<string, string> | undefined,
-  arrayCandidates: Record<string, string> | undefined,
-  genericLongFlagArguments: GenericLongFlagArgument[] | undefined,
-  timeoutMs: number,
-  disableOAuth: boolean | undefined
+  parsed: CallArgsParseResult,
+  timeoutMs: number
 ): Promise<Record<string, unknown>> {
+  const {
+    schemaStringCoercionCandidates: stringCandidates,
+    schemaArrayCoercionCandidates: arrayCandidates,
+    genericLongFlagArguments,
+    disableOAuth,
+  } = parsed;
   const requiresFlagValidation = (genericLongFlagArguments?.length ?? 0) > 0;
   const precisionEntries = Object.entries(args).filter(
     (entry): entry is [string, DeferredNumericLiteral] => entry[1] instanceof DeferredNumericLiteral
@@ -548,15 +476,11 @@ async function hydratePositionalArguments(
   runtime: Runtime,
   server: string,
   tool: string,
-  namedArgs: Record<string, unknown>,
-  positionalArgs: unknown[] | undefined,
-  disableOAuth: boolean | undefined
+  { args: namedArgs, positionalArgs, disableOAuth }: CallArgsParseResult
 ): Promise<Record<string, unknown>> {
   if (!positionalArgs || positionalArgs.length === 0) {
     return namedArgs;
   }
-  // We need the schema order to know which field each positional argument maps to; pull the
-  // tool list with schemas instead of guessing locally so optional/required order stays correct.
   const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(() => undefined);
   if (!tools) {
     throw new Error('Unable to load tool metadata; name positional arguments explicitly.');
@@ -574,8 +498,6 @@ async function hydratePositionalArguments(
   if (options.length === 0) {
     throw new Error(`Tool '${tool}' has no declared parameters; remove positional arguments.`);
   }
-  // Respect whichever parameters the user already supplied by name so positional values only
-  // populate the fields that are still unset.
   const remaining = options.filter((option) => !Object.hasOwn(namedArgs, option.property));
   if (positionalArgs.length > remaining.length) {
     throw new Error(
@@ -587,8 +509,6 @@ async function hydratePositionalArguments(
     ...remaining.slice(0, positionalArgs.length).map((option, index) => [option.property, positionalArgs[index]]),
   ]);
 }
-
-type ToolResolution = IdentifierResolution;
 
 async function inferSingleToolName(
   runtime: Runtime,
@@ -607,50 +527,27 @@ async function inferSingleToolName(
   return name;
 }
 
-async function invokeWithAutoCorrection(
-  runtime: Runtime,
-  server: string,
-  tool: string,
-  args: Record<string, unknown>,
-  timeoutMs: number,
-  outputFormat: OutputFormat,
-  disableOAuth: boolean | undefined
-): Promise<{ result: unknown; resolvedTool: string }> {
-  // Attempt the original request first; if it fails with a "tool not found" we opportunistically retry once with a better match.
-  return attemptCall(runtime, server, tool, args, timeoutMs, outputFormat, true, disableOAuth);
-}
-
 async function attemptCall(
   runtime: Runtime,
-  server: string,
-  tool: string,
-  args: Record<string, unknown>,
-  timeoutMs: number,
-  outputFormat: OutputFormat,
-  allowCorrection: boolean,
-  disableOAuth: boolean | undefined
-): Promise<{ result: unknown; resolvedTool: string }> {
+  request: PreparedCallRequest,
+  correctedTool?: string
+): Promise<{ result: unknown }> {
+  const {
+    server,
+    hydratedArgs: args,
+    timeoutMs,
+    parsed: { disableOAuth },
+  } = request;
+  const tool = correctedTool ?? request.tool;
   try {
     const result = await withTimeout(runtime.callTool(server, tool, { args, timeoutMs, disableOAuth }), timeoutMs);
-    if (allowCorrection && isErrorCallResult(result)) {
-      const resolution = await maybeResolveToolName(runtime, server, tool, result, disableOAuth);
-      if (resolution) {
-        const retry = await maybeRetryResolvedTool(
-          runtime,
-          server,
-          tool,
-          args,
-          timeoutMs,
-          outputFormat,
-          resolution,
-          disableOAuth
-        );
-        if (retry) {
-          return retry;
-        }
+    if (correctedTool === undefined && isErrorCallResult(result)) {
+      const retry = await maybeRetryResolvedTool(runtime, request, result);
+      if (retry) {
+        return retry;
       }
     }
-    return { result, resolvedTool: tool };
+    return { result };
   } catch (error) {
     if (error instanceof Error && error.message === 'Timeout') {
       const timeoutDisplay = `${timeoutMs}ms`;
@@ -661,25 +558,10 @@ async function attemptCall(
       );
     }
 
-    if (!allowCorrection) {
+    if (correctedTool !== undefined) {
       throw error;
     }
-
-    const resolution = await maybeResolveToolName(runtime, server, tool, error, disableOAuth);
-    if (!resolution) {
-      throw error;
-    }
-
-    const retry = await maybeRetryResolvedTool(
-      runtime,
-      server,
-      tool,
-      args,
-      timeoutMs,
-      outputFormat,
-      resolution,
-      disableOAuth
-    );
+    const retry = await maybeRetryResolvedTool(runtime, request, error);
     if (!retry) {
       throw error;
     }
@@ -689,14 +571,18 @@ async function attemptCall(
 
 async function maybeRetryResolvedTool(
   runtime: Runtime,
-  server: string,
-  tool: string,
-  args: Record<string, unknown>,
-  timeoutMs: number,
-  outputFormat: OutputFormat,
-  resolution: ToolResolution,
-  disableOAuth: boolean | undefined
-): Promise<{ result: unknown; resolvedTool: string } | undefined> {
+  request: PreparedCallRequest,
+  error: unknown
+): Promise<{ result: unknown } | undefined> {
+  const {
+    server,
+    tool,
+    parsed: { disableOAuth },
+  } = request;
+  const resolution = await maybeResolveToolName(runtime, server, tool, error, disableOAuth);
+  if (!resolution) {
+    return undefined;
+  }
   const messages = renderIdentifierResolutionMessages({
     entity: 'tool',
     attempted: tool,
@@ -710,10 +596,11 @@ async function maybeRetryResolvedTool(
     return undefined;
   }
   if (messages.auto) {
-    const emitAutoMessage = outputFormat === 'json' || outputFormat === 'raw' ? console.error : console.log;
+    const { output } = request.parsed;
+    const emitAutoMessage = output === 'json' || output === 'raw' ? console.error : console.log;
     emitAutoMessage(dimText(messages.auto));
   }
-  return attemptCall(runtime, server, resolution.value, args, timeoutMs, outputFormat, false, disableOAuth);
+  return attemptCall(runtime, request, resolution.value);
 }
 
 async function maybeResolveToolName(
@@ -722,7 +609,7 @@ async function maybeResolveToolName(
   attemptedTool: string,
   error: unknown,
   disableOAuth: boolean | undefined
-): Promise<ToolResolution | undefined> {
+): Promise<IdentifierResolution | undefined> {
   const missingName = extractMissingToolFromError(error);
   if (!missingName) {
     return undefined;
@@ -738,14 +625,10 @@ async function maybeResolveToolName(
     return undefined;
   }
 
-  const resolution = chooseClosestIdentifier(
+  return chooseClosestIdentifier(
     attemptedTool,
     tools.map((entry) => entry.tool.name)
   );
-  if (!resolution) {
-    return undefined;
-  }
-  return resolution;
 }
 
 function extractMissingToolFromError(error: unknown): string | undefined {
@@ -768,15 +651,13 @@ function extractErrorMessageText(value: unknown): string | undefined {
   if (!value || typeof value !== 'object') {
     return undefined;
   }
-  const content = (value as { content?: unknown }).content;
+  const content = 'content' in value ? value.content : undefined;
   if (!Array.isArray(content)) {
     return undefined;
   }
   return content
-    .map((entry) =>
-      entry && typeof entry === 'object' && typeof (entry as { text?: unknown }).text === 'string'
-        ? (entry as { text: string }).text
-        : ''
+    .map((entry: unknown) =>
+      entry && typeof entry === 'object' && 'text' in entry && typeof entry.text === 'string' ? entry.text : ''
     )
     .filter(Boolean)
     .join('\n');

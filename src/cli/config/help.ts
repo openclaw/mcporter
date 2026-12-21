@@ -1,11 +1,8 @@
 import { boldText, dimText, extraDimText } from '../terminal.js';
 import { consumeMatchingTokens } from '../flag-utils.js';
-import { printConfigUsageExamples } from './render.js';
 import { COLOR_ENABLED } from './shared.js';
 
-export type ConfigSubcommand = 'list' | 'get' | 'add' | 'remove' | 'import' | 'login' | 'logout' | 'doctor';
-
-export type ConfigHelpEntry = {
+type ConfigHelpEntry = {
   readonly name: string;
   readonly summary: string;
   readonly usage: string;
@@ -14,7 +11,7 @@ export type ConfigHelpEntry = {
   readonly examples?: string[];
 };
 
-export const CONFIG_HELP_ENTRIES: Record<ConfigSubcommand, ConfigHelpEntry> = {
+const CONFIG_HELP_ENTRIES = {
   list: {
     name: 'list [options] [filter]',
     summary: 'Show merged servers',
@@ -142,18 +139,9 @@ export const CONFIG_HELP_ENTRIES: Record<ConfigSubcommand, ConfigHelpEntry> = {
     description: 'Validates config files, warns about missing token caches, and prints config locations.',
     examples: ['pnpm mcporter config doctor'],
   },
-};
+} satisfies Record<string, ConfigHelpEntry>;
 
-export const CONFIG_HELP_ORDER: ConfigSubcommand[] = [
-  'list',
-  'get',
-  'add',
-  'remove',
-  'import',
-  'login',
-  'logout',
-  'doctor',
-];
+export const CONFIG_HELP_ORDER = Object.keys(CONFIG_HELP_ENTRIES);
 
 export function isHelpToken(token: string): boolean {
   return token === '--help' || token === '-h';
@@ -169,20 +157,12 @@ export function printConfigHelp(subcommand?: string): void {
     printConfigOverview(colorize);
     return;
   }
-  const resolved = resolveHelpSubcommand(subcommand);
-  if (!resolved) {
+  const resolved = subcommand.toLowerCase();
+  if (!(resolved in CONFIG_HELP_ENTRIES)) {
     console.log(`Unknown config subcommand '${subcommand}'. Available commands: ${CONFIG_HELP_ORDER.join(', ')}.`);
     return;
   }
-  printSubcommandHelp(resolved, colorize);
-}
-
-function resolveHelpSubcommand(token: string | undefined): ConfigSubcommand | undefined {
-  if (!token) {
-    return undefined;
-  }
-  const normalized = token.toLowerCase() as ConfigSubcommand;
-  return normalized in CONFIG_HELP_ENTRIES ? normalized : undefined;
+  printSubcommandHelp(resolved, CONFIG_HELP_ENTRIES[resolved as keyof typeof CONFIG_HELP_ENTRIES], colorize);
 }
 
 function printConfigOverview(colorize: boolean): void {
@@ -193,16 +173,20 @@ function printConfigOverview(colorize: boolean): void {
   const commandsHeader = colorize ? boldText('Commands') : 'Commands';
   const examplesHeader = colorize ? boldText('Examples') : 'Examples';
   const lines: string[] = [title, subtitle, '', commandsHeader];
-  const maxName = Math.max(...CONFIG_HELP_ORDER.map((key) => CONFIG_HELP_ENTRIES[key].name.length));
-  for (const key of CONFIG_HELP_ORDER) {
-    const entry = CONFIG_HELP_ENTRIES[key];
+  const entries = Object.values(CONFIG_HELP_ENTRIES);
+  const maxName = Math.max(...entries.map((entry) => entry.name.length));
+  for (const entry of entries) {
     const padded = entry.name.padEnd(maxName);
     const renderedName = colorize ? boldText(padded) : padded;
     const renderedDesc = colorize ? dimText(entry.summary) : entry.summary;
     lines.push(`  ${renderedName}  ${renderedDesc}`);
   }
   lines.push('', examplesHeader);
-  for (const example of printConfigUsageExamples()) {
+  for (const example of [
+    'pnpm mcporter config list --json',
+    'pnpm mcporter config add linear https://mcp.linear.app/mcp',
+    'pnpm mcporter config import cursor --copy',
+  ]) {
     lines.push(`  ${colorize ? extraDimText(example) : example}`);
   }
   const pointer = "Run 'mcporter config <command> --help' for detailed flag info.";
@@ -210,8 +194,7 @@ function printConfigOverview(colorize: boolean): void {
   console.log(lines.join('\n'));
 }
 
-function printSubcommandHelp(subcommand: ConfigSubcommand, colorize: boolean): void {
-  const entry = CONFIG_HELP_ENTRIES[subcommand];
+function printSubcommandHelp(subcommand: string, entry: ConfigHelpEntry, colorize: boolean): void {
   const title = colorize ? boldText(`mcporter config ${subcommand}`) : `mcporter config ${subcommand}`;
   const description = colorize ? dimText(entry.description) : entry.description;
   const usageHeader = colorize ? boldText('Usage') : 'Usage';

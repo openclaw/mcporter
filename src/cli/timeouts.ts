@@ -1,6 +1,6 @@
 import type { ServerDefinition } from '../config.js';
 import { resolveChromeDevtoolsAutoConnectCommand } from '../chrome-devtools-command.js';
-import { resolveCommandArgument, resolveCommandArguments } from '../runtime/utils.js';
+import { raceWithTimeout, resolveCommandArgument, resolveCommandArguments } from '../runtime/utils.js';
 import { resolveChromeDevtoolsRelayEnvironment } from '../chrome-devtools-relay.js';
 import { CliUsageError } from './errors.js';
 const DEFAULT_LIST_TIMEOUT_MS = 30_000;
@@ -10,10 +10,6 @@ const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 const DEFAULT_CHROME_TIMEOUT_MS = 300_000;
 const POSITIVE_INTEGER_PATTERN = /^[1-9]\d*$/;
 
-// Deadline for the forced-exit path to flush stdout/stderr before calling
-// process.exit(). Lives here rather than in cli.ts so tests can
-// derive their force-exit bounds from it without importing the CLI entrypoint,
-// which auto-runs main() on import.
 export const STDOUT_FLUSH_TIMEOUT_MS = 2000;
 
 export function parsePositiveInteger(raw: string | undefined): number | undefined {
@@ -24,14 +20,6 @@ export function parsePositiveInteger(raw: string | undefined): number | undefine
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-// parseTimeout reads timeout values from strings while honoring defaults.
-export function parseTimeout(raw: string | undefined, fallback: number): number {
-  if (!raw) {
-    return fallback;
-  }
-  return parsePositiveInteger(raw) ?? fallback;
-}
-
 export function resolveListTimeout(override?: number, definition?: ServerDefinition): number {
   return (
     override ??
@@ -40,22 +28,17 @@ export function resolveListTimeout(override?: number, definition?: ServerDefinit
   );
 }
 
-// resolveCallTimeout decides the call timeout based on environment overrides.
 export function resolveCallTimeout(override?: number): number {
-  if (typeof override === 'number' && Number.isFinite(override) && override > 0) return override;
-  return parseTimeout(process.env.MCPORTER_CALL_TIMEOUT, DEFAULT_CALL_TIMEOUT_MS);
+  return resolveServerCallTimeout(override);
 }
 
 export function resolveServerCallTimeout(override?: number, definition?: ServerDefinition, server?: string): number {
-  const timeoutMs = resolveCallTimeout(override);
-  if (
-    (typeof override === 'number' && Number.isFinite(override) && override > 0) ||
-    parsePositiveInteger(process.env.MCPORTER_CALL_TIMEOUT)
-  )
-    return timeoutMs;
+  if (typeof override === 'number' && Number.isFinite(override) && override > 0) return override;
+  const timeout = parsePositiveInteger(process.env.MCPORTER_CALL_TIMEOUT);
+  if (timeout !== undefined) return timeout;
   // The daemon-only runtime intentionally has no definitions; it admits this canonical alias directly.
   if (!definition && server === 'chrome-devtools') return DEFAULT_CHROME_TIMEOUT_MS;
-  return defaultServerTimeout(timeoutMs, definition);
+  return defaultServerTimeout(DEFAULT_CALL_TIMEOUT_MS, definition);
 }
 
 function defaultServerTimeout(fallback: number, definition?: ServerDefinition): number {
@@ -71,7 +54,6 @@ function defaultServerTimeout(fallback: number, definition?: ServerDefinition): 
   }
 }
 
-// withTimeout races a promise against a timeout to avoid hangs.
 export function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     return promise;
@@ -79,22 +61,16 @@ export function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<
   return raceWithTimeout(promise, timeoutMs);
 }
 
-export function consumeTimeoutFlag(
-  args: string[],
-  index: number,
-  options?: { flagName?: string; missingValueMessage?: string }
-): number {
-  const flagName = options?.flagName ?? '--timeout';
-  const missingValueMessage = options?.missingValueMessage ?? `Flag '${flagName}' requires a value.`;
+export function consumeTimeoutFlag(args: string[], index: number, options?: { missingValueMessage?: string }): number {
+  const missingValueMessage = options?.missingValueMessage ?? `Flag '--timeout' requires a value.`;
   const value = args[index + 1];
   if (!value) {
     throw new CliUsageError(missingValueMessage);
   }
   const parsed = parsePositiveInteger(value);
   if (parsed === undefined) {
-    throw new CliUsageError(`${flagName} must be a positive integer (milliseconds).`);
+    throw new CliUsageError(`--timeout must be a positive integer (milliseconds).`);
   }
   args.splice(index, 2);
   return parsed;
 }
-import { raceWithTimeout } from '../runtime/utils.js';

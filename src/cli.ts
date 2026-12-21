@@ -4,7 +4,6 @@ import { inferCommandRouting } from './cli/command-inference.js';
 import { CliUsageError } from './cli/errors.js';
 import { consumeHelpTokens, isHelpToken, isVersionToken, printHelp, printVersion } from './cli/help-output.js';
 import { logError, logWarn } from './cli/logger-context.js';
-import { isRecordReplayModeActive, isReplayModeActive } from './cli/record-replay-env.js';
 import { DEBUG_HANG, dumpActiveHandles, terminateChildProcesses } from './cli/runtime-debug.js';
 import { resolveConfigPath } from './config/path-discovery.js';
 import { configureAutoSelectFamilyAttemptTimeout } from './network-family-autoselection.js';
@@ -209,25 +208,14 @@ export async function runCli(argv: string[]): Promise<void> {
     return;
   }
 
-  if (command === 'record') {
-    const { handleRecordCli, printRecordHelp } = await import('./cli/record-command.js');
+  if (command === 'record' || command === 'replay') {
+    const { handleRecordReplayCli, printRecordReplayHelp } = await import('./cli/record-replay-command.js');
     if (consumeHelpTokens(wrapperArgsBeforeSeparator(args))) {
-      printRecordHelp();
+      printRecordReplayHelp(command);
       process.exitCode = 0;
       return;
     }
-    await handleRecordCli(args);
-    return;
-  }
-
-  if (command === 'replay') {
-    const { handleReplayCli, printReplayHelp } = await import('./cli/replay-command.js');
-    if (consumeHelpTokens(wrapperArgsBeforeSeparator(args))) {
-      printReplayHelp();
-      process.exitCode = 0;
-      return;
-    }
-    await handleReplayCli(args);
+    await handleRecordReplayCli(command, args);
     return;
   }
 
@@ -420,6 +408,14 @@ async function closeRuntimeAfterCommand(
   }
 }
 
+function isRecordReplayModeActive(): boolean {
+  return Boolean(process.env.MCPORTER_RECORD || process.env.MCPORTER_REPLAY);
+}
+
+function isReplayModeActive(): boolean {
+  return Boolean(!process.env.MCPORTER_RECORD && process.env.MCPORTER_REPLAY);
+}
+
 function wrapperArgsBeforeSeparator(args: readonly string[]): string[] {
   const separatorIndex = args.indexOf('--');
   return separatorIndex === -1 ? [...args] : args.slice(0, separatorIndex);
@@ -553,31 +549,7 @@ function resolveDaemonFastCallArgs(command: string, args: string[]): string[] | 
   if (command === 'call') {
     return args;
   }
-  if (isExplicitNonCallCommand(command) || command.includes('://')) {
-    return undefined;
-  }
-  if (!/[.(]/.test(command)) {
-    return undefined;
-  }
-  return [command, ...args];
-}
-
-function isExplicitNonCallCommand(command: string): boolean {
-  return (
-    command === 'list' ||
-    command === 'auth' ||
-    command === 'resource' ||
-    command === 'resources' ||
-    command === 'daemon' ||
-    command === 'serve' ||
-    command === 'record' ||
-    command === 'replay' ||
-    command === 'config' ||
-    command === 'emit-ts' ||
-    command === 'generate-cli' ||
-    command === 'inspect-cli' ||
-    command === 'describe'
-  );
+  return !command.includes('://') && /[.(]/.test(command) ? [command, ...args] : undefined;
 }
 
 function hasEphemeralServerFlag(args: readonly string[]): boolean {

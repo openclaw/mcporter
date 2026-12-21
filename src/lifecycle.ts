@@ -5,11 +5,6 @@ const DEFAULT_KEEP_ALIVE = new Set(['chrome-devtools', 'mobile-mcp', 'playwright
 const includeOverride = parseList(process.env.MCPORTER_KEEPALIVE);
 const excludeOverride = parseList(process.env.MCPORTER_DISABLE_KEEPALIVE ?? process.env.MCPORTER_NO_KEEPALIVE);
 
-interface OverrideSet {
-  readonly all: boolean;
-  readonly names: Set<string>;
-}
-
 interface CommandSignature {
   readonly label: string;
   readonly fragments: string[];
@@ -29,19 +24,14 @@ export function resolveLifecycle(
   rawLifecycle: RawLifecycle | undefined,
   command: CommandSpec
 ): ServerLifecycle | undefined {
-  const normalizedName = name.toLowerCase();
   const canonicalName = canonicalKeepAliveName(command);
-  const candidateNames = new Set<string>([normalizedName]);
-  if (canonicalName) {
-    candidateNames.add(canonicalName);
-  }
-  const forcedDisable = excludeOverride.all || matchesOverride(excludeOverride.names, candidateNames);
-  const forcedEnable = includeOverride.all || matchesOverride(includeOverride.names, candidateNames);
+  const matches = (names: Set<string>) =>
+    names.has('*') || names.has(name.toLowerCase()) || (canonicalName !== undefined && names.has(canonicalName));
 
-  if (forcedEnable) {
+  if (matches(includeOverride)) {
     return { mode: 'keep-alive' };
   }
-  if (forcedDisable) {
+  if (matches(excludeOverride)) {
     return undefined;
   }
 
@@ -54,7 +44,7 @@ export function resolveLifecycle(
     // the runtime (and daemon) relaunches the bridge whenever CHROME_DEVTOOLS_URL changes.
     return { mode: 'ephemeral' };
   }
-  if (Array.from(candidateNames).some((candidate) => DEFAULT_KEEP_ALIVE.has(candidate))) {
+  if (matches(DEFAULT_KEEP_ALIVE)) {
     return { mode: 'keep-alive' };
   }
   return undefined;
@@ -79,61 +69,25 @@ function commandRequiresDynamicChromePort(command: CommandSpec): boolean {
   return tokens.some((token) => CHROME_DEVTOOLS_URL_PLACEHOLDERS.some((placeholder) => token.includes(placeholder)));
 }
 
-function parseList(value: string | undefined): OverrideSet {
-  if (!value) {
-    return { all: false, names: new Set() };
-  }
-  const names = value
-    .split(',')
-    .map((token) => token.trim().toLowerCase())
-    .filter((token) => token.length > 0);
-  if (names.includes('*')) {
-    return { all: true, names: new Set() };
-  }
-  return { all: false, names: new Set(names) };
-}
-
-function matchesOverride(names: Set<string>, candidates: Set<string>): boolean {
-  for (const candidate of candidates) {
-    if (names.has(candidate)) {
-      return true;
-    }
-  }
-  return false;
+function parseList(value: string | undefined): Set<string> {
+  return new Set(
+    value
+      ?.split(',')
+      .map((token) => token.trim().toLowerCase())
+      .filter(Boolean)
+  );
 }
 
 function coerceLifecycle(raw: RawLifecycle): ServerLifecycle | undefined {
-  if (typeof raw === 'string') {
-    if (raw === 'keep-alive') {
-      return { mode: 'keep-alive' };
-    }
-    if (raw === 'ephemeral') {
-      return { mode: 'ephemeral' };
-    }
-    return undefined;
-  }
-  if (raw.mode === 'keep-alive') {
-    const timeout =
-      typeof raw.idleTimeoutMs === 'number' && Number.isFinite(raw.idleTimeoutMs) && raw.idleTimeoutMs > 0
-        ? Math.trunc(raw.idleTimeoutMs)
-        : undefined;
-    return timeout ? { mode: 'keep-alive', idleTimeoutMs: timeout } : { mode: 'keep-alive' };
-  }
-  if (raw.mode === 'ephemeral') {
-    return { mode: 'ephemeral' };
-  }
-  return undefined;
+  const mode = typeof raw === 'string' ? raw : raw.mode;
+  if (mode === 'ephemeral') return { mode };
+  if (mode !== 'keep-alive') return undefined;
+  const idle = typeof raw === 'object' && raw.mode === 'keep-alive' ? raw.idleTimeoutMs : undefined;
+  return typeof idle === 'number' && Number.isFinite(idle) && idle >= 1
+    ? { mode, idleTimeoutMs: Math.trunc(idle) }
+    : { mode };
 }
 
 export function isKeepAliveServer(definition: ServerDefinition | undefined): boolean {
   return definition?.lifecycle?.mode === 'keep-alive';
 }
-
-export function keepAliveIdleTimeout(definition: ServerDefinition): number | undefined {
-  if (definition.lifecycle?.mode !== 'keep-alive') {
-    return undefined;
-  }
-  return definition.lifecycle.idleTimeoutMs;
-}
-
-export { DEFAULT_KEEP_ALIVE };

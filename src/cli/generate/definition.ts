@@ -1,14 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { CliArtifactMetadata } from '../../cli-metadata.js';
 import {
-  type HttpCommand,
   loadServerDefinitions,
   type RawLifecycle,
   type RefreshableBearerOptions,
   type ServerDefinition,
   type ServerLoggingOptions,
-  type StdioCommand,
 } from '../../config.js';
 import { normalizeServerEntry } from '../../config-normalize.js';
 import {
@@ -21,7 +18,8 @@ import { parseJsonBuffer } from '../../config/imports/shared.js';
 import { resolveLifecycle } from '../../lifecycle.js';
 import type { Runtime, ServerToolInfo } from '../../runtime.js';
 import { createRuntime } from '../../runtime.js';
-import { extractHttpServerTarget, normalizeHttpUrl } from '../http-utils.js';
+import { extractHttpServerTarget } from '../http-utils.js';
+import { findServerByHttpUrl } from '../server-lookup.js';
 
 export interface ResolvedServer {
   definition: ServerDefinition;
@@ -36,21 +34,6 @@ type DefinitionInput =
       args?: unknown;
     });
 
-export function ensureInvocationDefaults(
-  invocation: CliArtifactMetadata['invocation'],
-  definition: ServerDefinition
-): CliArtifactMetadata['invocation'] {
-  const serverRef = invocation.serverRef ?? definition.name;
-  const configPath =
-    invocation.configPath ??
-    (definition.source && definition.source.kind === 'local' ? definition.source.path : undefined);
-  return {
-    ...invocation,
-    serverRef,
-    configPath,
-  };
-}
-
 export async function resolveServerDefinition(
   serverRef: string,
   configPath?: string,
@@ -59,8 +42,7 @@ export async function resolveServerDefinition(
   const trimmed = serverRef.trim();
 
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    // Allow callers to inline a JSON server definition (used by tests + CLI).
-    const parsed = JSON.parse(trimmed) as ServerDefinition & { name: string };
+    const parsed = JSON.parse(trimmed) as DefinitionInput;
     if (!parsed.name) {
       throw new Error("Inline server definition must include a 'name' field.");
     }
@@ -77,11 +59,7 @@ export async function resolveServerDefinition(
     if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') {
       throw new Error(`Config file ${possiblePath} does not contain mcpServers.`);
     }
-    const entries = Object.entries(parsed.mcpServers);
-    if (entries.length === 0) {
-      throw new Error(`Config file ${possiblePath} does not define any servers.`);
-    }
-    const first = entries[0];
+    const first = Object.entries(parsed.mcpServers)[0];
     if (!first) {
       throw new Error(`Config file ${possiblePath} does not define any servers.`);
     }
@@ -123,21 +101,10 @@ export async function resolveServerDefinition(
 
   const httpTarget = extractHttpServerTarget(trimmed);
   if (httpTarget) {
-    const normalizedTarget = normalizeHttpUrl(httpTarget);
-    if (normalizedTarget) {
-      const matchByUrl = definitions.find((def) => {
-        if (def.command.kind !== 'http') {
-          return false;
-        }
-        const normalizedDefinitionUrl = normalizeHttpUrl(def.command.url);
-        return normalizedDefinitionUrl === normalizedTarget;
-      });
-      if (matchByUrl) {
-        return { definition: matchByUrl, name: matchByUrl.name };
-      }
-    }
+    const name = findServerByHttpUrl(definitions, httpTarget);
+    const definition = definitions.find((entry) => entry.name === name);
+    if (definition) return { definition, name: definition.name };
   }
-
   throw new Error(
     `Unknown MCP server '${trimmed}'. Provide a name from config, a JSON file, inline JSON, or an HTTP URL that matches a configured server.`
   );
@@ -149,7 +116,6 @@ export async function fetchTools(
   configPath?: string,
   rootDir?: string
 ): Promise<{ tools: ServerToolInfo[]; derivedDescription?: string }> {
-  // Reuse the runtime helper so bundle builds and CLI generation share the same discovery path.
   const base = await createRuntime({
     configPath,
     rootDir,
@@ -157,7 +123,7 @@ export async function fetchTools(
   });
   const { createGeneratedKeepAliveRuntime } = await import('../../generated-daemon-runtime.js');
   const context = await createGeneratedKeepAliveRuntime(base, definition);
-  const runtime = context.runtime;
+  const { runtime } = context;
   try {
     const tools = await runtime.listTools(serverName, { includeSchema: true });
     const derivedDescription = definition.description
@@ -180,8 +146,7 @@ async function deriveDefinitionDescription(runtime: Runtime, serverName: string)
       typeof context.client.getInstructions === 'function' ? context.client.getInstructions() : undefined;
     const serverInfo =
       typeof context.client.getServerVersion === 'function' ? context.client.getServerVersion() : undefined;
-    const derived = pickDescription(instructions, serverInfo);
-    return derived;
+    return pickDescription(instructions, serverInfo);
   } catch {
     // Ignore metadata lookup failures; fallback description will be used instead.
     return undefined;
@@ -234,7 +199,7 @@ export function normalizeDefinition(def: DefinitionInput): ServerDefinition {
   const oauthVaultEncryption = getVaultEncryptionPolicy(record.oauthVaultEncryption ?? record.oauth_vault_encryption);
   const refresh = getRefresh(record.refresh);
   const httpFetch = normalizeHttpFetch(stringFromAliases(record, 'httpFetch', 'http_fetch'));
-  const headers = toStringRecord((def as Record<string, unknown>).headers);
+  const headers = toStringRecord(record.headers);
   const oauthCommand = getOauthCommand(record.oauthCommand ?? record.oauth_command);
   const rawLifecycle = getRawLifecycle(record.lifecycle);
   const logging = getLogging(record.logging);
@@ -243,9 +208,11 @@ export function normalizeDefinition(def: DefinitionInput): ServerDefinition {
   if (allowedTools !== undefined && blockedTools !== undefined) {
     throw new Error(`Server definition '${name}' cannot specify both allowedTools and blockedTools.`);
   }
-  const shared = (
-    command: ServerDefinition['command']
-  ): Omit<ServerDefinition, 'name' | 'description' | 'command'> => ({
+  const command = normalizeCommand(def.command, record.args, headers);
+  return {
+    name,
+    description,
+    command,
     env,
     auth,
     tokenCacheDir,
@@ -269,41 +236,7 @@ export function normalizeDefinition(def: DefinitionInput): ServerDefinition {
     logging,
     ...(allowedTools !== undefined ? { allowedTools } : {}),
     ...(blockedTools !== undefined ? { blockedTools } : {}),
-  });
-
-  const commandValue = def.command;
-  if (isCommandSpec(commandValue)) {
-    const command = normalizeCommand(commandValue, headers);
-    return {
-      name,
-      description,
-      command,
-      ...shared(command),
-    };
-  }
-  if (typeof commandValue === 'string' && commandValue.trim().length > 0) {
-    const command = toCommandSpec(commandValue, getStringArray(record.args), headers ? { headers } : undefined);
-    return {
-      name,
-      description,
-      command,
-      ...shared(command),
-    };
-  }
-  if (Array.isArray(commandValue) && commandValue.length > 0) {
-    const [first, ...rest] = commandValue;
-    if (typeof first !== 'string' || !rest.every((entry) => typeof entry === 'string')) {
-      throw new Error('Command array must contain only strings.');
-    }
-    const command = toCommandSpec(first, rest as string[], headers ? { headers } : undefined);
-    return {
-      name,
-      description,
-      command,
-      ...shared(command),
-    };
-  }
-  throw new Error('Server definition must include command information.');
+  };
 }
 
 function isCommandSpec(value: unknown): value is ServerDefinition['command'] {
@@ -321,48 +254,38 @@ function isCommandSpec(value: unknown): value is ServerDefinition['command'] {
 }
 
 function normalizeCommand(
-  command: ServerDefinition['command'],
+  value: unknown,
+  rawArgs: unknown,
   headers?: Record<string, string>
 ): ServerDefinition['command'] {
-  if (command.kind === 'http') {
-    const urlValue = command.url;
-    const url = urlValue instanceof URL ? urlValue : new URL(String(urlValue));
-    const mergedHeaders = command.headers ? (headers ? { ...command.headers, ...headers } : command.headers) : headers;
-    const normalized: HttpCommand = {
-      kind: 'http',
-      url,
-      ...(mergedHeaders ? { headers: mergedHeaders } : {}),
-    };
-    return normalized;
+  if (isCommandSpec(value)) {
+    if (value.kind === 'stdio') {
+      return { kind: 'stdio', command: value.command, args: [...value.args], cwd: value.cwd ?? process.cwd() };
+    }
+    const url = value.url instanceof URL ? value.url : new URL(String(value.url));
+    const mergedHeaders = value.headers && headers ? { ...value.headers, ...headers } : value.headers || headers;
+    return { kind: 'http', url, ...(mergedHeaders ? { headers: mergedHeaders } : {}) };
   }
-  return {
-    kind: 'stdio',
-    command: command.command,
-    args: [...command.args],
-    cwd: command.cwd ?? process.cwd(),
-  };
-}
 
-function toCommandSpec(
-  command: string,
-  args?: string[],
-  extra?: { headers?: Record<string, string> }
-): ServerDefinition['command'] {
-  if (command.startsWith('http://') || command.startsWith('https://')) {
-    const httpCommand: HttpCommand = {
-      kind: 'http',
-      url: new URL(command),
-      ...(extra?.headers ? { headers: extra.headers } : {}),
-    };
-    return httpCommand;
+  let command: string;
+  let args: string[];
+  if (typeof value === 'string' && value.trim()) {
+    command = value;
+    args = getStringArray(rawArgs) ?? [];
+  } else if (Array.isArray(value) && value.length) {
+    const [first, ...rest] = value;
+    if (typeof first !== 'string' || !rest.every((entry) => typeof entry === 'string')) {
+      throw new Error('Command array must contain only strings.');
+    }
+    command = first;
+    args = rest;
+  } else {
+    throw new Error('Server definition must include command information.');
   }
-  const stdio: StdioCommand = {
-    kind: 'stdio',
-    command,
-    args: args ?? [],
-    cwd: process.cwd(),
-  };
-  return stdio;
+  if (command.startsWith('http://') || command.startsWith('https://')) {
+    return { kind: 'http', url: new URL(command), ...(headers ? { headers } : {}) };
+  }
+  return { kind: 'stdio', command, args, cwd: process.cwd() };
 }
 
 function getStringArray(value: unknown): string[] | undefined {

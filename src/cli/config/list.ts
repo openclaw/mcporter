@@ -6,46 +6,32 @@ import { printImportSummary, printServerSummary, serializeDefinition } from './r
 import { COLOR_ENABLED, logConfigLocations, resolveConfigLocations } from './shared.js';
 import type { ConfigCliOptions } from './types.js';
 
-export interface ListFlags {
+interface ListFlags {
   format: 'text' | 'json';
-  source?: 'local' | 'import';
+  source: 'local' | 'import';
 }
 
 export async function handleListCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
   const flags = extractListFlags(args);
   const filter = args.shift();
   const servers = await loadServerDefinitions(options.loadOptions);
-  let filtered = servers;
-  if (flags.source) {
-    filtered = filtered.filter((server) => (server.source?.kind ?? 'local') === flags.source);
-  }
-  if (filter) {
-    filtered = filtered.filter((server) => filterMatches(filter, server));
-  }
+  const filtered = servers.filter(
+    (server) => (server.source?.kind ?? 'local') === flags.source && (!filter || filterMatches(filter, server))
+  );
   if (flags.format === 'json') {
-    const payload = filtered.map((server) => serializeDefinition(server));
+    const payload = filtered.map(serializeDefinition);
     console.log(JSON.stringify({ servers: payload }, null, 2));
     return;
   }
-  const colorize = COLOR_ENABLED();
   if (filtered.length === 0) {
-    console.log(
-      colorize
-        ? dimText('No local servers match the provided filters.')
-        : 'No local servers match the provided filters.'
-    );
-  } else {
-    for (const server of filtered) {
-      printServerSummary(server);
-    }
+    const message = 'No local servers match the provided filters.';
+    console.log(COLOR_ENABLED() ? dimText(message) : message);
   }
-  if ((!flags.source || flags.source === 'local') && flags.format === 'text') {
+  for (const server of filtered) printServerSummary(server);
+  if (flags.source === 'local') {
     printImportSummary(servers.filter((server) => server.source?.kind === 'import'));
   }
-  if (flags.format === 'text') {
-    const summary = await resolveConfigLocations(options.loadOptions);
-    logConfigLocations(summary, { leadingNewline: true });
-  }
+  logConfigLocations(await resolveConfigLocations(options.loadOptions), { leadingNewline: true });
 }
 
 function extractListFlags(args: string[]): ListFlags {

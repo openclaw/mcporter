@@ -16,11 +16,6 @@ import { consumeOutputFormat } from './output-format.js';
 import type { OutputFormat } from './output-utils.js';
 import { consumeTimeoutFlag } from './timeouts.js';
 
-export interface GenericLongFlagArgument {
-  key: string;
-  token: string;
-}
-
 export interface CallArgsParseResult {
   selector?: string;
   server?: string;
@@ -30,7 +25,7 @@ export interface CallArgsParseResult {
   args: Record<string, unknown>;
   schemaStringCoercionCandidates?: Record<string, string>;
   schemaArrayCoercionCandidates?: Record<string, string>;
-  genericLongFlagArguments?: GenericLongFlagArgument[];
+  genericLongFlagArguments?: Array<{ key: string; token: string }>;
   positionalArgs?: unknown[];
   tailLog: boolean;
   output: OutputFormat;
@@ -41,105 +36,87 @@ export interface CallArgsParseResult {
   saveImagesDir?: string;
 }
 
-interface FlagParseState {
-  coercionMode: CoercionMode;
-}
-
-interface FlagHandlerContext {
-  args: string[];
-  index: number;
-  result: CallArgsParseResult;
-  state: FlagParseState;
-}
-
-type FlagHandler = (context: FlagHandlerContext) => number;
-
-interface ScannedCallTokens {
-  positional: string[];
-  literalPositional: string[];
-}
-
-interface CallExpressionResolution {
-  callExpressionProvidedServer: boolean;
-  callExpressionProvidedTool: boolean;
-}
-
-const FLAG_HANDLERS = new Map<string, FlagHandler>([
-  ['--server', handleServerFlag],
-  ['--mcp', handleServerFlag],
-  ['--tool', handleToolFlag],
-  ['--timeout', handleTimeoutFlag],
-  ['--tail-log', handleTailLogFlag],
-  ['--no-oauth', handleDisableOAuthFlag],
-  ['--save-images', handleSaveImagesFlag],
-  ['--yes', handleNoopFlag],
-  ['--raw-strings', handleRawStringsFlag],
-  ['--no-coerce', handleNoCoerceFlag],
-  ['--args', handleArgsFlag],
-  ['--params', handleParamsFlag],
-  ['--json', handleJsonArgsFlag],
-]);
-
 export function parseCallArguments(args: string[]): CallArgsParseResult {
+  const ephemeral = extractEphemeralServerFlags(args);
   const result: CallArgsParseResult = {
     args: Object.create(null) as Record<string, unknown>,
     tailLog: false,
-    output: 'auto',
+    output: consumeOutputFormat(args),
+    ephemeral,
   };
-  const flagState: FlagParseState = { coercionMode: 'default' };
-  const ephemeral = extractEphemeralServerFlags(args);
-  result.ephemeral = ephemeral;
-  result.output = consumeOutputFormat(args, {
-    defaultFormat: 'auto',
-  });
-  const { positional, literalPositional } = scanCallTokens(args, result, flagState);
-  const { callExpressionProvidedServer, callExpressionProvidedTool } = applyLeadingCallExpression(positional, result);
-  resolveSelectorAndTool(positional, result, callExpressionProvidedServer, callExpressionProvidedTool);
-  applyTrailingArguments(positional, result, flagState);
-  appendLiteralPositionalArguments(literalPositional, result, flagState);
+
+  const { positional, literalPositional, coercionMode } = scanCallTokens(args, result);
+  applyLeadingCallExpression(positional, result);
+  resolveSelectorAndTool(positional, result);
+  applyTrailingArguments(positional, result, coercionMode);
+  for (const token of literalPositional) {
+    (result.positionalArgs ??= []).push(coerceValue(token, coercionMode));
+  }
+
   // Replay compares against ordinary JSON records, including their prototypes.
   result.args = { ...result.args };
   return result;
 }
 
-function scanCallTokens(args: string[], result: CallArgsParseResult, state: FlagParseState): ScannedCallTokens {
+function scanCallTokens(args: string[], result: CallArgsParseResult) {
   const positional: string[] = [];
-  const literalPositional: string[] = [];
-  let index = 0;
-  while (index < args.length) {
+  let coercionMode: CoercionMode = 'default';
+  for (let index = 0; index < args.length; index++) {
     const token = args[index];
-    if (!token) {
-      index += 1;
-      continue;
+    if (!token) continue;
+    switch (token) {
+      case '--':
+        return { positional, literalPositional: args.slice(index + 1), coercionMode };
+      case '--server':
+      case '--mcp':
+        result.server = consumeFlagValue(token, args[++index]);
+        break;
+      case '--tool':
+        result.tool = consumeFlagValue(token, args[++index]);
+        break;
+      case '--timeout':
+        result.timeoutMs = consumeTimeoutFlag(args, index, {
+          missingValueMessage: '--timeout requires a value (milliseconds).',
+        });
+        index--; // The timeout parser removes both tokens in place.
+        break;
+      case '--tail-log':
+        result.tailLog = true;
+        break;
+      case '--no-oauth':
+        result.disableOAuth = true;
+        break;
+      case '--save-images':
+        result.saveImagesDir = consumeFlagValue(token, args[++index], '--save-images requires a directory path.');
+        break;
+      case '--yes':
+        break;
+      case '--raw-strings':
+      case '--no-coerce':
+        coercionMode = token === '--raw-strings' ? 'raw-strings' : 'none';
+        result.rawStrings = true;
+        break;
+      case '--args':
+      case '--params':
+      case '--json': {
+        const missing = token === '--json' ? '--json requires a JSON object value.' : `${token} requires a JSON value.`;
+        applyJsonArgs(result, token, consumeFlagValue(token, args[++index], missing));
+        break;
+      }
+      default:
+        if (token.startsWith('--')) {
+          index += handleNamedArgumentFlag(result, token, args[index + 1], coercionMode);
+        } else {
+          positional.push(token);
+        }
     }
-    if (token === '--') {
-      literalPositional.push(...args.slice(index + 1));
-      break;
-    }
-    const flagHandler = FLAG_HANDLERS.get(token);
-    if (flagHandler) {
-      index = flagHandler({ args, index, result, state });
-      continue;
-    }
-    if (token.startsWith('--')) {
-      index = handleNamedArgumentFlag({ args, index, result, state });
-      continue;
-    }
-    positional.push(token);
-    index += 1;
   }
-  return { positional, literalPositional };
+  return { positional, literalPositional: [], coercionMode };
 }
 
-function applyLeadingCallExpression(positional: string[], result: CallArgsParseResult): CallExpressionResolution {
-  if (positional.length === 0) {
-    return { callExpressionProvidedServer: false, callExpressionProvidedTool: false };
-  }
-  const rawToken = positional[0] ?? '';
-  const callExpression = parseLeadingCallExpression(rawToken);
-  if (!callExpression) {
-    return { callExpressionProvidedServer: false, callExpressionProvidedTool: false };
-  }
+function applyLeadingCallExpression(positional: string[], result: CallArgsParseResult): void {
+  const callExpression = positional[0] && parseLeadingCallExpression(positional[0]);
+  if (!callExpression) return;
   positional.shift();
   if (callExpression.server) {
     if (result.server && result.server !== callExpression.server) {
@@ -160,19 +137,10 @@ function applyLeadingCallExpression(positional: string[], result: CallArgsParseR
   if (callExpression.positionalArgs && callExpression.positionalArgs.length > 0) {
     result.positionalArgs = [...(result.positionalArgs ?? []), ...callExpression.positionalArgs];
   }
-  return {
-    callExpressionProvidedServer: Boolean(callExpression.server),
-    callExpressionProvidedTool: Boolean(callExpression.tool),
-  };
 }
 
-function resolveSelectorAndTool(
-  positional: string[],
-  result: CallArgsParseResult,
-  callExpressionProvidedServer: boolean,
-  callExpressionProvidedTool: boolean
-): void {
-  if (!result.selector && positional.length > 0 && !callExpressionProvidedServer && !result.server) {
+function resolveSelectorAndTool(positional: string[], result: CallArgsParseResult): void {
+  if (positional.length && !result.server) {
     result.selector = positional.shift();
   }
   if (
@@ -185,19 +153,13 @@ function resolveSelectorAndTool(
     result.selector = undefined;
   }
   const nextPositional = positional[0];
-  if (
-    !result.tool &&
-    nextPositional !== undefined &&
-    !nextPositional.includes('=') &&
-    !nextPositional.includes(':') &&
-    !callExpressionProvidedTool
-  ) {
+  if (!result.tool && nextPositional !== undefined && !nextPositional.includes('=') && !nextPositional.includes(':')) {
     result.tool = positional.shift();
     result.toolFromPositional = true;
   }
 }
 
-function applyTrailingArguments(positional: string[], result: CallArgsParseResult, state: FlagParseState): void {
+function applyTrailingArguments(positional: string[], result: CallArgsParseResult, coercionMode: CoercionMode): void {
   const trailingPositional: unknown[] = [];
   for (let index = 0; index < positional.length;) {
     const token = positional[index];
@@ -207,122 +169,28 @@ function applyTrailingArguments(positional: string[], result: CallArgsParseResul
     }
     const parsed = parseKeyValueToken(token, positional[index + 1]);
     if (!parsed) {
-      trailingPositional.push(coerceValue(token, state.coercionMode));
+      trailingPositional.push(coerceValue(token, coercionMode));
       index += 1;
       continue;
     }
     index += parsed.consumed;
-    const { value, schemaValue } = resolveNamedArgumentValue(parsed.rawValue, state.coercionMode);
-    if (parsed.key === 'tool' && !result.tool) {
+    const { value, schemaValue } = resolveNamedArgumentValue(parsed.rawValue, coercionMode);
+    if ((parsed.key === 'server' || parsed.key === 'tool') && !result[parsed.key]) {
       if (typeof value !== 'string') {
-        throw new Error("Argument 'tool' must be a string value.");
+        throw new Error(`Argument '${parsed.key}' must be a string value.`);
       }
-      result.tool = value as string;
+      result[parsed.key] = value;
       continue;
     }
-    if (parsed.key === 'server' && !result.server) {
-      if (typeof value !== 'string') {
-        throw new Error("Argument 'server' must be a string value.");
-      }
-      result.server = value as string;
-      continue;
-    }
-    if (typeof value !== 'string') {
-      result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
-      result.schemaStringCoercionCandidates[parsed.key] = schemaValue;
-    }
-    result.args[parsed.key] = value;
+    setNamedArgument(result, parsed.key, value, schemaValue);
   }
   if (trailingPositional.length > 0) {
     result.positionalArgs = [...(result.positionalArgs ?? []), ...trailingPositional];
   }
 }
 
-function appendLiteralPositionalArguments(
-  literalPositional: string[],
-  result: CallArgsParseResult,
-  state: FlagParseState
-): void {
-  if (literalPositional.length === 0) {
-    return;
-  }
-  result.positionalArgs = [
-    ...(result.positionalArgs ?? []),
-    ...literalPositional.map((token) => coerceValue(token, state.coercionMode)),
-  ];
-}
-
-function handleServerFlag(context: FlagHandlerContext): number {
-  const token = context.args[context.index] ?? '--server';
-  context.result.server = consumeFlagValue(context.args, context.index, token);
-  return context.index + 2;
-}
-
-function handleToolFlag(context: FlagHandlerContext): number {
-  context.result.tool = consumeFlagValue(context.args, context.index, '--tool');
-  return context.index + 2;
-}
-
-function handleTimeoutFlag(context: FlagHandlerContext): number {
-  context.result.timeoutMs = consumeTimeoutFlag(context.args, context.index, {
-    flagName: '--timeout',
-    missingValueMessage: '--timeout requires a value (milliseconds).',
-  });
-  // consumeTimeoutFlag removes the flag/value pair in-place; stay on the same index.
-  return context.index;
-}
-
-function handleTailLogFlag(context: FlagHandlerContext): number {
-  context.result.tailLog = true;
-  return context.index + 1;
-}
-
-function handleDisableOAuthFlag(context: FlagHandlerContext): number {
-  context.result.disableOAuth = true;
-  return context.index + 1;
-}
-
-function handleSaveImagesFlag(context: FlagHandlerContext): number {
-  context.result.saveImagesDir = consumeFlagValue(
-    context.args,
-    context.index,
-    '--save-images',
-    '--save-images requires a directory path.'
-  );
-  return context.index + 2;
-}
-
-function handleNoopFlag(context: FlagHandlerContext): number {
-  return context.index + 1;
-}
-
-function handleRawStringsFlag(context: FlagHandlerContext): number {
-  context.state.coercionMode = 'raw-strings';
-  context.result.rawStrings = true;
-  return context.index + 1;
-}
-
-function handleNoCoerceFlag(context: FlagHandlerContext): number {
-  context.state.coercionMode = 'none';
-  context.result.rawStrings = true;
-  return context.index + 1;
-}
-
-function handleArgsFlag(context: FlagHandlerContext): number {
-  return consumeJsonArgsFlag(context, '--args', '--args requires a JSON value.');
-}
-
-function handleParamsFlag(context: FlagHandlerContext): number {
-  return consumeJsonArgsFlag(context, '--params', '--params requires a JSON value.');
-}
-
-function handleJsonArgsFlag(context: FlagHandlerContext): number {
-  return consumeJsonArgsFlag(context, '--json', '--json requires a JSON object value.');
-}
-
-function consumeJsonArgsFlag(context: FlagHandlerContext, flagName: string, missingValueMessage: string): number {
-  const rawFlagValue = consumeFlagValue(context.args, context.index, flagName, missingValueMessage);
-  const raw = rawFlagValue === '-' ? fs.readFileSync(0, 'utf8') : rawFlagValue;
+function applyJsonArgs(result: CallArgsParseResult, flagName: string, rawFlagValue: string): void {
+  const raw = rawFlagValue === '-' ? fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '') : rawFlagValue;
   let decoded: unknown;
   try {
     decoded = parseJsonWithPrecision(raw);
@@ -332,12 +200,19 @@ function consumeJsonArgsFlag(context: FlagHandlerContext, flagName: string, miss
   if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) {
     throw new Error(`Unable to parse ${flagName}: ${flagName} must be a JSON object.`);
   }
-  clearCoercionCandidates(context.result, Object.keys(decoded));
-  Object.assign(context.result.args, decoded);
-  return context.index + 2;
+  clearCoercionCandidates(result, Object.keys(decoded));
+  Object.assign(result.args, decoded);
 }
 
-// Explicitly typed values (JSON flags, call expressions) replace earlier raw text, so drop its schema-repair hints.
+function setNamedArgument(result: CallArgsParseResult, key: string, value: unknown, schemaValue: string): void {
+  clearCoercionCandidates(result, [key]);
+  if (typeof value !== 'string') {
+    result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
+    result.schemaStringCoercionCandidates[key] = schemaValue;
+  }
+  result.args[key] = value;
+}
+
 function clearCoercionCandidates(result: CallArgsParseResult, keys: string[]): void {
   for (const key of keys) {
     delete result.schemaStringCoercionCandidates?.[key];
@@ -345,8 +220,12 @@ function clearCoercionCandidates(result: CallArgsParseResult, keys: string[]): v
   }
 }
 
-function handleNamedArgumentFlag(context: FlagHandlerContext): number {
-  const token = context.args[context.index] ?? '';
+function handleNamedArgumentFlag(
+  result: CallArgsParseResult,
+  token: string,
+  next: string | undefined,
+  coercionMode: CoercionMode
+): number {
   const body = token.slice(2);
   const eqIndex = body.indexOf('=');
   const rawKey = eqIndex === -1 ? body : body.slice(0, eqIndex);
@@ -355,26 +234,19 @@ function handleNamedArgumentFlag(context: FlagHandlerContext): number {
     throw new CliUsageError(buildUnknownCallFlagMessage(token));
   }
 
-  const rawValue =
-    eqIndex === -1
-      ? consumeFlagValue(context.args, context.index, token, `Flag '${token}' requires a value.`)
-      : body.slice(eqIndex + 1);
-  const { value, schemaValue } = resolveNamedArgumentValue(rawValue, context.state.coercionMode);
-  if (typeof value !== 'string') {
-    context.result.schemaStringCoercionCandidates ??= Object.create(null) as Record<string, string>;
-    context.result.schemaStringCoercionCandidates[key] = schemaValue;
-  }
+  const rawValue = eqIndex === -1 ? consumeFlagValue(token, next) : body.slice(eqIndex + 1);
+  const { value, schemaValue } = resolveNamedArgumentValue(rawValue, coercionMode);
+  setNamedArgument(result, key, value, schemaValue);
   if (
-    context.state.coercionMode === 'default' &&
+    coercionMode === 'default' &&
     (typeof value === 'string' || (value instanceof DeferredNumericLiteral && value.wasLiteralString))
   ) {
-    context.result.schemaArrayCoercionCandidates ??= Object.create(null) as Record<string, string>;
-    context.result.schemaArrayCoercionCandidates[key] = schemaValue;
+    result.schemaArrayCoercionCandidates ??= Object.create(null) as Record<string, string>;
+    result.schemaArrayCoercionCandidates[key] = schemaValue;
   }
-  context.result.genericLongFlagArguments ??= [];
-  context.result.genericLongFlagArguments.push({ key, token });
-  context.result.args[key] = value;
-  return context.index + (eqIndex === -1 ? 2 : 1);
+  result.genericLongFlagArguments ??= [];
+  result.genericLongFlagArguments.push({ key, token });
+  return eqIndex === -1 ? 1 : 0;
 }
 
 function resolveNamedArgumentValue(
@@ -416,8 +288,7 @@ function normalizeLongFlagArgumentKey(rawKey: string): string {
   return rawKey.replace(/-([a-zA-Z0-9])/g, (_match, char: string) => char.toUpperCase());
 }
 
-function consumeFlagValue(args: string[], index: number, token: string, missingValueMessage?: string): string {
-  const value = args[index + 1];
+function consumeFlagValue(token: string, value: string | undefined, missingValueMessage?: string): string {
   if (value) {
     return value;
   }

@@ -1,8 +1,5 @@
 import path from 'node:path';
-import {
-  listConfigLayerPaths as discoverConfigLayerPaths,
-  resolveConfigPath as discoverConfigPath,
-} from './config/path-discovery.js';
+import { resolveConfigPath } from './config/path-discovery.js';
 import { loadConfigLayers, readConfigFile, type ConfigLayer } from './config/read-config.js';
 import { pathsForImport, readExternalEntries } from './config-imports.js';
 import { normalizeServerEntry } from './config-normalize.js';
@@ -11,7 +8,6 @@ import {
   type LoadConfigOptions,
   type RawConfig,
   type RawEntry,
-  RawEntrySchema,
   type ServerDefinition,
   type ServerSource,
   type VaultEncryptionPolicy,
@@ -19,8 +15,7 @@ import {
 import { expandHome } from './env.js';
 import { writeTextFileAtomic } from './fs-json.js';
 
-export { toFileUrl } from './config-imports.js';
-export { __configInternals } from './config-normalize.js';
+export { listConfigLayerPaths, resolveConfigPath } from './config/path-discovery.js';
 export type {
   ChromeDevtoolsRelayPolicy,
   CommandSpec,
@@ -40,99 +35,51 @@ export type {
   VaultEncryptionPolicy,
 } from './config-schema.js';
 
+type LocalEntry = { raw: RawEntry; source: ServerSource; sources: ServerSource[] };
+
 async function buildServerDefinitions(layers: ConfigLayer[], rootDir: string): Promise<ServerDefinition[]> {
-  const merged = new Map<string, { raw: RawEntry; baseDir: string; source: ServerSource; sources: ServerSource[] }>();
+  const merged = new Map<string, ServerDefinition | LocalEntry>();
 
   for (const layer of layers) {
-    const configuredImports = layer.config.imports;
-    const imports = configuredImports
-      ? configuredImports.length === 0
-        ? configuredImports
-        : [...configuredImports, ...DEFAULT_IMPORTS.filter((kind) => !configuredImports.includes(kind))]
-      : DEFAULT_IMPORTS;
+    const preferred = layer.config.imports;
+    const imports = preferred?.length
+      ? [...preferred, ...DEFAULT_IMPORTS.filter((kind) => !preferred.includes(kind))]
+      : (preferred ?? DEFAULT_IMPORTS);
 
     for (const importKind of imports) {
-      const candidates = pathsForImport(importKind, rootDir);
-      for (const candidate of candidates) {
+      for (const candidate of pathsForImport(importKind, rootDir)) {
         const resolved = expandHome(candidate);
-        const entries = await readExternalEntries(resolved, { projectRoot: rootDir, importKind: importKind });
-        if (!entries) {
-          continue;
-        }
-        for (const [name, rawEntry] of entries) {
+        const entries = await readExternalEntries(resolved, { projectRoot: rootDir, importKind });
+        if (!entries) continue;
+        for (const [name, raw] of entries) {
+          if (merged.has(name)) continue;
           const source: ServerSource = { kind: 'import', path: resolved, importKind };
-          const baseDir = path.dirname(resolved);
+          // A broken editor entry must leave room for the next import of the same name.
           try {
-            normalizeServerEntry(name, rawEntry, baseDir, source, [source]);
+            merged.set(name, normalizeServerEntry(name, raw, path.dirname(resolved), source, [source]));
           } catch {
             continue;
           }
-          if (merged.has(name)) {
-            continue;
-          }
-          merged.set(name, {
-            raw: rawEntry,
-            baseDir,
-            source,
-            sources: [source],
-          });
         }
       }
     }
 
-    for (const [name, entryRaw] of Object.entries(layer.config.mcpServers)) {
+    for (const [name, raw] of Object.entries(layer.config.mcpServers)) {
       const source: ServerSource = { kind: 'local', path: layer.path };
-      const parsed = RawEntrySchema.parse(entryRaw);
-      const existing = merged.get(name);
-      // Local definitions win; stash any prior imports after the local path.
-      merged.set(name, {
-        raw: parsed,
-        baseDir: path.dirname(layer.path),
-        source,
-        sources: [source, ...(existing?.sources ?? [])],
-      });
+      // Resolve placeholders only for the winning local entry. A project can override a home entry.
+      merged.set(name, { raw, source, sources: [source, ...(merged.get(name)?.sources ?? [])] });
     }
   }
 
-  const servers: ServerDefinition[] = [];
-  for (const [name, { raw, baseDir: entryBaseDir, source, sources }] of merged) {
-    try {
-      servers.push(normalizeServerEntry(name, raw, entryBaseDir, source, sources));
-    } catch (error) {
-      if (source.kind !== 'import') {
-        throw error;
-      }
-    }
-  }
-
-  const vaultPolicy = resolveVaultEncryptionPolicy(layers);
-  if (vaultPolicy !== undefined) {
-    for (const server of servers) Object.assign(server, { oauthVaultEncryption: vaultPolicy });
-  }
-  return servers;
+  return Array.from(merged, ([name, entry]) =>
+    'raw' in entry
+      ? normalizeServerEntry(name, entry.raw, path.dirname(entry.source.path), entry.source, entry.sources)
+      : entry
+  );
 }
 
 export interface DaemonConfig {
   readonly idleTimeoutMs?: number;
-}
-
-function buildDaemonConfig(layers: ConfigLayer[]): DaemonConfig {
-  let idleTimeoutMs: number | undefined;
-  for (const layer of layers) {
-    const raw = layer.config.daemonIdleTimeoutMs ?? layer.config.daemon_idle_timeout_ms;
-    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-      idleTimeoutMs = Math.trunc(raw);
-    }
-  }
-  return { idleTimeoutMs };
-}
-
-// Last layer that sets the key wins, like daemonIdleTimeoutMs. The value was
-// validated by RawConfigSchema when the layer was read.
-function resolveVaultEncryptionPolicy(layers: ConfigLayer[]): VaultEncryptionPolicy | undefined {
-  let policy: VaultEncryptionPolicy | undefined;
-  for (const layer of layers) policy = layer.config.oauthVaultEncryption ?? policy;
-  return policy;
 }
 
 export interface LoadedConfigSnapshot {
@@ -144,20 +91,21 @@ export interface LoadedConfigSnapshot {
 export async function loadConfigSnapshot(options: LoadConfigOptions = {}): Promise<LoadedConfigSnapshot> {
   const rootDir = options.rootDir ?? process.cwd();
   const layers = await loadConfigLayers(options, rootDir);
-  return {
-    servers: await buildServerDefinitions(layers, rootDir),
-    daemon: buildDaemonConfig(layers),
-    vaultEncryption: resolveVaultEncryptionPolicy(layers),
-  };
+  const servers = await buildServerDefinitions(layers, rootDir);
+  let idleTimeoutMs: number | undefined;
+  let vaultEncryption: VaultEncryptionPolicy | undefined;
+  for (const { config } of layers) {
+    idleTimeoutMs = config.daemonIdleTimeoutMs ?? config.daemon_idle_timeout_ms ?? idleTimeoutMs;
+    vaultEncryption = config.oauthVaultEncryption ?? vaultEncryption;
+  }
+  if (vaultEncryption !== undefined) {
+    for (const server of servers) Object.assign(server, { oauthVaultEncryption: vaultEncryption });
+  }
+  return { servers, daemon: { idleTimeoutMs }, vaultEncryption };
 }
 
 export async function loadServerDefinitions(options: LoadConfigOptions = {}): Promise<ServerDefinition[]> {
   return (await loadConfigSnapshot(options)).servers;
-}
-
-export async function loadDaemonConfig(options: LoadConfigOptions = {}): Promise<DaemonConfig> {
-  const rootDir = options.rootDir ?? process.cwd();
-  return buildDaemonConfig(await loadConfigLayers(options, rootDir));
 }
 
 export async function loadRawConfig(
@@ -169,24 +117,7 @@ export async function loadRawConfig(
   return { config, ...resolved };
 }
 
-export async function listConfigLayerPaths(
-  options: LoadConfigOptions = {},
-  rootDir: string = process.cwd()
-): Promise<string[]> {
-  return await discoverConfigLayerPaths(options, rootDir);
-}
-
 export async function writeRawConfig(targetPath: string, config: RawConfig): Promise<void> {
   const serialized = `${JSON.stringify(config, null, 2)}\n`;
   await writeTextFileAtomic(targetPath, serialized);
-}
-
-export function resolveConfigPath(
-  configPath: string | undefined,
-  rootDir: string
-): {
-  path: string;
-  explicit: boolean;
-} {
-  return discoverConfigPath(configPath, rootDir);
 }

@@ -5,6 +5,43 @@ import { describe, expect, it, vi } from 'vitest';
 import { parseCallArguments } from '../src/cli/call-arguments.js';
 
 describe('parseCallArguments', () => {
+  it('applies long flag coercion in order and positional coercion after scanning all flags', () => {
+    const parsed = parseCallArguments([
+      '--timeout',
+      '10',
+      '--timeout',
+      '25',
+      '--mcp',
+      'demo',
+      '--tool',
+      'echo',
+      '--count',
+      '2',
+      '--raw-strings',
+      '--pin=123',
+      'active=false',
+      '--no-coerce',
+      '--extra',
+      'true',
+      '--',
+      '--timeout',
+      '42',
+      '',
+    ]);
+    expect(parsed).toMatchObject({
+      server: 'demo',
+      tool: 'echo',
+      timeoutMs: 25,
+      args: { count: 2, pin: '123', active: 'false', extra: 'true' },
+      positionalArgs: ['--timeout', '42', ''],
+    });
+  });
+
+  it('keeps positional arguments in expression, trailing and literal order', () => {
+    const parsed = parseCallArguments(['demo.echo(1, 2)', '3', '--', '4', 'a=b']);
+    expect(parsed.positionalArgs).toEqual([1, 2, 3, 4, 'a=b']);
+  });
+
   it('parses legacy selector + key=value pairs', () => {
     const args = ['linear.list_documents', 'limit=5', 'format=json'];
     const parsed = parseCallArguments([...args]);
@@ -122,6 +159,16 @@ describe('parseCallArguments', () => {
         subject: 'Test',
       });
       expect(readFileSync).toHaveBeenCalledWith(0, 'utf8');
+    } finally {
+      readFileSync.mockRestore();
+    }
+  });
+
+  it('accepts a UTF-8 BOM at the start of JSON read from stdin', () => {
+    const readFileSync = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce('\uFEFF{"subject":"Test"}\r\n');
+    try {
+      const parsed = parseCallArguments(['email.send_email', '--args', '-']);
+      expect(parsed.args).toEqual({ subject: 'Test' });
     } finally {
       readFileSync.mockRestore();
     }
@@ -259,6 +306,9 @@ describe('parseCallArguments', () => {
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining("[mcporter] Argument 'command' was provided without a value.")
     );
+    const example = /e\.g\., '([^']+)'/.exec(String(warnSpy.mock.calls[0]?.[0]))?.[1];
+    expect(example).toBeDefined();
+    expect(parseCallArguments(['iterm-mcp.write_to_terminal', example ?? '']).args.command).toBe('echo hi');
     warnSpy.mockRestore();
   });
 

@@ -12,8 +12,20 @@ import type {
 import type { ServerMetadata } from './protocol.js';
 import type { DaemonClient } from './client.js';
 
+type BrokerClient = Pick<
+  DaemonClient,
+  | 'setDefinitions'
+  | 'release'
+  | 'getServerMetadata'
+  | 'listTools'
+  | 'callTool'
+  | 'listResources'
+  | 'readResource'
+  | 'closeServer'
+>;
+
 interface KeepAliveRuntimeOptions {
-  readonly daemonClient: DaemonClient | null;
+  readonly daemonClient: BrokerClient | null;
   readonly keepAliveServers: Set<string>;
 }
 
@@ -27,7 +39,7 @@ export function createKeepAliveRuntime(base: Runtime, options: KeepAliveRuntimeO
 class KeepAliveRuntime implements Runtime {
   constructor(
     private readonly base: Runtime,
-    private readonly daemon: DaemonClient,
+    private readonly daemon: BrokerClient,
     private readonly keepAliveServers: Set<string>
   ) {
     const info = base.getClientInfo?.();
@@ -66,7 +78,7 @@ class KeepAliveRuntime implements Runtime {
   }
 
   async getServerMetadata(server: string, options?: ListToolsOptions): Promise<ServerMetadata> {
-    if (this.shouldUseDaemon(server)) {
+    if (this.keepAliveServers.has(server)) {
       this.assertBrokerOptions(options);
       return this.daemon.getServerMetadata({
         server,
@@ -89,66 +101,58 @@ class KeepAliveRuntime implements Runtime {
       throw new Error('Interactive OAuth sessions require explicit authentication outside the keep-alive runtime.');
   }
 
-  async listTools(server: string, options?: ListToolsOptions): Promise<Awaited<ReturnType<Runtime['listTools']>>> {
-    if (this.shouldUseDaemon(server)) {
+  async listTools(server: string, options?: ListToolsOptions): ReturnType<Runtime['listTools']> {
+    if (this.keepAliveServers.has(server)) {
       this.assertBrokerOptions(options);
-      return (await this.invokeOnce(server, 'listTools', () =>
-        this.daemon.listTools({
-          server,
-          includeSchema: options?.includeSchema,
-          autoAuthorize: options?.autoAuthorize,
-          allowCachedAuth: options?.allowCachedAuth ?? true,
-          disableOAuth: options?.disableOAuth,
-          timeoutMs: options?.timeoutMs,
-        })
-      )) as Awaited<ReturnType<Runtime['listTools']>>;
+      return this.daemon.listTools({
+        server,
+        includeSchema: options?.includeSchema,
+        autoAuthorize: options?.autoAuthorize,
+        allowCachedAuth: options?.allowCachedAuth ?? true,
+        disableOAuth: options?.disableOAuth,
+        timeoutMs: options?.timeoutMs,
+      }) as ReturnType<Runtime['listTools']>;
     }
     return this.base.listTools(server, options);
   }
 
   async callTool(server: string, toolName: string, options?: CallOptions): Promise<unknown> {
-    if (this.shouldUseDaemon(server)) {
-      return this.invokeOnce(server, 'callTool', () =>
-        this.daemon.callTool({
-          server,
-          tool: toolName,
-          args: options?.args,
-          timeoutMs: options?.timeoutMs,
-          disableOAuth: options?.disableOAuth,
-        })
-      );
+    if (this.keepAliveServers.has(server)) {
+      return this.daemon.callTool({
+        server,
+        tool: toolName,
+        args: options?.args,
+        timeoutMs: options?.timeoutMs,
+        disableOAuth: options?.disableOAuth,
+      });
     }
     return this.base.callTool(server, toolName, options);
   }
 
   async listResources(server: string, options?: ListResourcesOptions): Promise<unknown> {
     const { allowCachedAuth, disableOAuth, ...params } = options ?? {};
-    if (this.shouldUseDaemon(server)) {
+    if (this.keepAliveServers.has(server)) {
       this.assertBrokerOptions(options);
-      return this.invokeOnce(server, 'listResources', () =>
-        this.daemon.listResources({ server, params, allowCachedAuth, disableOAuth })
-      );
+      return this.daemon.listResources({ server, params, allowCachedAuth, disableOAuth });
     }
     return this.base.listResources(server, options);
   }
 
   async readResource(server: string, uri: string, options?: ReadResourceOptions): Promise<unknown> {
-    if (this.shouldUseDaemon(server)) {
+    if (this.keepAliveServers.has(server)) {
       this.assertBrokerOptions(options);
-      return this.invokeOnce(server, 'readResource', () =>
-        this.daemon.readResource({
-          server,
-          uri,
-          allowCachedAuth: options?.allowCachedAuth,
-          disableOAuth: options?.disableOAuth,
-        })
-      );
+      return this.daemon.readResource({
+        server,
+        uri,
+        allowCachedAuth: options?.allowCachedAuth,
+        disableOAuth: options?.disableOAuth,
+      });
     }
     return this.base.readResource(server, uri, options);
   }
 
-  async connect(server: string, options?: ConnectOptions): Promise<Awaited<ReturnType<Runtime['connect']>>> {
-    if (this.shouldUseDaemon(server))
+  async connect(server: string, options?: ConnectOptions): ReturnType<Runtime['connect']> {
+    if (this.keepAliveServers.has(server))
       throw new Error(
         'Raw connections are unavailable for broker-owned servers; use runtime operations or getServerMetadata.'
       );
@@ -164,18 +168,11 @@ class KeepAliveRuntime implements Runtime {
       }
       return;
     }
-    if (this.shouldUseDaemon(server)) {
-      await this.daemon.closeServer({ server }).catch(() => {});
+    if (this.keepAliveServers.has(server)) {
+      // Closing a single server is best effort. Releasing the whole view above still reports failures.
+      await this.daemon.closeServer({ server }).catch(() => undefined);
       return;
     }
     await this.base.close(server);
-  }
-
-  private shouldUseDaemon(server: string): boolean {
-    return this.keepAliveServers.has(server);
-  }
-
-  private async invokeOnce<T>(_server: string, _operation: string, action: () => Promise<T>): Promise<T> {
-    return action();
   }
 }

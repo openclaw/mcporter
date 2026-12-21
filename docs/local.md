@@ -1,73 +1,37 @@
 ---
-summary: 'How to run mcporter directly from the repo (tsx, tsx --watch, built artifacts) without npx.'
+summary: 'Run the TypeScript CLI or its compiled entry point from a checkout.'
 read_when:
   - 'Setting up a local development loop for this repo'
 ---
 
-# Running mcporter Locally
+# Run MCPorter locally
 
-You don’t need `npx` every time—here are the three local entry points we use while developing mcporter itself.
+Use Node 24 or 26 and the pnpm version pinned in `package.json`. From the repository root, install dependencies and check the CLI without building.
 
-## 1. Direct TypeScript entry (no build step)
-
-All commands can be executed with `tsx` straight from `src/cli.ts`:
-
-```bash
-# list servers (text)
-pnpm exec tsx src/cli.ts list
-
-# list servers as JSON
-pnpm exec tsx src/cli.ts list --json
-
-# call a tool (auto formatted)
-pnpm exec tsx src/cli.ts call context7.resolve-library-id query="React hooks docs" libraryName=react
-
-# call a tool but emit structured JSON on success/failure
-pnpm exec tsx src/cli.ts call context7.resolve-library-id query="React hooks docs" libraryName=react --output json
-
-# auth flow
-pnpm exec tsx src/cli.ts auth vercel
-
-# auth flow with structured JSON status
-pnpm exec tsx src/cli.ts auth vercel --json
-
-# ad-hoc auth
-pnpm exec tsx src/cli.ts auth https://mcp.supabase.com/mcp
+```sh
+pnpm install --frozen-lockfile
+pnpm run mcporter --help
+pnpm run mcporter:list --help
+pnpm run mcporter:call --help
 ```
 
-These invocations match the `pnpm mcporter:*` scripts and are ideal when you’re iterating on TypeScript without rebuilding.
+These are repository scripts. In a project that depends on `mcporter`, use `pnpm exec mcporter` to run the installed binary.
 
-## 2. Compiled CLI from `dist/`
+## Compare source and built output
 
-When you want the same behaviour the published package ships with:
+This example runs the same read-only tool from both entry points. It uses a local fixture and disables editor imports. The string identifier should keep all its digits.
 
-```bash
-pnpm build          # emits dist/...
-node dist/cli.js list
-node dist/cli.js call chrome-devtools.take_snapshot
+```sh
+config=$(mktemp "./mcporter-local.XXXXXX")
+printf '%s\n' '{"imports":[],"mcpServers":{"demo":{"command":"node","args":["tests/fixtures/precision-rpc.mjs"]}}}' > "$config"
+pnpm exec tsx src/cli.ts --root "$PWD" --config "$config" call demo.read string=true --output json
+pnpm build
+node dist/cli.js --root "$PWD" --config "$config" call demo.read string=true --output json
+rm "$config"
 ```
 
-Set flags exactly as you would in production:
+## Debugging
 
-```bash
-MCPORTER_DEBUG_HANG=1 node dist/cli.js list
-MCPORTER_NO_FORCE_EXIT=1 node dist/cli.js call linear.search_documentation query="automations"
-```
-
-## 3. Workspace executables
-
-After `pnpm add mcporter` in your project (or inside this repo), the shim binaries are available:
-
-```bash
-pnpm mcporter:list
-pnpm mcporter:call context7.query-docs libraryId=/reactjs/react.dev query=hooks
-```
-
-## Debug flags recap
-
-- `MCPORTER_DEBUG_HANG=1` – dumps active handles around shutdown (pairs well with tmux; see `docs/hang-debug.md`).
-- `MCPORTER_NO_FORCE_EXIT=1` – keeps the process alive even after cleanup (useful while inspecting debug output).
-- `MCPORTER_FORCE_EXIT=1` – force termination even if the above is set.
-- `MCPORTER_STDIO_LOGS=1` – print the buffered stderr output from stdio MCP servers (handy when debugging noisy backends).
-
-All three entry points honour the same `--config`, `--root`, and `--log-level` flags as the published CLI.
+- `MCPORTER_DEBUG_HANG=1` dumps active handles around shutdown. See [hang diagnostics](hang-debug.md).
+- `MCPORTER_NO_FORCE_EXIT=1` lets Node exit naturally after cleanup. `MCPORTER_FORCE_EXIT=1` overrides it.
+- `MCPORTER_STDIO_LOGS=1` shows buffered stderr from stdio servers.

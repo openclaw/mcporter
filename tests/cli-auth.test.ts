@@ -1,31 +1,54 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Runtime } from '../src/runtime.js';
 import type { ServerDefinition } from '../src/config.js';
 import { markOAuthFlowError } from '../src/runtime/oauth.js';
 
 process.env.MCPORTER_DISABLE_AUTORUN = '1';
 const cliModulePromise = import('../src/cli.js');
 
-const createRuntimeDouble = () => {
-  const definitions = new Map<string, Record<string, unknown>>();
-  const registerDefinition = vi.fn((definition: Record<string, unknown>) => {
-    definitions.set(definition.name as string, { ...definition });
+const originalExitCode = process.exitCode;
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  process.exitCode = originalExitCode;
+});
+
+const linear: ServerDefinition = {
+  name: 'linear',
+  command: { kind: 'http', url: new URL('https://mcp.linear.app/mcp') },
+  auth: 'oauth',
+};
+const authorization = {
+  authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+  redirectUrl: 'http://127.0.0.1:54321/callback',
+};
+
+function createRuntimeDouble(initial?: ServerDefinition) {
+  const definitions = new Map<string, ServerDefinition>();
+  if (initial) definitions.set(initial.name, initial);
+  const registerDefinition = vi.fn((definition: ServerDefinition) => {
+    definitions.set(definition.name, { ...definition });
   });
   const getDefinition = vi.fn((name: string) => {
     const definition = definitions.get(name);
-    if (!definition) {
-      throw new Error(`Unknown MCP server '${name}'.`);
-    }
+    if (!definition) throw new Error(`Unknown MCP server '${name}'.`);
     return definition;
   });
-  const listTools = vi.fn().mockResolvedValue([{ name: 'ok' }]);
+  const listTools = vi.fn<Runtime['listTools']>().mockResolvedValue([{ name: 'ok' }]);
   const runtime = {
     registerDefinition,
     getDefinition,
     getDefinitions: () => Array.from(definitions.values()),
     listTools,
-  } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
+    listServers: () => [...definitions.keys()],
+    connect: vi.fn(),
+    close: vi.fn(),
+    callTool: vi.fn(),
+    readResource: vi.fn(),
+    listResources: vi.fn(),
+  } satisfies Runtime;
   return { runtime, listTools };
-};
+}
 
 describe('mcporter auth ad-hoc support', () => {
   it('registers ad-hoc HTTP servers via --http-url', async () => {
@@ -48,69 +71,25 @@ describe('mcporter auth ad-hoc support', () => {
 
   it('reuses configured servers when auth target is a URL', async () => {
     const { handleAuth } = await cliModulePromise;
-    const definition = {
+    const { runtime, listTools } = createRuntimeDouble({
       name: 'vercel',
       command: { kind: 'http', url: new URL('https://mcp.vercel.com') },
       tokenCacheDir: '/tmp/cache',
-    } as ServerDefinition;
-    const registerDefinition = vi.fn();
-    const listTools = vi.fn().mockResolvedValue([{ name: 'ok' }]);
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition,
-      listTools,
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-
+    });
     await handleAuth(runtime, ['https://mcp.vercel.com']);
-
     expect(listTools).toHaveBeenCalledWith('vercel', { autoAuthorize: true, timeoutMs: 300_000 });
-    expect(registerDefinition).not.toHaveBeenCalled();
+    expect(runtime.registerDefinition).not.toHaveBeenCalled();
   });
 
-  it('passes no-browser OAuth session options when --no-browser is provided', async () => {
+  it.each([
+    { args: ['--no-browser'], env: undefined },
+    { args: ['--browser', 'none'], env: undefined },
+    { args: [], env: 'yes' },
+  ])('suppresses browser launch for $args with MCPORTER_OAUTH_NO_BROWSER=$env', async ({ args, env }) => {
+    vi.stubEnv('MCPORTER_OAUTH_NO_BROWSER', env);
     const { handleAuth } = await cliModulePromise;
-    const definition = {
-      name: 'linear',
-      command: { kind: 'http', url: new URL('https://mcp.linear.app/mcp') },
-      auth: 'oauth',
-    } as ServerDefinition;
-    const listTools = vi.fn().mockResolvedValue([{ name: 'ok' }]);
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition: vi.fn(),
-      listTools,
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-
-    await handleAuth(runtime, ['linear', '--no-browser']);
-
-    expect(listTools).toHaveBeenCalledWith(
-      'linear',
-      expect.objectContaining({
-        autoAuthorize: true,
-        oauthSessionOptions: expect.objectContaining({ suppressBrowserLaunch: true }),
-      })
-    );
-  });
-
-  it('supports documented --browser none as a no-browser alias', async () => {
-    const { handleAuth } = await cliModulePromise;
-    const definition = {
-      name: 'linear',
-      command: { kind: 'http', url: new URL('https://mcp.linear.app/mcp') },
-      auth: 'oauth',
-    } as ServerDefinition;
-    const listTools = vi.fn().mockResolvedValue([{ name: 'ok' }]);
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition: vi.fn(),
-      listTools,
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-
-    await handleAuth(runtime, ['linear', '--browser', 'none']);
-
+    const { runtime, listTools } = createRuntimeDouble(linear);
+    await handleAuth(runtime, ['linear', ...args]);
     expect(listTools).toHaveBeenCalledWith(
       'linear',
       expect.objectContaining({
@@ -122,180 +101,51 @@ describe('mcporter auth ad-hoc support', () => {
 
   it('rejects unsupported --browser values', async () => {
     const { handleAuth } = await cliModulePromise;
-    const definition = {
-      name: 'linear',
-      command: { kind: 'http', url: new URL('https://m.linear.app/mcp') },
-      auth: 'oauth',
-    } as ServerDefinition;
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition: vi.fn(),
-      listTools: vi.fn().mockResolvedValue([{ name: 'ok' }]),
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-
+    const { runtime } = createRuntimeDouble(linear);
     await expect(handleAuth(runtime, ['linear', '--browser', 'auto'])).rejects.toThrow(/--browser must be 'none'/);
   });
 
-  it('prints only the authorization URL to stdout in no-browser text mode', async () => {
+  it.each(['warn', 'info'] as const)('prints only the authorization URL to stdout at %s level', async (level) => {
     const { handleAuth } = await cliModulePromise;
-    const definition = {
-      name: 'linear',
-      command: { kind: 'http', url: new URL('https://mcp.linear.app/mcp') },
-      auth: 'oauth',
-    } as ServerDefinition;
-    const listTools = vi.fn(async (_target, options?: Record<string, unknown>) => {
-      const oauthSessionOptions = options?.oauthSessionOptions as
-        | { onAuthorizationUrl?: (request: { authorizationUrl: string; redirectUrl: string }) => void | Promise<void> }
-        | undefined;
-      await oauthSessionOptions?.onAuthorizationUrl?.({
-        authorizationUrl: 'https://auth.example.com/authorize?state=abc',
-        redirectUrl: 'http://127.0.0.1:54321/callback',
-      });
-      return [{ name: 'ok' }];
-    });
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition: vi.fn(),
-      listTools,
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-
-    await handleAuth(runtime, ['linear', '--no-browser']);
-
-    expect(logSpy.mock.calls.map(([message]) => message)).toEqual(['https://auth.example.com/authorize?state=abc']);
-    logSpy.mockRestore();
-  });
-
-  it('keeps no-browser stdout parseable when info logging is enabled', async () => {
-    const [{ handleAuth }, { getActiveLogger, setLogLevel }] = await Promise.all([
-      cliModulePromise,
-      import('../src/cli/logger-context.js'),
-    ]);
-    const definition = {
-      name: 'linear',
-      command: { kind: 'http', url: new URL('https://mcp.linear.app/mcp') },
-      auth: 'oauth',
-    } as ServerDefinition;
-    const listTools = vi.fn(async (_target, options?: Record<string, unknown>) => {
-      const oauthSessionOptions = options?.oauthSessionOptions as
-        | { onAuthorizationUrl?: (request: { authorizationUrl: string; redirectUrl: string }) => void | Promise<void> }
-        | undefined;
-      await oauthSessionOptions?.onAuthorizationUrl?.({
-        authorizationUrl: 'https://auth.example.com/authorize?state=abc',
-        redirectUrl: 'http://127.0.0.1:54321/callback',
-      });
+    const { getActiveLogger, setLogLevel } = await import('../src/cli/logger-context.js');
+    const { runtime, listTools } = createRuntimeDouble(linear);
+    listTools.mockImplementation(async (_, options) => {
+      await options?.oauthSessionOptions?.onAuthorizationUrl?.(authorization);
       getActiveLogger().info('runtime OAuth status');
       return [{ name: 'ok' }];
     });
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition: vi.fn(),
-      listTools,
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      setLogLevel('info');
+      setLogLevel(level);
       await handleAuth(runtime, ['linear', '--no-browser']);
-      expect(logSpy.mock.calls.map(([message]) => message)).toEqual(['https://auth.example.com/authorize?state=abc']);
+      expect(log.mock.calls).toEqual([[authorization.authorizationUrl]]);
     } finally {
       setLogLevel('warn');
-      logSpy.mockRestore();
     }
   });
 
   it('prints auth-start JSON once and keeps later failures off stdout', async () => {
     const { handleAuth } = await cliModulePromise;
-    const definition = {
-      name: 'linear',
-      command: { kind: 'http', url: new URL('https://mcp.linear.app/mcp') },
-      auth: 'oauth',
-    } as ServerDefinition;
-    const listTools = vi.fn(async (_target, options?: Record<string, unknown>) => {
-      const oauthSessionOptions = options?.oauthSessionOptions as
-        | { onAuthorizationUrl?: (request: { authorizationUrl: string; redirectUrl: string }) => void | Promise<void> }
-        | undefined;
-      await oauthSessionOptions?.onAuthorizationUrl?.({
-        authorizationUrl: 'https://auth.example.com/authorize?state=abc',
-        redirectUrl: 'http://127.0.0.1:54321/callback',
-      });
+    const { runtime, listTools } = createRuntimeDouble(linear);
+    listTools.mockImplementation(async (_, options) => {
+      await options?.oauthSessionOptions?.onAuthorizationUrl?.(authorization);
       throw new Error('OAuth authorization timed out');
     });
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition: vi.fn(),
-      listTools,
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await handleAuth(runtime, ['linear', '--json', '--no-browser']);
-
-    expect(logSpy).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(logSpy.mock.calls[0]?.[0] ?? '{}')).toEqual({
-      authorizationUrl: 'https://auth.example.com/authorize?state=abc',
-      redirectUrl: 'http://127.0.0.1:54321/callback',
-    });
-    expect(errorSpy).toHaveBeenCalledWith("Failed to authorize 'linear': OAuth authorization timed out");
-    logSpy.mockRestore();
-    errorSpy.mockRestore();
-    process.exitCode = undefined;
-  });
-
-  it('honors MCPORTER_OAUTH_NO_BROWSER truthy values', async () => {
-    const previous = process.env.MCPORTER_OAUTH_NO_BROWSER;
-    process.env.MCPORTER_OAUTH_NO_BROWSER = 'yes';
-    try {
-      const { handleAuth } = await cliModulePromise;
-      const definition = {
-        name: 'linear',
-        command: { kind: 'http', url: new URL('https://mcp.linear.app/mcp') },
-        auth: 'oauth',
-      } as ServerDefinition;
-      const listTools = vi.fn().mockResolvedValue([{ name: 'ok' }]);
-      const runtime = {
-        getDefinitions: () => [definition],
-        registerDefinition: vi.fn(),
-        listTools,
-        getDefinition: () => definition,
-      } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-
-      await handleAuth(runtime, ['linear']);
-
-      expect(listTools).toHaveBeenCalledWith(
-        'linear',
-        expect.objectContaining({
-          autoAuthorize: true,
-          oauthSessionOptions: expect.objectContaining({ suppressBrowserLaunch: true }),
-        })
-      );
-    } finally {
-      if (previous === undefined) {
-        delete process.env.MCPORTER_OAUTH_NO_BROWSER;
-      } else {
-        process.env.MCPORTER_OAUTH_NO_BROWSER = previous;
-      }
-    }
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(log.mock.calls[0]?.[0] ?? '{}')).toEqual(authorization);
+    expect(error).toHaveBeenCalledWith("Failed to authorize 'linear': OAuth authorization timed out");
+    expect(process.exitCode).toBe(1);
   });
 
   it('emits JSON envelopes when auth fails and --json is provided', async () => {
     const { handleAuth } = await cliModulePromise;
-    const definition = {
-      name: 'linear',
-      command: { kind: 'http', url: new URL('https://mcp.linear.app/mcp') },
-    } as ServerDefinition;
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition: vi.fn(),
-      listTools: vi.fn().mockRejectedValue(new Error('fetch failed: connect ECONNREFUSED 127.0.0.1:9000')),
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
+    const { runtime, listTools } = createRuntimeDouble({ ...linear, auth: undefined });
+    listTools.mockRejectedValue(new Error('fetch failed: connect ECONNREFUSED 127.0.0.1:9000'));
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(handleAuth(runtime, ['linear', '--json'])).resolves.toBeUndefined();
 
@@ -303,39 +153,26 @@ describe('mcporter auth ad-hoc support', () => {
     const payload = JSON.parse(logSpy.mock.calls.at(-1)?.[0] ?? '{}');
     expect(payload.server).toBe('linear');
     expect(payload.issue.kind).toBe('offline');
-
-    logSpy.mockRestore();
-    errorSpy.mockRestore();
-    process.exitCode = undefined;
   });
 
   it('does not retry OAuth flow errors that already reached the browser-flow path', async () => {
     const { handleAuth } = await cliModulePromise;
-    const definition = {
+    const { runtime, listTools } = createRuntimeDouble({
       name: 'figma',
       command: { kind: 'http', url: new URL('https://mcp.figma.com/mcp') },
-    } as ServerDefinition;
-    const oauthError = markOAuthFlowError(
-      new Error('OAuth authorization for figma did not produce an authorization URL. Last error: HTTP 403')
+    });
+    listTools.mockRejectedValue(
+      markOAuthFlowError(
+        new Error('OAuth authorization for figma did not produce an authorization URL. Last error: HTTP 403')
+      )
     );
-    const listTools = vi.fn().mockRejectedValue(oauthError);
-    const runtime = {
-      getDefinitions: () => [definition],
-      registerDefinition: vi.fn(),
-      listTools,
-      getDefinition: () => definition,
-    } as unknown as Awaited<ReturnType<(typeof import('../src/runtime.js'))['createRuntime']>>;
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     await handleAuth(runtime, ['figma', '--json']);
 
     expect(listTools).toHaveBeenCalledTimes(1);
     expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('Retrying with browser flow'));
-
-    logSpy.mockRestore();
-    warnSpy.mockRestore();
-    process.exitCode = undefined;
   });
 });
 
@@ -376,7 +213,7 @@ describe('auth server name heuristic', () => {
     runtime.registerDefinition({
       name: 'vercel',
       command: { kind: 'http', url: new URL('https://mcp.vercel.com') },
-    } as ServerDefinition);
+    });
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       await handleAuth(runtime, [input]);
@@ -399,7 +236,7 @@ describe('auth server name heuristic', () => {
       runtime.registerDefinition({
         name,
         command: { kind: 'http', url: new URL('https://mcp.vercel.com') },
-      } as ServerDefinition);
+      });
     }
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {

@@ -22,45 +22,19 @@ export type ListSummaryResult =
       durationMs: number;
     };
 
-export function renderServerListRow(
-  result: ListSummaryResult,
-  timeoutMs: number,
-  options: { verbose?: boolean } = {}
-): {
-  line: string;
-  summary: string;
-  category: StatusCategory;
-  authCommand?: string;
-  issue?: ConnectionIssue;
-} {
+export function renderServerListRow(result: ListSummaryResult, verbose: boolean): string {
   const description = result.server.description ? dimText(` — ${result.server.description}`) : '';
   const durationLabel = dimText(`${(result.durationMs / 1000).toFixed(1)}s`);
-  const sourceSuffix = formatSourceSuffix(result.server.sources ?? result.server.source, false, {
-    verbose: options.verbose,
-  });
+  const sourceSuffix = formatSourceSuffix(result.server.sources ?? result.server.source, false, { verbose });
   const prefix = `- ${result.server.name}${description}`;
 
   if (result.status === 'ok') {
-    const toolSuffix =
-      result.tools.length === 0
-        ? 'no tools reported'
-        : `${result.tools.length === 1 ? '1 tool' : `${result.tools.length} tools`}`;
-    return {
-      line: `${prefix} (${toolSuffix}, ${durationLabel}${formatProtocolSuffix(result.connectionInfo, options.verbose)})${sourceSuffix}`,
-      summary: toolSuffix,
-      category: 'ok',
-    };
+    const count = result.tools.length;
+    const tools = count === 0 ? 'no tools reported' : count === 1 ? '1 tool' : `${count} tools`;
+    return `${prefix} (${tools}, ${durationLabel}${formatProtocolSuffix(result.connectionInfo, verbose)})${sourceSuffix}`;
   }
-
-  const timeoutSeconds = Math.round(timeoutMs / 1000);
-  const advice = classifyListError(result.error, result.server.name, timeoutSeconds);
-  return {
-    line: `${prefix} (${advice.colored}, ${durationLabel})${sourceSuffix}`,
-    summary: advice.summary,
-    category: advice.category,
-    authCommand: advice.authCommand,
-    issue: advice.issue,
-  };
+  const advice = classifyListError(result.error, result.server.name);
+  return `${prefix} (${advice.colored}, ${durationLabel})${sourceSuffix}`;
 }
 
 function formatProtocolSuffix(info: ConnectionInfo | undefined, verbose: boolean | undefined): string {
@@ -89,10 +63,10 @@ export function formatSourceSuffix(
   }
   // When verbose, show every contributing source (primary first) so duplicates are discoverable.
   const [primary, ...alternates] = sources;
-  const primaryLabel = buildSourceLabel(primary, { primary: true });
+  const primaryLabel = buildSourceLabel(primary, 'primary');
   const altLabels = alternates.map((entry) => {
     const shadowedByLocal = primary.kind === 'local' && entry.kind !== 'local';
-    return buildSourceLabel(entry, { shadowReason: shadowedByLocal ? 'shadowed by local' : 'shadowed' });
+    return buildSourceLabel(entry, shadowedByLocal ? 'shadowed by local' : 'shadowed');
   });
   const label =
     altLabels.length === 0 ? `source: ${primaryLabel}` : `sources: ${[primaryLabel, ...altLabels].join(' · ')}`;
@@ -100,26 +74,15 @@ export function formatSourceSuffix(
   return inline ? tinted : ` ${tinted}`;
 }
 
-function buildSourceLabel(source: ServerSource, options: { primary?: boolean; shadowReason?: string }): string {
-  const base = formatPathForDisplay(source.path);
-  const tags: string[] = [];
-  if (options.primary) {
-    tags.push('primary');
-  }
-  if (options.shadowReason) {
-    tags.push(options.shadowReason);
-  }
-  if (source.importKind) {
-    tags.push(source.importKind);
-  }
-  return tags.length === 0 ? base : `${base} (${tags.join(', ')})`;
+function buildSourceLabel(source: ServerSource, role: string): string {
+  const label = source.importKind ? `${role}, ${source.importKind}` : role;
+  return `${formatPathForDisplay(source.path)} (${label})`;
 }
 
 export function classifyListError(
   error: unknown,
   serverName: string,
-  _timeoutSeconds: number,
-  options?: { authCommand?: string }
+  authCommand = `mcporter auth ${serverName}`
 ): {
   colored: string;
   summary: string;
@@ -129,7 +92,6 @@ export function classifyListError(
 } {
   const issue = analyzeConnectionError(error);
   if (issue.kind === 'auth') {
-    const authCommand = options?.authCommand ?? `mcporter auth ${serverName}`;
     const note = yellowText(`auth required — run '${authCommand}'`);
     return { colored: note, summary: 'auth required', category: 'auth', authCommand, issue };
   }
