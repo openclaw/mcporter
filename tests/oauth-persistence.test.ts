@@ -8,8 +8,13 @@ import type { ServerDefinition } from '../src/config.js';
 import { readJsonFile, withFileLock } from '../src/fs-json.js';
 import { buildOAuthPersistence, clearOAuthCaches, readCachedAccessToken } from '../src/oauth-persistence.js';
 import { withRefreshLock } from '../src/oauth-refresh-lock.js';
-import { clearVaultEntry, loadVaultEntry, saveVaultEntry, vaultKeyForDefinition } from '../src/oauth-vault.js';
-import { getOAuthVaultPath } from '../src/oauth-vault.js';
+import {
+  clearVaultEntry,
+  getOAuthVaultPath,
+  loadVaultEntry,
+  saveVaultEntry,
+  vaultKeyForDefinition,
+} from '../src/oauth-vault.js';
 import { isVaultSecretJwe, openVaultSecret, sealVaultSecret, vaultSecretKid } from '../src/oauth-vault-encryption.js';
 import { DirectoryPersistence, clearLegacyOAuthArtifacts } from '../src/oauth-persistence-stores.js';
 
@@ -44,70 +49,47 @@ const withUrl = (definition: ServerDefinition, url: string): ServerDefinition =>
   command: { kind: 'http', url: new URL(url) },
 });
 
-function held(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
-
 describe('oauth persistence', () => {
-  const originalEnv = { ...process.env };
-  const tempRoots: string[] = [];
-  let homedirSpy!: ReturnType<typeof vi.spyOn>;
-  let hasSpy = false;
+  let tmp: string;
 
-  beforeEach(() => {
-    // The vault honors XDG_* dirs (src/paths.ts), which the os.homedir() spy does
-    // not cover — without this, tests read and write the developer's real vault.
-    delete process.env.XDG_CONFIG_HOME;
-    delete process.env.XDG_DATA_HOME;
-    delete process.env.XDG_STATE_HOME;
-    delete process.env.XDG_CACHE_HOME;
+  beforeEach(async () => {
+    tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-'));
+    // XDG roots take precedence over the synthetic home.
+    for (const key of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']) {
+      vi.stubEnv(key, undefined);
+    }
+    vi.spyOn(os, 'homedir').mockReturnValue(tmp);
   });
+
+  function useSeparateDataHome() {
+    vi.mocked(os.homedir).mockReturnValue(path.join(tmp, 'home'));
+    vi.stubEnv('XDG_DATA_HOME', path.join(tmp, 'data'));
+  }
 
   afterEach(async () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
-    process.env = { ...originalEnv };
-    if (hasSpy) {
-      homedirSpy.mockRestore();
-      hasSpy = false;
-    }
-    await Promise.all(tempRoots.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    await fs.rm(tmp, { recursive: true, force: true });
   });
 
   it('degrades corrupt credential caches to undefined but keeps corrupt OAuth state failing closed', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-corrupt-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
-    // Truncated / malformed credential files, e.g. an interrupted write.
     await fs.writeFile(path.join(cacheDir, 'tokens.json'), '{ "access_token": "part');
     await fs.writeFile(path.join(cacheDir, 'client.json'), 'not json at all');
     await fs.writeFile(path.join(cacheDir, 'state.txt'), '"unterminated');
 
     const persistence = await buildOAuthPersistence(mkDef('service', cacheDir));
 
-    // Corrupt credential caches must read as "no usable credentials" (degrade to
-    // re-auth), not surface a SyntaxError that crashes the connection.
     expect(await persistence.readTokens()).toBeUndefined();
     expect(await persistence.readClientInfo()).toBeUndefined();
-    // OAuth state must NOT silently degrade: returning undefined would skip the
-    // CSRF state check on callback (oauth.ts). It must fail closed.
+    // Missing state would skip callback validation.
     await expect(persistence.readState()).rejects.toThrow(SyntaxError);
   });
 
   it('prefers explicit tokenCacheDir before vault when reading tokens', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -148,10 +130,6 @@ describe('oauth persistence', () => {
   });
 
   it('round-trips discovery state and resolved URLs through directory and vault stores', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-discovery-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
     const definition = mkDef('discovery-service', path.join(tmp, 'cache'));
     const persistence = await buildOAuthPersistence(definition);
     const discoveryState = {
@@ -175,11 +153,7 @@ describe('oauth persistence', () => {
   });
 
   it('preserves cached OAuth state when the configured server URL is unchanged', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-url-same-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const definition = mkDef('supabase', path.join(tmp, 'cache'));
     const initial = await buildOAuthPersistence(definition);
@@ -196,11 +170,7 @@ describe('oauth persistence', () => {
   });
 
   it('invalidates cached OAuth state when the configured server URL changes', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-url-change-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const original = mkDef('supabase', path.join(tmp, 'cache'));
     const initial = await buildOAuthPersistence(original);
@@ -217,11 +187,7 @@ describe('oauth persistence', () => {
   });
 
   it('does not restore cached OAuth state when a changed server URL is reverted', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-url-revert-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const original = mkDef('supabase', path.join(tmp, 'cache'));
     const initial = await buildOAuthPersistence(original);
@@ -239,11 +205,7 @@ describe('oauth persistence', () => {
   it.runIf(process.platform !== 'win32')(
     'keeps an explicit token cache usable when the lower-priority vault is unreadable',
     async () => {
-      const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-cache-vault-unreadable-'));
-      tempRoots.push(tmp);
-      homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-      hasSpy = true;
-      process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+      useSeparateDataHome();
 
       const cacheDir = path.join(tmp, 'cache');
       await fs.mkdir(cacheDir, { recursive: true });
@@ -273,11 +235,6 @@ describe('oauth persistence', () => {
   );
 
   it('migrates legacy per-server cache into the vault', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const legacyDir = path.join(tmp, '.mcporter', 'legacy-service');
     await fs.mkdir(legacyDir, { recursive: true });
     await fs.writeFile(
@@ -296,11 +253,6 @@ describe('oauth persistence', () => {
   });
 
   it('retains a hidden token generation while migrating a generated legacy cache', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-generated-migration-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const definition = mkDef('generated-migration');
     const legacyDir = path.join(tmp, '.mcporter', definition.name);
     await fs.mkdir(legacyDir, { recursive: true });
@@ -318,11 +270,7 @@ describe('oauth persistence', () => {
   });
 
   it('writes the shared vault under XDG_DATA_HOME when configured', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-xdg-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const definition = mkDef('xdg-service');
     const persistence = await buildOAuthPersistence(definition);
@@ -337,11 +285,7 @@ describe('oauth persistence', () => {
   });
 
   it('serializes concurrent shared vault writes for different servers', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-race-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const definitions = Array.from({ length: 12 }, (_, index) => mkDef(`service-${index}`));
     await Promise.all(
@@ -363,11 +307,7 @@ describe('oauth persistence', () => {
   });
 
   it('reuses same-url vault credentials after an OAuth server is renamed', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-rename-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const oldDefinition = mkDef('cloudflare-oauth');
     const currentDefinition = mkDef('cloudflare');
@@ -420,11 +360,7 @@ describe('oauth persistence', () => {
   });
 
   it('materializes inherited OAuth client info when renamed credentials refresh', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-rename-materialize-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const oldDefinition = mkDef('cloudflare-oauth');
     const currentDefinition = mkDef('cloudflare');
@@ -459,11 +395,7 @@ describe('oauth persistence', () => {
   });
 
   it('materializes inherited OAuth client info into partial renamed vault entries', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-rename-partial-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const oldDefinition = mkDef('cloudflare-oauth');
     const currentDefinition = mkDef('cloudflare');
@@ -496,11 +428,7 @@ describe('oauth persistence', () => {
   });
 
   it('does not combine same-url OAuth tokens with a different dynamic client', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-client-mismatch-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const oldDefinition = mkDef('cloudflare-oauth');
     const currentDefinition = mkDef('cloudflare');
@@ -522,11 +450,7 @@ describe('oauth persistence', () => {
   });
 
   it('does not inherit same-url OAuth tokens for a different configured client id', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-static-client-mismatch-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     await saveVaultEntry(mkDef('cloudflare-oauth'), {
       tokens: { access_token: 'old-token', token_type: 'Bearer', refresh_token: 'refresh-123' },
@@ -543,11 +467,7 @@ describe('oauth persistence', () => {
   });
 
   it('uses one same-url vault entry for inherited OAuth tokens and client info', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-single-source-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     await saveVaultEntry(mkDef('cloudflare-oauth'), {
       tokens: { access_token: 'old-token', token_type: 'Bearer', refresh_token: 'refresh-old' },
@@ -565,11 +485,7 @@ describe('oauth persistence', () => {
   });
 
   it('does not inherit unrelated same-url OAuth vault credentials', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-unrelated-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     await saveVaultEntry(mkDef('cloudflare-other'), {
       tokens: { access_token: 'other-token', token_type: 'Bearer', refresh_token: 'refresh-other' },
@@ -580,11 +496,7 @@ describe('oauth persistence', () => {
   });
 
   it('does not add same-url client info to an exact token-only vault entry', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-token-only-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const currentDefinition = mkDef('cloudflare');
     await saveVaultEntry(currentDefinition, {
@@ -601,11 +513,7 @@ describe('oauth persistence', () => {
   });
 
   it('does not materialize inherited client info when exact tokens already exist', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-token-save-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const currentDefinition = mkDef('cloudflare');
     await saveVaultEntry(currentDefinition, {
@@ -625,11 +533,7 @@ describe('oauth persistence', () => {
   });
 
   it('clears inherited same-url OAuth vault credentials', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-clear-inherited-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const oldDefinition = mkDef('cloudflare-oauth');
     const currentDefinition = mkDef('cloudflare');
@@ -650,11 +554,7 @@ describe('oauth persistence', () => {
   });
 
   it('keeps inherited OAuth client info reachable after token-only invalidation', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-clear-inherited-tokens-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const oldDefinition = mkDef('cloudflare-oauth');
     const currentDefinition = mkDef('cloudflare');
@@ -671,11 +571,7 @@ describe('oauth persistence', () => {
   });
 
   it('clears legacy renamed credentials blocked by an exact client mismatch', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-clear-blocked-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const oldDefinition = mkDef('cloudflare-oauth');
     const currentDefinition = mkDef('cloudflare');
@@ -695,11 +591,7 @@ describe('oauth persistence', () => {
   });
 
   it('does not create a vault file when clearing a missing vault entry', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-clear-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const vaultPath = path.join(tmp, 'data', 'mcporter', 'credentials.json');
     await clearVaultEntry(mkDef('missing'), 'all');
@@ -709,11 +601,7 @@ describe('oauth persistence', () => {
   });
 
   it('rewrites a corrupt vault file when clearing a missing vault entry', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-corrupt-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const vaultPath = path.join(tmp, 'data', 'mcporter', 'credentials.json');
     await fs.mkdir(path.dirname(vaultPath), { recursive: true });
@@ -726,11 +614,7 @@ describe('oauth persistence', () => {
   });
 
   it('skips malformed unrelated vault entries during same-url fallback scans', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-malformed-entry-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const definition = mkDef('cloudflare');
     const vaultPath = path.join(tmp, 'data', 'mcporter', 'credentials.json');
@@ -753,11 +637,7 @@ describe('oauth persistence', () => {
   });
 
   it('degrades malformed stored issuer stamps to missing credentials', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-invalid-issuer-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const definition = mkDef('invalid-issuer');
     const vaultPath = path.join(tmp, 'data', 'mcporter', 'credentials.json');
@@ -789,11 +669,7 @@ describe('oauth persistence', () => {
   });
 
   it.runIf(process.platform !== 'win32')('surfaces unreadable vault files', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-vault-unreadable-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const definition = mkDef('unreadable');
     const vaultPath = path.join(tmp, 'data', 'mcporter', 'credentials.json');
@@ -809,11 +685,6 @@ describe('oauth persistence', () => {
   });
 
   it('clears vault, legacy, tokenCacheDir, and provider-specific caches', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -856,12 +727,7 @@ describe('oauth persistence', () => {
     expect(entry).toBeUndefined();
   });
 
-  it('refreshes expired cached OAuth access tokens without starting a browser flow', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
+  async function writeExpiredCredentials(): Promise<string> {
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -874,6 +740,11 @@ describe('oauth persistence', () => {
       })
     );
     await fs.writeFile(path.join(cacheDir, 'client.json'), JSON.stringify({ client_id: 'client-123' }));
+    return cacheDir;
+  }
+
+  it('refreshes expired cached OAuth access tokens without starting a browser flow', async () => {
+    const cacheDir = await writeExpiredCredentials();
 
     authMocks.discoverOAuthServerInfo.mockResolvedValue({
       authorizationServerUrl: 'https://auth.example.com',
@@ -907,11 +778,6 @@ describe('oauth persistence', () => {
   });
 
   it('rejects issuer-mismatched silent refresh credentials without transmitting the refresh token', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-issuer-mismatch-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -944,11 +810,6 @@ describe('oauth persistence', () => {
   });
 
   it('binds legacy refresh credentials to the persisted discovery issuer', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-discovery-binding-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -987,11 +848,6 @@ describe('oauth persistence', () => {
   });
 
   it('rejects divergent discovery state before using it and retains stamped credentials', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-discovery-divergence-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -1031,11 +887,6 @@ describe('oauth persistence', () => {
   });
 
   it('stamps refreshed OAuth tokens with the discovered issuer', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-issuer-stamp-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -1071,23 +922,7 @@ describe('oauth persistence', () => {
   });
 
   it('omits OAuth resource during silent refresh when protected-resource metadata is absent', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-no-resource-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
-    const cacheDir = path.join(tmp, 'cache');
-    await fs.mkdir(cacheDir, { recursive: true });
-    await fs.writeFile(
-      path.join(cacheDir, 'tokens.json'),
-      JSON.stringify({
-        access_token: 'expired-token',
-        token_type: 'Bearer',
-        refresh_token: 'refresh-123',
-        expires_at: Math.floor(Date.now() / 1000) - 30,
-      })
-    );
-    await fs.writeFile(path.join(cacheDir, 'client.json'), JSON.stringify({ client_id: 'client-123' }));
+    const cacheDir = await writeExpiredCredentials();
 
     authMocks.discoverOAuthServerInfo.mockResolvedValue({
       authorizationServerUrl: 'https://auth.example.com',
@@ -1108,23 +943,7 @@ describe('oauth persistence', () => {
   });
 
   it('clears cached OAuth tokens when silent refresh fails permanently', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-fail-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
-    const cacheDir = path.join(tmp, 'cache');
-    await fs.mkdir(cacheDir, { recursive: true });
-    await fs.writeFile(
-      path.join(cacheDir, 'tokens.json'),
-      JSON.stringify({
-        access_token: 'expired-token',
-        token_type: 'Bearer',
-        refresh_token: 'refresh-123',
-        expires_at: Math.floor(Date.now() / 1000) - 30,
-      })
-    );
-    await fs.writeFile(path.join(cacheDir, 'client.json'), JSON.stringify({ client_id: 'client-123' }));
+    const cacheDir = await writeExpiredCredentials();
 
     authMocks.discoverOAuthServerInfo.mockResolvedValue({ authorizationServerUrl: 'https://auth.example.com' });
     authMocks.refreshAuthorization.mockRejectedValue(
@@ -1142,11 +961,6 @@ describe('oauth persistence', () => {
   });
 
   it('keeps newer cached OAuth tokens when a concurrent refresh wins first', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-race-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     const definition = mkDef('refresh-race-service', cacheDir);
     await fs.mkdir(cacheDir, { recursive: true });
@@ -1180,11 +994,6 @@ describe('oauth persistence', () => {
   });
 
   it('clears migrated legacy OAuth tokens when silent refresh fails permanently', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-legacy-refresh-fail-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const definition = mkDef('legacy-refresh-fail-service');
     const legacyDir = path.join(tmp, '.mcporter', definition.name);
     await fs.mkdir(legacyDir, { recursive: true });
@@ -1216,11 +1025,6 @@ describe('oauth persistence', () => {
   });
 
   it('clears cached OAuth client registration when refresh reports an invalid client', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-invalid-client-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -1247,11 +1051,7 @@ describe('oauth persistence', () => {
   });
 
   it('clears rejected credentials from stores that supplied different refresh inputs', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-split-refresh-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    vi.stubEnv('XDG_DATA_HOME', path.join(tmp, 'data'));
 
     const cacheDir = path.join(tmp, 'cache');
     const definition = mkDef('split-refresh', cacheDir);
@@ -1278,11 +1078,6 @@ describe('oauth persistence', () => {
   });
 
   it('preserves a concurrent directory-backed auth session during invalid-client recovery', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-directory-auth-race-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     const definition = mkDef('directory-auth-race', cacheDir);
     await fs.mkdir(cacheDir, { recursive: true });
@@ -1315,11 +1110,6 @@ describe('oauth persistence', () => {
   });
 
   it('preserves a same-value client registration rewritten by concurrent auth', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-client-generation-race-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     const definition = mkDef('client-generation-race', cacheDir);
     await fs.mkdir(cacheDir, { recursive: true });
@@ -1350,11 +1140,7 @@ describe('oauth persistence', () => {
   it.each(['invalid_client', 'unauthorized_client'] as const)(
     'preserves a same-token newer-expiry winner during %s recovery',
     async (errorCode) => {
-      const tmp = await fs.mkdtemp(path.join(os.tmpdir(), `mcporter-oauth-${errorCode}-winner-`));
-      tempRoots.push(tmp);
-      homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-      hasSpy = true;
-      process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+      vi.stubEnv('XDG_DATA_HOME', path.join(tmp, 'data'));
 
       const cacheDir = path.join(tmp, 'cache');
       const definition = mkDef(`${errorCode}-winner-service`, cacheDir);
@@ -1408,11 +1194,7 @@ describe('oauth persistence', () => {
   );
 
   it('preserves a concurrent vault auth session while clearing inherited rejected credentials', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-inherited-invalid-client-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const definition = mkDef('renamed-client');
     const legacyDefinition = mkDef('renamed-client-oauth');
@@ -1453,11 +1235,7 @@ describe('oauth persistence', () => {
   });
 
   it('clears only the renamed vault entry that supplied rejected credentials', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-renamed-source-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    useSeparateDataHome();
 
     const definition = mkDef('multi-rename');
     const vaultPath = path.join(tmp, 'data', 'mcporter', 'credentials.json');
@@ -1508,11 +1286,7 @@ describe('oauth persistence', () => {
   });
 
   it('preserves a lower-priority generated token when the rejected legacy snapshot differs', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-legacy-mixed-cache-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
+    vi.stubEnv('XDG_DATA_HOME', path.join(tmp, 'data'));
 
     const cacheDir = path.join(tmp, 'cache');
     const definition = mkDef('legacy-mixed-cache', cacheDir);
@@ -1554,23 +1328,7 @@ describe('oauth persistence', () => {
   });
 
   it('keeps cached OAuth tokens when silent refresh fails transiently', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-refresh-transient-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
-    const cacheDir = path.join(tmp, 'cache');
-    await fs.mkdir(cacheDir, { recursive: true });
-    await fs.writeFile(
-      path.join(cacheDir, 'tokens.json'),
-      JSON.stringify({
-        access_token: 'expired-token',
-        token_type: 'Bearer',
-        refresh_token: 'refresh-123',
-        expires_at: Math.floor(Date.now() / 1000) - 30,
-      })
-    );
-    await fs.writeFile(path.join(cacheDir, 'client.json'), JSON.stringify({ client_id: 'client-123' }));
+    const cacheDir = await writeExpiredCredentials();
 
     authMocks.discoverOAuthServerInfo.mockResolvedValue({ authorizationServerUrl: 'https://auth.example.com' });
     authMocks.refreshAuthorization.mockRejectedValue(new Error('network timeout'));
@@ -1590,23 +1348,7 @@ describe('oauth persistence', () => {
   });
 
   it('keeps cached OAuth tokens when discovery fails with an invalid-client-like message', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-discovery-message-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
-    const cacheDir = path.join(tmp, 'cache');
-    await fs.mkdir(cacheDir, { recursive: true });
-    await fs.writeFile(
-      path.join(cacheDir, 'tokens.json'),
-      JSON.stringify({
-        access_token: 'expired-token',
-        token_type: 'Bearer',
-        refresh_token: 'refresh-123',
-        expires_at: Math.floor(Date.now() / 1000) - 30,
-      })
-    );
-    await fs.writeFile(path.join(cacheDir, 'client.json'), JSON.stringify({ client_id: 'client-123' }));
+    const cacheDir = await writeExpiredCredentials();
 
     authMocks.discoverOAuthServerInfo.mockRejectedValue(new Error('invalid_client certificate chain'));
 
@@ -1621,12 +1363,8 @@ describe('oauth persistence', () => {
   });
 
   it('refreshes explicit refreshable bearer tokens through the configured token endpoint', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-refresh-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.CLIENT_ID = 'client-id';
-    process.env.CLIENT_SECRET = 'client-secret';
+    vi.stubEnv('CLIENT_ID', 'client-id');
+    vi.stubEnv('CLIENT_SECRET', 'client-secret');
 
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
@@ -1692,12 +1430,8 @@ describe('oauth persistence', () => {
   });
 
   it('form-encodes refresh credentials for client_secret_basic', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-basic-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.CLIENT_ID = 'client:id';
-    process.env.CLIENT_SECRET = 'secret + value';
+    vi.stubEnv('CLIENT_ID', 'client:id');
+    vi.stubEnv('CLIENT_SECRET', 'secret + value');
 
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
@@ -1738,12 +1472,8 @@ describe('oauth persistence', () => {
   });
 
   it('does not return expired refreshable bearer tokens when refresh fails', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-refresh-fail-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.CLIENT_ID = 'client-id';
-    process.env.CLIENT_SECRET = 'client-secret';
+    vi.stubEnv('CLIENT_ID', 'client-id');
+    vi.stubEnv('CLIENT_SECRET', 'client-secret');
 
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
@@ -1782,11 +1512,7 @@ describe('oauth persistence', () => {
   });
 
   it('clears cached bearer tokens instead of replaying a refresh token rejected with invalid_grant', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-invalid-grant-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.CLIENT_ID = 'client-id';
+    vi.stubEnv('CLIENT_ID', 'client-id');
 
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
@@ -1837,12 +1563,8 @@ describe('oauth persistence', () => {
   });
 
   it('clears inherited same-url bearer tokens on invalid_grant while keeping inherited client info', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-inherited-invalid-grant-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
-    process.env.CLIENT_ID = 'client-id';
+    useSeparateDataHome();
+    vi.stubEnv('CLIENT_ID', 'client-id');
 
     // A renamed refreshable_bearer definition whose exact vault entry has no
     // tokens: readTokens() inherits the poison tokens from the same-url legacy
@@ -1894,12 +1616,8 @@ describe('oauth persistence', () => {
   });
 
   it('adopts a concurrent winner persisted to the inherited same-url entry instead of clearing it', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-inherited-winner-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(path.join(tmp, 'home'));
-    hasSpy = true;
-    process.env.XDG_DATA_HOME = path.join(tmp, 'data');
-    process.env.CLIENT_ID = 'client-id';
+    useSeparateDataHome();
+    vi.stubEnv('CLIENT_ID', 'client-id');
 
     const currentDefinition: ServerDefinition = {
       name: 'inherited-winner-bearer',
@@ -1949,11 +1667,7 @@ describe('oauth persistence', () => {
   });
 
   it('clears all cached bearer credentials when refresh reports an invalid client', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-invalid-client-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.CLIENT_ID = 'client-id';
+    vi.stubEnv('CLIENT_ID', 'client-id');
 
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
@@ -1994,11 +1708,7 @@ describe('oauth persistence', () => {
   });
 
   it('adopts the concurrent winner token when a bearer refresh loses the race with invalid_grant', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-refresh-race-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.CLIENT_ID = 'client-id';
+    vi.stubEnv('CLIENT_ID', 'client-id');
 
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
@@ -2050,11 +1760,7 @@ describe('oauth persistence', () => {
   });
 
   it('preserves and adopts a late winner that persisted mid-recovery instead of clearing it', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-late-winner-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.CLIENT_ID = 'client-id';
+    vi.stubEnv('CLIENT_ID', 'client-id');
 
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
@@ -2112,11 +1818,7 @@ describe('oauth persistence', () => {
   });
 
   it('leaves a mismatched directory token cache untouched while clearing the matching vault copy', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-dir-winner-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-    process.env.CLIENT_ID = 'client-id';
+    vi.stubEnv('CLIENT_ID', 'client-id');
 
     const failedTokens = {
       access_token: 'old',
@@ -2173,11 +1875,6 @@ describe('oauth persistence', () => {
   });
 
   it('rejects expired refreshable bearer tokens without refresh metadata', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-bearer-no-refresh-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -2202,11 +1899,6 @@ describe('oauth persistence', () => {
   });
 
   it('uses unexpired cached OAuth tokens without refresh', async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-current-'));
-    tempRoots.push(tmp);
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-    hasSpy = true;
-
     const cacheDir = path.join(tmp, 'cache');
     await fs.mkdir(cacheDir, { recursive: true });
     await fs.writeFile(
@@ -2227,11 +1919,7 @@ describe('oauth persistence', () => {
   describe('refresh transaction serialization', () => {
     const expiredAt = Math.floor(Date.now() / 1000) - 60;
 
-    async function seedExpiredCache(prefix: string): Promise<{ cacheDir: string; tmp: string }> {
-      const tmp = await fs.mkdtemp(path.join(os.tmpdir(), `mcporter-${prefix}-`));
-      tempRoots.push(tmp);
-      homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-      hasSpy = true;
+    async function seedExpiredCache(): Promise<string> {
       const cacheDir = path.join(tmp, 'cache');
       await fs.mkdir(cacheDir, { recursive: true });
       await fs.writeFile(
@@ -2243,16 +1931,16 @@ describe('oauth persistence', () => {
           expires_at: expiredAt,
         })
       );
-      return { cacheDir, tmp };
+      return cacheDir;
     }
 
     it('returns the persisted token without redeeming when the refresh lock stays held', async () => {
-      const { cacheDir } = await seedExpiredCache('oauth-lock-timeout');
+      const cacheDir = await seedExpiredCache();
       const definition = mkDef('lock-timeout', cacheDir);
-      process.env.MCPORTER_TEST_REFRESH_LOCK_TIMEOUT_MS = '50';
+      vi.stubEnv('MCPORTER_TEST_REFRESH_LOCK_TIMEOUT_MS', '50');
 
-      const holding = held();
-      const release = held();
+      const holding = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
       const holder = withRefreshLock(definition, async () => {
         holding.resolve();
         await release.promise;
@@ -2268,11 +1956,11 @@ describe('oauth persistence', () => {
     });
 
     it('adopts a token another refresh persisted while this caller waited', async () => {
-      const { cacheDir } = await seedExpiredCache('oauth-adopt-winner');
+      const cacheDir = await seedExpiredCache();
       const definition = mkDef('adopt-winner', cacheDir);
 
-      const holding = held();
-      const release = held();
+      const holding = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
       const holder = withRefreshLock(definition, async () => {
         holding.resolve();
         await release.promise;
@@ -2299,7 +1987,7 @@ describe('oauth persistence', () => {
     });
 
     it('bounds the bearer token request so a stalled endpoint cannot hold the lock', async () => {
-      const { cacheDir } = await seedExpiredCache('bearer-bound');
+      const cacheDir = await seedExpiredCache();
       const fetchMock = vi.fn(async () =>
         Response.json({ access_token: 'fresh-bearer', token_type: 'Bearer', expires_in: 3600 })
       );
@@ -2325,7 +2013,7 @@ describe('oauth persistence', () => {
     });
 
     it('treats an aborted bearer token request as recoverable, not a rejected grant', async () => {
-      const { cacheDir } = await seedExpiredCache('bearer-abort');
+      const cacheDir = await seedExpiredCache();
       const abortError = new Error('The operation was aborted due to timeout');
       abortError.name = 'TimeoutError';
       vi.stubGlobal(
@@ -2356,8 +2044,8 @@ describe('oauth persistence', () => {
     });
 
     it('returns the persisted bearer token instead of throwing when the refresh lock stays held', async () => {
-      const { cacheDir } = await seedExpiredCache('bearer-lock-timeout');
-      process.env.MCPORTER_TEST_REFRESH_LOCK_TIMEOUT_MS = '50';
+      const cacheDir = await seedExpiredCache();
+      vi.stubEnv('MCPORTER_TEST_REFRESH_LOCK_TIMEOUT_MS', '50');
       const fetchMock = vi.fn(async () =>
         Response.json({ access_token: 'should-not-run', token_type: 'Bearer', expires_in: 3600 })
       );
@@ -2375,8 +2063,8 @@ describe('oauth persistence', () => {
         },
       };
 
-      const holding = held();
-      const release = held();
+      const holding = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
       const holder = withRefreshLock(definition, async () => {
         holding.resolve();
         await release.promise;
@@ -2391,11 +2079,6 @@ describe('oauth persistence', () => {
     });
 
     it('prefers a newer vault generation over a stale token cache before redeeming', async () => {
-      const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-divergent-'));
-      tempRoots.push(tmp);
-      homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-      hasSpy = true;
-
       const cacheDir = path.join(tmp, 'cache');
       await fs.mkdir(cacheDir, { recursive: true });
       const definition = mkDef('divergent-stores', cacheDir);
@@ -2434,11 +2117,6 @@ describe('oauth persistence', () => {
     });
 
     it('redeems the newer generation when both stores are expired but divergent', async () => {
-      const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-divergent-expired-'));
-      tempRoots.push(tmp);
-      homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmp);
-      hasSpy = true;
-
       const cacheDir = path.join(tmp, 'cache');
       await fs.mkdir(cacheDir, { recursive: true });
       const definition = mkDef('divergent-expired', cacheDir);
@@ -2482,7 +2160,7 @@ describe('oauth persistence', () => {
     });
 
     it('honors a custom refresh skew when adopting a concurrently persisted token', async () => {
-      const { cacheDir } = await seedExpiredCache('bearer-skew');
+      const cacheDir = await seedExpiredCache();
       const fetchMock = vi.fn(async (_input: string | URL, _init?: RequestInit) =>
         Response.json({ access_token: 'redeemed-token', token_type: 'Bearer', expires_in: 3600 })
       );
@@ -2550,22 +2228,15 @@ describe('vault encryption at rest', () => {
   let dir: string;
   let vaultPath: string;
 
-  // The suite above replaces process.env with a plain object, which neither
-  // the env stubbing restore nor os.homedir() follow; set and clear keys directly.
-  let savedDataHome: string | undefined;
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-vault-enc-'));
-    savedDataHome = process.env.XDG_DATA_HOME;
-    process.env.XDG_DATA_HOME = path.join(dir, 'data');
-    delete process.env.MCPORTER_VAULT_PASSWORD;
-    delete process.env.MCPORTER_VAULT_ENCRYPTION;
+    vi.stubEnv('XDG_DATA_HOME', path.join(dir, 'data'));
+    vi.stubEnv('MCPORTER_VAULT_PASSWORD', undefined);
+    vi.stubEnv('MCPORTER_VAULT_ENCRYPTION', undefined);
     vaultPath = getOAuthVaultPath();
   });
   afterEach(async () => {
-    delete process.env.MCPORTER_VAULT_PASSWORD;
-    delete process.env.MCPORTER_VAULT_ENCRYPTION;
-    if (savedDataHome === undefined) delete process.env.XDG_DATA_HOME;
-    else process.env.XDG_DATA_HOME = savedDataHome;
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     await fs.rm(dir, { recursive: true, force: true });
   });

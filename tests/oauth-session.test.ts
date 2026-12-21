@@ -2,21 +2,13 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { auth as sdkAuth, discoverOAuthServerInfo, resolveClientMetadata } from '@modelcontextprotocol/client';
 import type { ServerDefinition } from '../src/config.js';
 import { __oauthInternals, createOAuthSession, OAuthRedirectUriMismatchError } from '../src/oauth.js';
 import { loadVaultEntry } from '../src/oauth-vault.js';
 import { createIsolatedTestHome, type IsolatedTestHome } from './helpers/isolated-test-home.js';
-
-type StatefulProvider = {
-  redirectUrl: string | URL;
-  state: () => Promise<string>;
-  redirectToAuthorization: (authorizationUrl: URL) => Promise<void>;
-  hasAuthorizationRedirectStarted: () => boolean;
-};
 
 const requestResponse = (target: URL): Promise<{ status: number; body: string; contentType?: string }> =>
   new Promise((resolve, reject) => {
@@ -53,18 +45,30 @@ const authorizationUrlFor = (verifier: string) => {
   return url;
 };
 
-describe('FileOAuthClientProvider session lifecycle', () => {
-  const tempDirs: string[] = [];
+describe('OAuth session lifecycle', () => {
+  let tokenCacheDir: string;
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   let isolatedHome: IsolatedTestHome;
+
+  function sessionDefinition(name: string, options: Partial<ServerDefinition> = {}): ServerDefinition {
+    return {
+      name,
+      command: { kind: 'http' as const, url: new URL('https://example.com/mcp') },
+      auth: 'oauth' as const,
+      tokenCacheDir,
+      ...options,
+    };
+  }
 
   beforeEach(async () => {
     isolatedHome = await createIsolatedTestHome('mcporter-oauth-session');
+    tokenCacheDir = await fs.mkdtemp(path.join(isolatedHome.homeDir, 'token-cache-'));
   });
 
   afterEach(async () => {
     try {
       delete process.env.MCPORTER_TEST_OAUTH_SECRET;
-      await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+      vi.clearAllMocks();
       await isolatedHome.cleanup();
     } finally {
       vi.restoreAllMocks();
@@ -72,20 +76,7 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('rejects pending authorization waits when the session closes early', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    const definition = sessionDefinition('test-oauth', { description: 'Test OAuth server' });
 
     const session = await createOAuthSession(definition, logger);
     const waitPromise = session.waitForAuthorizationCode();
@@ -94,40 +85,21 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('uses oauthScope when explicitly configured', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-scope',
+    const definition = sessionDefinition('test-oauth-scope', {
       description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
       oauthScope: 'openid email profile',
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    });
 
     const session = await createOAuthSession(definition, logger);
-    expect((session.provider as { clientMetadata: { scope?: string } }).clientMetadata.scope).toBe(
-      'openid email profile'
-    );
+    expect(session.provider.clientMetadata).toMatchObject({ scope: 'openid email profile' });
     await session.close();
   });
 
   it('surfaces CIMD config and lets the SDK derive native application_type', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-cimd',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
+    const definition = sessionDefinition('test-oauth-cimd', {
       oauthClientMetadataUrl: 'https://client.example.com/oauth/metadata.json',
-    };
-    const session = await createOAuthSession(definition, { info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+    });
+    const session = await createOAuthSession(definition, logger);
 
     expect(session.provider.clientMetadataUrl).toBe('https://client.example.com/oauth/metadata.json');
     expect(resolveClientMetadata(session.provider).application_type).toBe('native');
@@ -135,8 +107,6 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('keeps the MCP event-stream Accept value out of post-401 OAuth discovery', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
     const discovery = await startSeparatedOAuthDiscoveryServers();
     const definition: ServerDefinition = {
       name: 'test-oauth-fetch-isolation',
@@ -148,7 +118,7 @@ describe('FileOAuthClientProvider session lifecycle', () => {
       auth: 'oauth',
       tokenCacheDir,
     };
-    const session = await createOAuthSession(definition, { info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+    const session = await createOAuthSession(definition, logger);
     await session.provider.saveTokens({
       access_token: 'rejected-access-token',
       token_type: 'Bearer',
@@ -185,15 +155,9 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('does not leave a callback listener bound when CIMD configuration is invalid', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-invalid-cimd',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
+    const definition = sessionDefinition('test-oauth-invalid-cimd', {
       oauthClientMetadataUrl: 'http://client.example.com/oauth/metadata.json',
-    };
+    });
     const originalCreateServer = http.createServer.bind(http);
     const createdServers: http.Server[] = [];
     const createServerSpy = vi.spyOn(http, 'createServer').mockImplementation((...args) => {
@@ -203,7 +167,7 @@ describe('FileOAuthClientProvider session lifecycle', () => {
     });
 
     try {
-      await expect(createOAuthSession(definition, { info: vi.fn(), warn: vi.fn(), error: vi.fn() })).rejects.toThrow();
+      await expect(createOAuthSession(definition, logger)).rejects.toThrow();
       expect(createdServers.every((server) => !server.listening)).toBe(true);
     } finally {
       await Promise.all(
@@ -220,15 +184,8 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('round-trips discovery state and resolved URLs through the provider and vault', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-discovery',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const session = await createOAuthSession(definition, { info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+    const definition = sessionDefinition('test-oauth-discovery');
+    const session = await createOAuthSession(definition, logger);
     const state = { authorizationServerUrl: 'https://auth.example.com' };
 
     await session.provider.saveDiscoveryState?.(state);
@@ -247,15 +204,8 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('discards issuer-mismatched credentials but accepts legacy unstamped records', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-issuer-binding',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const session = await createOAuthSession(definition, { info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+    const definition = sessionDefinition('test-oauth-issuer-binding');
+    const session = await createOAuthSession(definition, logger);
     await session.provider.saveTokens({
       access_token: 'old-token',
       token_type: 'Bearer',
@@ -287,24 +237,13 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('returns configured static OAuth client information without dynamic registration', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
     process.env.MCPORTER_TEST_OAUTH_SECRET = 'client-secret-value';
-    const definition: ServerDefinition = {
-      name: 'test-oauth-static-client',
+    const definition = sessionDefinition('test-oauth-static-client', {
       description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
       oauthClientId: 'client-123',
       oauthClientSecretEnv: 'MCPORTER_TEST_OAUTH_SECRET',
       oauthTokenEndpointAuthMethod: 'client_secret_post',
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    });
 
     const session = await createOAuthSession(definition, logger);
     const clientInfo = await session.provider.clientInformation();
@@ -317,8 +256,6 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('lets the SDK reauthorize when expired tokens have no dynamic client registration', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
     const oauthServer = await startOAuthMetadataServer(false);
     await fs.writeFile(
       path.join(tokenCacheDir, 'tokens.json'),
@@ -337,16 +274,12 @@ describe('FileOAuthClientProvider session lifecycle', () => {
       tokenCacheDir,
     };
     const authorizationRequests: URL[] = [];
-    const session = await createOAuthSession(
-      definition,
-      { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      {
-        suppressBrowserLaunch: true,
-        onAuthorizationUrl: ({ authorizationUrl }) => {
-          authorizationRequests.push(new URL(authorizationUrl));
-        },
-      }
-    );
+    const session = await createOAuthSession(definition, logger, {
+      suppressBrowserLaunch: true,
+      onAuthorizationUrl: ({ authorizationUrl }) => {
+        authorizationRequests.push(new URL(authorizationUrl));
+      },
+    });
 
     try {
       await expect(sdkAuth(session.provider, { serverUrl: oauthServer.serverUrl })).resolves.toBe('REDIRECT');
@@ -362,8 +295,6 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('preserves refreshable credentials when a new session allocates a different dynamic port', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
     await fs.writeFile(
       path.join(tokenCacheDir, 'tokens.json'),
       JSON.stringify(
@@ -390,18 +321,7 @@ describe('FileOAuthClientProvider session lifecycle', () => {
       ),
       'utf8'
     );
-    const definition: ServerDefinition = {
-      name: 'test-oauth-stale-client',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    const definition = sessionDefinition('test-oauth-stale-client', { description: 'Test OAuth server' });
 
     const session = await createOAuthSession(definition, logger);
     await session.close();
@@ -417,8 +337,6 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('replaces an obsolete dynamic registration only when interactive authorization starts', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
     await fs.writeFile(
       path.join(tokenCacheDir, 'tokens.json'),
       JSON.stringify({
@@ -437,13 +355,7 @@ describe('FileOAuthClientProvider session lifecycle', () => {
       }),
       'utf8'
     );
-    const definition: ServerDefinition = {
-      name: 'test-oauth-interactive-replacement',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const definition = sessionDefinition('test-oauth-interactive-replacement');
     const onAuthorizationUrl = vi.fn();
     const session = await createOAuthSession(definition, logger, {
       suppressBrowserLaunch: true,
@@ -474,8 +386,6 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('repairs a stale DCR client when a configured metadata URL is unsupported', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
     const oauthServer = await startOAuthMetadataServer(false);
     const metadataUrl = 'https://client.example.com/oauth/metadata.json';
     const issuer = new URL(oauthServer.serverUrl).origin;
@@ -502,16 +412,12 @@ describe('FileOAuthClientProvider session lifecycle', () => {
       oauthClientMetadataUrl: metadataUrl,
     };
     const authorizationRequests: URL[] = [];
-    const session = await createOAuthSession(
-      definition,
-      { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      {
-        suppressBrowserLaunch: true,
-        onAuthorizationUrl: ({ authorizationUrl }) => {
-          authorizationRequests.push(new URL(authorizationUrl));
-        },
-      }
-    );
+    const session = await createOAuthSession(definition, logger, {
+      suppressBrowserLaunch: true,
+      onAuthorizationUrl: ({ authorizationUrl }) => {
+        authorizationRequests.push(new URL(authorizationUrl));
+      },
+    });
 
     try {
       await expect(sdkAuth(session.provider, { serverUrl: oauthServer.serverUrl })).rejects.toBeInstanceOf(
@@ -538,8 +444,6 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('preserves a genuine metadata-URL client identity across callback ports', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
     const oauthServer = await startOAuthMetadataServer(true);
     const metadataUrl = 'https://client.example.com/oauth/metadata.json';
     const issuer = new URL(oauthServer.serverUrl).origin;
@@ -560,16 +464,12 @@ describe('FileOAuthClientProvider session lifecycle', () => {
       oauthClientMetadataUrl: metadataUrl,
     };
     const authorizationRequests: URL[] = [];
-    const session = await createOAuthSession(
-      definition,
-      { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      {
-        suppressBrowserLaunch: true,
-        onAuthorizationUrl: ({ authorizationUrl }) => {
-          authorizationRequests.push(new URL(authorizationUrl));
-        },
-      }
-    );
+    const session = await createOAuthSession(definition, logger, {
+      suppressBrowserLaunch: true,
+      onAuthorizationUrl: ({ authorizationUrl }) => {
+        authorizationRequests.push(new URL(authorizationUrl));
+      },
+    });
 
     try {
       await expect(sdkAuth(session.provider, { serverUrl: oauthServer.serverUrl })).resolves.toBe('REDIRECT');
@@ -586,8 +486,6 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('closes the callback server when interactive stale-client reads have I/O errors', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
     const clientPath = path.join(tokenCacheDir, 'client.json');
     await fs.writeFile(
       clientPath,
@@ -597,18 +495,7 @@ describe('FileOAuthClientProvider session lifecycle', () => {
       }),
       'utf8'
     );
-    const definition: ServerDefinition = {
-      name: 'test-oauth-read-failure',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    const definition = sessionDefinition('test-oauth-read-failure', { description: 'Test OAuth server' });
 
     const readError = Object.assign(new Error('permission denied'), { code: 'EACCES' });
     const originalReadFile = fs.readFile.bind(fs);
@@ -643,23 +530,10 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('resolves waiters created before redirectToAuthorization', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-wait-before-redirect',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    const definition = sessionDefinition('test-oauth-wait-before-redirect', { description: 'Test OAuth server' });
 
     const session = await createOAuthSession(definition, logger);
-    const provider = session.provider as StatefulProvider;
+    const { provider } = session;
     vi.spyOn(__oauthInternals, 'openExternal').mockImplementation(() => {});
     const waitPromise = session.waitForAuthorizationCode();
     await provider.redirectToAuthorization(new URL('https://example.com/auth'));
@@ -674,16 +548,10 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('does not reflect OAuth callback errors into HTML or terminal-facing errors', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-error-callback',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const session = await createOAuthSession(definition, { info: vi.fn(), warn: vi.fn(), error: vi.fn() });
-    const provider = session.provider as StatefulProvider;
+    const definition = sessionDefinition('test-oauth-error-callback');
+    const session = await createOAuthSession(definition, logger);
+    const { provider } = session;
+    assert(typeof provider.state === 'function');
     const state = await provider.state();
     const payload = '<script>globalThis.pwned = true</script>\u001b[2J';
     const callback = new URL(String(provider.redirectUrl));
@@ -707,23 +575,10 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('does not replace the pending authorization deferred on repeated redirect calls', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-repeat-redirect',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    const definition = sessionDefinition('test-oauth-repeat-redirect', { description: 'Test OAuth server' });
 
     const session = await createOAuthSession(definition, logger);
-    const provider = session.provider as StatefulProvider;
+    const { provider } = session;
     vi.spyOn(__oauthInternals, 'openExternal').mockImplementation(() => {});
     const waitPromise = session.waitForAuthorizationCode();
     await provider.redirectToAuthorization(new URL('https://example.com/auth-one'));
@@ -739,27 +594,14 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('suppresses browser launch and reports authorization URL when configured', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-no-browser-url',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    const definition = sessionDefinition('test-oauth-no-browser-url', { description: 'Test OAuth server' });
     const onAuthorizationUrl = vi.fn();
 
     const session = await createOAuthSession(definition, logger, {
       suppressBrowserLaunch: true,
       onAuthorizationUrl,
     });
-    const provider = session.provider as StatefulProvider;
+    const { provider } = session;
     const openSpy = vi.spyOn(__oauthInternals, 'openExternal').mockImplementation(() => {});
     const authorizationUrl = new URL('https://example.com/auth?code=xyz');
     const waitPromise = session.waitForAuthorizationCode().catch(() => undefined);
@@ -774,7 +616,7 @@ describe('FileOAuthClientProvider session lifecycle', () => {
     expect(logger.warn).not.toHaveBeenCalledWith(
       expect.stringContaining(`visit ${authorizationUrl.toString()} manually`)
     );
-    expect(provider.hasAuthorizationRedirectStarted()).toBe(true);
+    expect(provider.hasAuthorizationRedirectStarted?.()).toBe(true);
 
     await session.close();
     await waitPromise;
@@ -783,25 +625,12 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   it.each(['1', 'true', 'TRUE', 'yes', ' YeS '])(
     'suppresses browser launch via truthy MCPORTER_OAUTH_NO_BROWSER=%j without session options (#283)',
     async (envValue) => {
-      const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-      tempDirs.push(tokenCacheDir);
-      const definition: ServerDefinition = {
-        name: 'test-oauth-env-no-browser',
-        description: 'Test OAuth server',
-        command: { kind: 'http', url: new URL('https://example.com/mcp') },
-        auth: 'oauth',
-        tokenCacheDir,
-      };
-      const logger = {
-        info: vi.fn(),
-        warn: vi.fn(),
-        error: vi.fn(),
-      };
+      const definition = sessionDefinition('test-oauth-env-no-browser', { description: 'Test OAuth server' });
 
       vi.stubEnv('MCPORTER_OAUTH_NO_BROWSER', envValue);
       try {
         const session = await createOAuthSession(definition, logger);
-        const provider = session.provider as StatefulProvider;
+        const { provider } = session;
         const openSpy = vi.spyOn(__oauthInternals, 'openExternal').mockImplementation(() => {});
         const authorizationUrl = new URL('https://example.com/auth?code=xyz');
 
@@ -819,7 +648,7 @@ describe('FileOAuthClientProvider session lifecycle', () => {
           expect.stringContaining("run 'mcporter auth test-oauth-env-no-browser --no-browser' to authorize")
         );
         expect(logger.warn.mock.calls.flat().join('\n')).not.toContain(authorizationUrl.toString());
-        expect(provider.hasAuthorizationRedirectStarted()).toBe(true);
+        expect(provider.hasAuthorizationRedirectStarted?.()).toBe(true);
 
         await session.close();
       } finally {
@@ -831,25 +660,12 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   it.each(['0', 'false', 'FALSE', 'no', '', 'unexpected'])(
     'ignores falsy MCPORTER_OAUTH_NO_BROWSER=%j and still opens the browser',
     async (envValue) => {
-      const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-      tempDirs.push(tokenCacheDir);
-      const definition: ServerDefinition = {
-        name: 'test-oauth-env-no-browser-falsy',
-        description: 'Test OAuth server',
-        command: { kind: 'http', url: new URL('https://example.com/mcp') },
-        auth: 'oauth',
-        tokenCacheDir,
-      };
-      const logger = {
-        info: vi.fn(),
-        warn: vi.fn(),
-        error: vi.fn(),
-      };
+      const definition = sessionDefinition('test-oauth-env-no-browser-falsy', { description: 'Test OAuth server' });
 
       vi.stubEnv('MCPORTER_OAUTH_NO_BROWSER', envValue);
       try {
         const session = await createOAuthSession(definition, logger);
-        const provider = session.provider as StatefulProvider;
+        const { provider } = session;
         const openSpy = vi.spyOn(__oauthInternals, 'openExternal').mockImplementation(() => {});
         const authorizationUrl = new URL('https://example.com/auth?code=xyz');
         const waitPromise = session.waitForAuthorizationCode().catch(() => undefined);
@@ -867,22 +683,11 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   );
 
   it('lets explicit suppressBrowserLaunch false override a truthy environment value', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-explicit-browser',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
+    const definition = sessionDefinition('test-oauth-explicit-browser');
     vi.stubEnv('MCPORTER_OAUTH_NO_BROWSER', 'yes');
     try {
-      const session = await createOAuthSession(
-        definition,
-        { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-        { suppressBrowserLaunch: false }
-      );
-      const provider = session.provider as StatefulProvider;
+      const session = await createOAuthSession(definition, logger, { suppressBrowserLaunch: false });
+      const { provider } = session;
       const openSpy = vi.spyOn(__oauthInternals, 'openExternal').mockImplementation(() => {});
       const authorizationUrl = new URL('https://example.com/auth?explicit=true');
       const pending = session.waitForAuthorizationCode().catch(() => undefined);
@@ -898,23 +703,10 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('logs the manual OAuth URL at warn level for headless terminals (#139)', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-headless-url',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const logger = {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    };
+    const definition = sessionDefinition('test-oauth-headless-url', { description: 'Test OAuth server' });
 
     const session = await createOAuthSession(definition, logger);
-    const provider = session.provider as StatefulProvider;
+    const { provider } = session;
     vi.spyOn(__oauthInternals, 'openExternal').mockImplementation(() => {});
     const authorizationUrl = new URL('https://example.com/auth?code=xyz');
     const waitPromise = session.waitForAuthorizationCode().catch(() => undefined);
@@ -928,22 +720,11 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('keeps session persistence out of ambient OAuth credentials', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(isolatedHome.homeDir, 'token-cache-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-isolated-home',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
-    const session = await createOAuthSession(definition, {
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-    });
+    const definition = sessionDefinition('test-oauth-isolated-home', { description: 'Test OAuth server' });
+    const session = await createOAuthSession(definition, logger);
     try {
-      await (session.provider as StatefulProvider).state();
+      assert(typeof session.provider.state === 'function');
+      await session.provider.state();
       await expect(fs.access(isolatedHome.vaultPath)).resolves.toBeUndefined();
       await isolatedHome.assertAmbientVaultUntouched();
     } finally {
@@ -952,26 +733,14 @@ describe('FileOAuthClientProvider session lifecycle', () => {
   });
 
   it('serializes overlapping interactive authorizations into one completable transaction', async () => {
-    const tokenCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-oauth-test-'));
-    tempDirs.push(tokenCacheDir);
-    const definition: ServerDefinition = {
-      name: 'test-oauth-singleflight',
-      description: 'Test OAuth server',
-      command: { kind: 'http', url: new URL('https://example.com/mcp') },
-      auth: 'oauth',
-      tokenCacheDir,
-    };
+    const definition = sessionDefinition('test-oauth-singleflight', { description: 'Test OAuth server' });
     const prompts: URL[] = [];
-    const session = await createOAuthSession(
-      definition,
-      { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      {
-        suppressBrowserLaunch: true,
-        onAuthorizationUrl: ({ authorizationUrl }) => {
-          prompts.push(new URL(authorizationUrl));
-        },
-      }
-    );
+    const session = await createOAuthSession(definition, logger, {
+      suppressBrowserLaunch: true,
+      onAuthorizationUrl: ({ authorizationUrl }) => {
+        prompts.push(new URL(authorizationUrl));
+      },
+    });
     const provider = session.provider;
 
     try {
@@ -990,8 +759,9 @@ describe('FileOAuthClientProvider session lifecycle', () => {
       await expect(provider.codeVerifier?.()).resolves.toBe('verifier-first');
 
       // Completing the callback ends the transaction; the next flow prompts normally.
-      const state = await (session.provider as StatefulProvider).state();
-      const callback = new URL((session.provider as StatefulProvider).redirectUrl.toString());
+      assert(typeof provider.state === 'function');
+      const state = await provider.state();
+      const callback = new URL(String(provider.redirectUrl));
       callback.searchParams.set('code', 'auth-code');
       callback.searchParams.set('state', state);
       const waitPromise = session.waitForAuthorizationCode();
