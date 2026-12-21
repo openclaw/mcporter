@@ -1,146 +1,68 @@
-import type { EphemeralServerSpec } from './adhoc-server.js';
 import { extractEphemeralServerFlags } from './ephemeral-flags.js';
-import { consumeOutputFormat } from './output-format.js';
+import { consumeTextOrJson } from './output-format.js';
 import { consumeTimeoutFlag } from './timeouts.js';
 import { CliUsageError } from './errors.js';
 
-export type ListOutputFormat = 'text' | 'json';
-
-export function extractListFlags(args: string[]): {
-  schema: boolean;
-  timeoutMs?: number;
-  requiredOnly: boolean;
-  ephemeral?: EphemeralServerSpec;
-  format: ListOutputFormat;
-  verbose: boolean;
-  includeSources: boolean;
-  brief: boolean;
-  quiet: boolean;
-  exitCode: boolean;
-  statusOnly: boolean;
-  disableOAuth: boolean;
-} {
-  let schema = false;
-  let timeoutMs: number | undefined;
-  let requiredOnly = true;
-  let verbose = false;
-  let includeSources = false;
-  let brief = false;
-  let quiet = false;
-  let exitCode = false;
-  let statusOnly = false;
-  let disableOAuth = false;
+export function extractListFlags(args: string[]) {
   const ephemeral = extractEphemeralServerFlags(args);
-  const format = consumeOutputFormat(args, {
-    defaultFormat: 'text',
-    allowed: ['text', 'json'],
-    enableRawShortcut: false,
-    jsonShortcutFlag: '--json',
-  }) as ListOutputFormat;
-  let index = 0;
-  while (index < args.length) {
+  const format = consumeTextOrJson(args);
+  let timeoutMs: number | undefined;
+  const switches = new Set<string>();
+  for (let index = 0; index < args.length;) {
     const token = args[index];
-    if (token === '--schema') {
-      schema = true;
-      args.splice(index, 1);
-      continue;
+    switch (token) {
+      case '--timeout':
+        timeoutMs = consumeTimeoutFlag(args, index);
+        break;
+      case '--schema':
+      case '--yes':
+      case '--all-parameters':
+      case '--verbose':
+      case '--sources':
+      case '--brief':
+      case '--signatures':
+      case '--quiet':
+      case '--exit-code':
+      case '--status':
+      case '--no-oauth':
+        switches.add(token);
+        args.splice(index, 1);
+        break;
+      default:
+        index++;
     }
-    if (token === '--yes') {
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--all-parameters') {
-      requiredOnly = false;
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--verbose') {
-      verbose = true;
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--sources') {
-      includeSources = true;
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--brief' || token === '--signatures') {
-      brief = true;
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--quiet') {
-      quiet = true;
-      exitCode = true;
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--exit-code') {
-      exitCode = true;
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--status') {
-      statusOnly = true;
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--no-oauth') {
-      disableOAuth = true;
-      args.splice(index, 1);
-      continue;
-    }
-    if (token === '--timeout') {
-      timeoutMs = consumeTimeoutFlag(args, index, { flagName: '--timeout' });
-      continue;
-    }
-    index += 1;
   }
+  const brief = switches.has('--brief') || switches.has('--signatures');
+  const statusOnly = switches.has('--status');
+  const schema = switches.has('--schema');
+  const verbose = switches.has('--verbose');
+  const all = switches.has('--all-parameters');
+  const quiet = switches.has('--quiet');
   if (brief) {
-    const conflicts: string[] = [];
-    if (format === 'json') {
-      conflicts.push('--json');
-    }
-    if (schema) {
-      conflicts.push('--schema');
-    }
-    if (verbose) {
-      conflicts.push('--verbose');
-    }
-    if (!requiredOnly) {
-      conflicts.push('--all-parameters');
-    }
-    if (conflicts.length > 0) {
-      throw new CliUsageError(`--brief cannot be used with ${conflicts.join(', ')}`);
-    }
+    const conflicts = [
+      format === 'json' && '--json',
+      schema && '--schema',
+      verbose && '--verbose',
+      all && '--all-parameters',
+    ].filter(Boolean);
+    if (conflicts.length) throw new CliUsageError(`--brief cannot be used with ${conflicts.join(', ')}`);
   }
   if (statusOnly) {
-    const conflicts: string[] = [];
-    if (brief) {
-      conflicts.push('--brief');
-    }
-    if (schema) {
-      conflicts.push('--schema');
-    }
-    if (!requiredOnly) {
-      conflicts.push('--all-parameters');
-    }
-    if (conflicts.length > 0) {
-      throw new CliUsageError(`--status cannot be used with ${conflicts.join(', ')}`);
-    }
+    const conflicts = [brief && '--brief', schema && '--schema', all && '--all-parameters'].filter(Boolean);
+    if (conflicts.length) throw new CliUsageError(`--status cannot be used with ${conflicts.join(', ')}`);
   }
   return {
     schema,
     timeoutMs,
-    requiredOnly,
+    requiredOnly: !all,
     ephemeral,
     format,
     verbose,
-    includeSources,
+    includeSources: switches.has('--sources'),
     brief,
     quiet,
-    exitCode,
+    exitCode: quiet || switches.has('--exit-code'),
     statusOnly,
-    disableOAuth,
+    disableOAuth: switches.has('--no-oauth'),
   };
 }

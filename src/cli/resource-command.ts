@@ -5,16 +5,12 @@ import { buildConnectionIssueEnvelope, formatErrorMessage } from './json-output.
 import { consumeOutputFormat } from './output-format.js';
 import { printCallOutput } from './output-utils.js';
 import { CliUsageError } from './errors.js';
+import { consumeMatchingTokens } from './flag-utils.js';
 import { formatHelpRows } from './help-rows.js';
 
 export async function handleResource(runtime: Runtime, args: string[]): Promise<void> {
-  const output = consumeOutputFormat(args, {
-    defaultFormat: 'auto',
-    allowed: ['auto', 'text', 'markdown', 'json', 'raw'],
-    enableRawShortcut: true,
-    jsonShortcutFlag: '--json',
-  });
-  const disableOAuth = consumeDisableOAuthFlag(args);
+  const output = consumeOutputFormat(args, { jsonShortcutFlag: '--json' });
+  const disableOAuth = consumeMatchingTokens(args, (token) => token === '--no-oauth');
   const server = args.shift();
   if (!server) {
     throw new CliUsageError('Missing server name. Usage: mcporter resource <server> [uri]');
@@ -26,7 +22,7 @@ export async function handleResource(runtime: Runtime, args: string[]): Promise<
 
   let result: unknown;
   try {
-    if (disableOAuth === undefined) {
+    if (!disableOAuth) {
       result = uri ? await runtime.readResource(server, uri) : await runtime.listResources(server);
     } else {
       const connectOptions = { disableOAuth };
@@ -46,20 +42,6 @@ export async function handleResource(runtime: Runtime, args: string[]): Promise<
   }
   const { callResult } = wrapCallResult(result);
   printCallOutput(callResult, result, output);
-}
-
-function consumeDisableOAuthFlag(args: string[]): boolean | undefined {
-  let disableOAuth: boolean | undefined;
-  for (let index = 0; index < args.length;) {
-    const token = args[index];
-    if (token === '--no-oauth') {
-      disableOAuth = true;
-      args.splice(index, 1);
-      continue;
-    }
-    index += 1;
-  }
-  return disableOAuth;
 }
 
 export function printResourceHelp(): void {

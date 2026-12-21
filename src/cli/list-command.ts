@@ -7,7 +7,7 @@ import { renderAdhocServerHelpLines } from './adhoc-help.js';
 import { persistPreparedEphemeralServer, prepareEphemeralServerTarget } from './ephemeral-target.js';
 import { splitHttpToolSelector } from './http-utils.js';
 import { chooseClosestIdentifier, renderIdentifierResolutionMessages } from './identifier-helpers.js';
-import { formatExampleBlock } from './list-detail-helpers.js';
+import { formatExampleBlock } from './list-signature.js';
 import type { ListSummaryResult, StatusCategory } from './list-format.js';
 import { classifyListError, formatSourceSuffix, renderServerListRow } from './list-format.js';
 import { CliUsageError } from './errors.js';
@@ -16,8 +16,6 @@ import type { ToolMetadata } from './generate/tools.js';
 import {
   buildAuthCommandHint,
   buildJsonListEntry,
-  createEmptyStatusCounts,
-  type ListJsonServerEntry,
   printSingleServerHeader,
   printToolDetail,
   summarizeStatusCounts,
@@ -61,100 +59,11 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
     }
     const previousStdioLogMode = setStdioLogMode('silent');
     try {
-      const servers = runtime.getDefinitions();
-      const perServerTimeoutMs = resolveListTimeout(flags.timeoutMs);
-      const serverChecks = servers.map((server) => ({
-        server,
-        timeoutMs: resolveListTimeout(flags.timeoutMs, server),
-      }));
-      const perServerTimeoutSeconds = Math.round(perServerTimeoutMs / 1000);
-
-      if (servers.length === 0) {
-        if (flags.quiet) {
-          return;
-        }
-        if (flags.format === 'json') {
-          const payload = {
-            mode: 'list',
-            counts: createEmptyStatusCounts(),
-            servers: [] as ListJsonServerEntry[],
-          };
-          console.log(JSON.stringify(payload, null, 2));
-        } else {
-          console.log('No MCP servers configured.');
-        }
-        return;
-      }
-
-      if (!flags.quiet && flags.format === 'text') {
-        console.log(
-          `mcporter ${MCPORTER_VERSION} — Listing ${servers.length} server(s) (per-server timeout: ${perServerTimeoutSeconds}s${serverChecks.some(({ timeoutMs }) => timeoutMs !== perServerTimeoutMs) ? `; Chrome auto-connect: ${Math.max(...serverChecks.map(({ timeoutMs }) => timeoutMs)) / 1000}s` : ''})`
-        );
-      }
-      const spinner =
-        !flags.quiet && flags.format === 'text' && supportsSpinner
-          ? ora(`Discovering ${servers.length} server(s)…`).start()
-          : undefined;
-      const renderResults = !flags.quiet && flags.format === 'text';
-      let completedCount = 0;
-
-      const tasks = serverChecks.map(({ server, timeoutMs }) =>
-        checkListServer(runtime, server, timeoutMs, flags.disableOAuth).then((result) => {
-          if (renderResults) {
-            const rendered = renderServerListRow(result, timeoutMs, { verbose: flags.verbose });
-            completedCount += 1;
-            if (spinner) {
-              spinner.stop();
-              console.log(rendered.line);
-              const remaining = servers.length - completedCount;
-              if (remaining > 0) {
-                spinner.text = `Listing servers… ${completedCount}/${servers.length}`;
-                spinner.start();
-              }
-            } else {
-              console.log(rendered.line);
-            }
-          }
-          return { result, timeoutMs };
-        })
-      );
-
-      const results = await Promise.all(tasks);
-      const jsonEntries = results.map(({ result, timeoutMs }) =>
-        buildJsonListEntry(result, Math.round(timeoutMs / 1000), {
-          includeSchemas: Boolean(flags.schema),
-          includeSources: Boolean(flags.verbose || flags.includeSources),
-          includeConnectionInfo: flags.verbose,
-        })
-      );
-      const counts = summarizeStatusCounts(jsonEntries);
-      maybeSetListExitCode(jsonEntries, flags);
-
-      if (flags.quiet) {
-        return;
-      }
-
-      if (flags.format === 'json') {
-        console.log(JSON.stringify({ mode: 'list', counts, servers: jsonEntries }, null, 2));
-        return;
-      }
-
-      if (spinner) {
-        spinner.stop();
-      }
-      const okSummary = `${counts.ok} healthy`;
-      const parts = [
-        okSummary,
-        ...(counts.auth > 0 ? [`${counts.auth} auth required`] : []),
-        ...(counts.offline > 0 ? [`${counts.offline} offline`] : []),
-        ...(counts.http > 0 ? [`${counts.http} http errors`] : []),
-        ...(counts.error > 0 ? [`${counts.error} errors`] : []),
-      ];
-      console.log(`✔ Listed ${servers.length} server${servers.length === 1 ? '' : 's'} (${parts.join('; ')}).`);
-      return;
+      await listAllServers(runtime, flags);
     } finally {
       setStdioLogMode(previousStdioLogMode);
     }
+    return;
   }
 
   if (!requestedTool) {
@@ -187,11 +96,7 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
     if (flags.statusOnly) {
       const result = await checkListServer(runtime, definition, timeoutMs, flags.disableOAuth);
       await persistPreparedEphemeralServer(runtime, prepared);
-      const entry = buildJsonListEntry(result, Math.round(timeoutMs / 1000), {
-        includeSchemas: false,
-        includeSources: Boolean(flags.verbose || flags.includeSources),
-        includeConnectionInfo: flags.verbose,
-      });
+      const entry = buildJsonListEntry(result, listEntryOptions(flags));
       maybeSetListExitCode([entry], flags);
       if (flags.quiet) {
         return;
@@ -202,8 +107,7 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
         );
         return;
       }
-      const rendered = renderServerListRow(result, timeoutMs, { verbose: flags.verbose });
-      console.log(rendered.line);
+      console.log(renderServerListRow(result, flags.verbose));
       console.log(
         `✔ Listed 1 server (${entry.status === 'ok' ? '1 healthy' : `0 healthy; 1 ${statusLabel(entry.status)}`}).`
       );
@@ -238,8 +142,8 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       if (flags.quiet && flags.format === 'text') {
         return;
       }
-      const instructions = await loadServerInstructions(runtime, target);
-      const connectionInfo = flags.verbose ? await loadConnectionInfo(runtime, target) : undefined;
+      const instructions = await runtime.getInstructions?.(target);
+      const connectionInfo = flags.verbose ? await runtime.getConnectionInfo?.(target) : undefined;
       if (flags.format === 'json') {
         const payload = {
           mode: 'server',
@@ -320,7 +224,7 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       }
       const durationMs = Date.now() - startedAt;
       const authCommand = buildAuthCommandHint(definition);
-      const advice = classifyListError(error, definition.name, timeoutMs, { authCommand });
+      const advice = classifyListError(error, definition.name, authCommand);
       if (flags.format === 'json') {
         const payload = {
           mode: 'server',
@@ -357,6 +261,67 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
   }
 }
 
+function listEntryOptions(flags: ReturnType<typeof extractListFlags>) {
+  return {
+    includeSchemas: flags.schema,
+    includeSources: flags.verbose || flags.includeSources,
+    includeConnectionInfo: flags.verbose,
+  };
+}
+
+async function listAllServers(runtime: Runtime, flags: ReturnType<typeof extractListFlags>): Promise<void> {
+  const servers = runtime.getDefinitions();
+  const showText = !flags.quiet && flags.format === 'text';
+  if (showText && !servers.length) {
+    console.log('No MCP servers configured.');
+    return;
+  }
+  const checks = servers.map((server) => ({ server, timeoutMs: resolveListTimeout(flags.timeoutMs, server) }));
+  if (showText) {
+    const timeout = resolveListTimeout(flags.timeoutMs);
+    const extra = checks.some(({ timeoutMs }) => timeoutMs !== timeout)
+      ? `; Chrome auto-connect: ${Math.max(...checks.map(({ timeoutMs }) => timeoutMs)) / 1000}s`
+      : '';
+    console.log(
+      `mcporter ${MCPORTER_VERSION} — Listing ${servers.length} server(s) (per-server timeout: ${Math.round(timeout / 1000)}s${extra})`
+    );
+  }
+  const spinner = showText && supportsSpinner ? ora(`Discovering ${servers.length} server(s)…`).start() : undefined;
+  let completed = 0;
+  const results = await Promise.all(
+    checks.map(async ({ server, timeoutMs }) => {
+      const result = await checkListServer(runtime, server, timeoutMs, flags.disableOAuth);
+      if (showText) {
+        const line = renderServerListRow(result, flags.verbose);
+        spinner?.stop();
+        console.log(line);
+        completed++;
+        if (spinner && completed < servers.length) {
+          spinner.text = `Listing servers… ${completed}/${servers.length}`;
+          spinner.start();
+        }
+      }
+      return result;
+    })
+  );
+  const options = listEntryOptions(flags);
+  const entries = results.map((result) => buildJsonListEntry(result, options));
+  maybeSetListExitCode(entries, flags);
+  if (flags.quiet) return;
+  const counts = summarizeStatusCounts(entries);
+  if (flags.format === 'json') {
+    console.log(JSON.stringify({ mode: 'list', counts, servers: entries }, null, 2));
+    return;
+  }
+  spinner?.stop();
+  const parts = [`${counts.ok} healthy`];
+  if (counts.auth) parts.push(`${counts.auth} auth required`);
+  if (counts.offline) parts.push(`${counts.offline} offline`);
+  if (counts.http) parts.push(`${counts.http} http errors`);
+  if (counts.error) parts.push(`${counts.error} errors`);
+  console.log(`✔ Listed ${servers.length} server${servers.length === 1 ? '' : 's'} (${parts.join('; ')}).`);
+}
+
 async function checkListServer(
   runtime: Runtime,
   server: ServerDefinition,
@@ -374,10 +339,10 @@ async function checkListServer(
       }),
       timeoutMs
     );
-    const connectionInfo = await loadConnectionInfo(runtime, server.name);
+    const connectionInfo = await runtime.getConnectionInfo?.(server.name);
     return {
       server,
-      status: 'ok' as const,
+      status: 'ok',
       tools,
       connectionInfo,
       durationMs: Date.now() - startedAt,
@@ -398,7 +363,7 @@ async function checkListServer(
     }
     return {
       server,
-      status: 'error' as const,
+      status: 'error',
       error: failure,
       durationMs: Date.now() - startedAt,
     };
@@ -421,16 +386,14 @@ function statusLabel(status: StatusCategory): string {
   switch (status) {
     case 'auth':
       return 'auth required';
-    case 'offline':
-      return 'offline';
+
     case 'http':
       return 'http error';
-    case 'error':
-      return 'error';
+
     case 'ok':
       return 'healthy';
     default:
-      return 'error';
+      return status;
   }
 }
 
@@ -484,7 +447,10 @@ function resolveServerDefinition(
     if (!(error instanceof Error) || !/Unknown MCP server/i.test(error.message)) {
       throw error;
     }
-    const suggestion = suggestServerName(runtime, name);
+    const suggestion = chooseClosestIdentifier(
+      name,
+      runtime.getDefinitions().map((entry) => entry.name)
+    );
     if (!suggestion) {
       if (!options.quiet) {
         console.error(error.message);
@@ -510,12 +476,6 @@ function resolveServerDefinition(
     }
     return undefined;
   }
-}
-
-function suggestServerName(runtime: Runtime, attempted: string) {
-  const definitions = runtime.getDefinitions();
-  const names = definitions.map((entry) => entry.name);
-  return chooseClosestIdentifier(attempted, names);
 }
 
 function resolveConfiguredToolSelector(
@@ -556,7 +516,6 @@ function printMissingToolText(
 ): void {
   printSingleServerHeader(definition, 0, durationMs, transportSummary, sourcePath);
   console.warn(`  Tool '${tool}' not found on '${definition.name}'.`);
-  process.exitCode = 1;
 }
 
 function printMissingToolJson(
@@ -571,7 +530,7 @@ function printMissingToolJson(
       {
         mode: 'server',
         name: definition.name,
-        status: 'error' as StatusCategory,
+        status: 'error',
         durationMs,
         description: definition.description,
         transport: transportSummary,
@@ -584,17 +543,4 @@ function printMissingToolJson(
       2
     )
   );
-  process.exitCode = 1;
-}
-
-async function loadServerInstructions(runtime: Runtime, serverName: string): Promise<string | undefined> {
-  if (typeof runtime.getInstructions !== 'function') {
-    return undefined;
-  }
-  return runtime.getInstructions(serverName);
-}
-
-async function loadConnectionInfo(runtime: Runtime, serverName: string) {
-  if (typeof runtime.getConnectionInfo !== 'function') return undefined;
-  return runtime.getConnectionInfo(serverName);
 }

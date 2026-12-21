@@ -33,9 +33,18 @@ describe('wrapCommentText', () => {
 });
 
 describe('selectDisplayOptions', () => {
+  it('keeps the first optional parameters in order while reserving room for late required ones', () => {
+    const options = Array.from({ length: 7 }, (_, index) =>
+      baseOption({ property: String(index), required: index === 4 || index === 6 })
+    );
+    const { displayOptions, hiddenOptions } = selectDisplayOptions(options, true);
+    expect(displayOptions.map((option) => option.property)).toEqual(['0', '1', '2', '4', '6']);
+    expect(hiddenOptions.map((option) => option.property)).toEqual(['3', '5']);
+  });
+
   it('always shows at least five parameters even when optional', () => {
     const options = Array.from({ length: 6 }, (_, index) => baseOption({ property: `opt${index}`, required: false }));
-    const { displayOptions, hiddenOptions } = selectDisplayOptions(options, true, 5);
+    const { displayOptions, hiddenOptions } = selectDisplayOptions(options, true);
     expect(displayOptions).toHaveLength(5);
     expect(hiddenOptions).toHaveLength(1);
   });

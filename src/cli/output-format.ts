@@ -53,3 +53,12 @@ export function consumeOutputFormat(args: string[], options: ConsumeOutputOption
   }
   return format;
 }
+
+export function consumeTextOrJson(args: string[]): 'text' | 'json' {
+  return consumeOutputFormat(args, {
+    defaultFormat: 'text',
+    allowed: ['text', 'json'],
+    enableRawShortcut: false,
+    jsonShortcutFlag: '--json',
+  }) as 'text' | 'json';
+}

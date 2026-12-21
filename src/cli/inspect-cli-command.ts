@@ -2,7 +2,7 @@ import { readCliMetadata } from '../cli-metadata.js';
 import { expectValue } from './flag-utils.js';
 import { buildGenerateCliCommand, shellQuote } from './generate/template-data.js';
 import { formatSourceSuffix } from './list-format.js';
-import { consumeOutputFormat } from './output-format.js';
+import { consumeTextOrJson } from './output-format.js';
 import { formatPathForDisplay } from './path-utils.js';
 import { CliUsageError } from './errors.js';
 
@@ -62,13 +62,8 @@ export function printInspectCliHelp(): void {
   );
 }
 
-function parseInspectFlags(args: string[]): InspectFlags {
-  let format = consumeOutputFormat(args, {
-    defaultFormat: 'text',
-    allowed: ['text', 'json'],
-    enableRawShortcut: false,
-    jsonShortcutFlag: '--json',
-  }) as InspectFlags['format'];
+export function parseInspectFlags(args: string[]): InspectFlags {
+  let format = consumeTextOrJson(args);
   let index = 0;
   while (index < args.length) {
     const token = args[index];
@@ -99,7 +94,3 @@ function parseInspectFlags(args: string[]): InspectFlags {
   }
   return { artifactPath, format };
 }
-
-export const __test = {
-  parseInspectFlags,
-};

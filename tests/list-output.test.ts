@@ -91,7 +91,7 @@ describe('list output helpers', () => {
         { name: 'add', description: 'Add numbers', inputSchema: { type: 'object' }, outputSchema: { type: 'number' } },
       ],
     };
-    const entry = buildJsonListEntry(summary, 30, { includeSchemas: true });
+    const entry = buildJsonListEntry(summary, { includeSchemas: true });
     expect(entry.status).toBe('ok');
     expect(entry.tools?.[0]?.name).toBe('add');
     expect(entry.tools?.[0]?.inputSchema).toBeDefined();
@@ -104,7 +104,7 @@ describe('list output helpers', () => {
       durationMs: 1000,
       error: new Error('HTTP error 401'),
     };
-    const entry = buildJsonListEntry(summary, 5, { includeSchemas: false });
+    const entry = buildJsonListEntry(summary, { includeSchemas: false });
     expect(entry.status).toBe('auth');
     expect(entry.authCommand).toBe(buildAuthCommandHint(definition));
   });
@@ -136,10 +136,10 @@ describe('list output helpers', () => {
       tools: [],
     };
 
-    const minimal = buildJsonListEntry(summary, 30, { includeSchemas: false });
+    const minimal = buildJsonListEntry(summary, { includeSchemas: false });
     expect(minimal.sources).toBeUndefined();
 
-    const verbose = buildJsonListEntry(summary, 30, { includeSchemas: false, includeSources: true });
+    const verbose = buildJsonListEntry(summary, { includeSchemas: false, includeSources: true });
     expect(verbose.sources).toEqual(withSources.sources);
     expect(verbose.source).toEqual(withSources.source);
   });
