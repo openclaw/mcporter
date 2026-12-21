@@ -2,6 +2,9 @@
 
 ## [0.18.1] - Unreleased
 
+- Add a Floo example that shares one server definition between the CLI and TypeScript. Thanks @pdonohoe02 (#542).
+- Show how to search the web and fetch a page with a Sofya API key. Thanks @yusufgurdogan (#555).
+- Demonstrate nested calculator inputs using synthetic data and the public Health Vietnam server. Thanks @pluginmd (#567).
 - Preserve empty text and Markdown from tools and resources, including in generated CLIs. Thanks @Oscar-Williams (#549).
 - Keep backslashes in quoted Windows paths and recognize existing absolute executable paths in string commands. Thanks @SanderYaz (#550).
 - Correct the missing-value hint and shell examples so copied arguments do not include unintended quotation marks. Thanks @KrasimirKralev (#552).
