@@ -8,15 +8,19 @@ import type { LoadConfigOptions } from '../src/config.js';
 describe('config add validation and persistence', () => {
   let tempDir: string;
   let loadOptions: LoadConfigOptions;
-  const run = (args: string[]) => handleAddCommand({ loadOptions } as never, args);
+  const run = (args: string[]) => handleAddCommand({ loadOptions, invokeAuth: vi.fn() }, args);
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-add-validation-'));
     loadOptions = { rootDir: tempDir };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(os, 'homedir').mockReturnValue(path.join(tempDir, 'home'));
+    vi.stubEnv('XDG_CONFIG_HOME', undefined);
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
@@ -46,6 +50,9 @@ describe('config add validation and persistence', () => {
     await expect(run(['missing-value', 'node', '--description'])).rejects.toThrow(
       "Flag '--description' requires a value"
     );
+    await expect(run(['empty-value', 'node', '--oauth-client-id', ''])).rejects.toThrow(
+      "Flag '--oauth-client-id' requires a value"
+    );
     await expect(run(['bad-copy', '--copy-from', 'cursor', '--dry-run'])).rejects.toThrow(
       "--copy-from requires the format '<import>:<name>'"
     );
@@ -54,12 +61,20 @@ describe('config add validation and persistence', () => {
   });
 
   it('persists stdio arguments after -- and preserves values beginning with dashes', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-
-    await handleAddCommand({ loadOptions } as never, [
+    await run([
       'worker',
       '--stdio',
       'node',
+      '--arg',
+      '--verbose',
+      '--args',
+      'first',
+      '--env',
+      'E=a=b',
+      '--description',
+      'old',
+      '--description',
+      'new',
       '--token-cache-dir',
       '.cache/tokens',
       '--',
@@ -67,33 +82,119 @@ describe('config add validation and persistence', () => {
       '--port=3000',
     ]);
 
-    const parsed = JSON.parse(await fs.readFile(path.join(tempDir, 'config', 'mcporter.json'), 'utf8')) as {
-      mcpServers: Record<string, { command: string; args: string[]; tokenCacheDir: string }>;
-    };
+    const parsed = JSON.parse(await fs.readFile(path.join(tempDir, 'config', 'mcporter.json'), 'utf8'));
     expect(parsed.mcpServers.worker).toEqual({
       command: 'node',
-      args: ['server.js', '--port=3000'],
+      args: ['--verbose', 'first', 'server.js', '--port=3000'],
+      env: { E: 'a=b' },
+      description: 'new',
       tokenCacheDir: '.cache/tokens',
     });
   });
 
-  it('resolves explicit, project, and configured write targets with their documented precedence', () => {
-    const explicit = resolveWriteTarget(
-      { args: [], env: {}, headers: {}, persistPath: path.join(tempDir, 'explicit.json'), scope: 'home' },
-      { configPath: path.join(tempDir, 'configured.json') },
-      tempDir
+  it('prioritizes persist, scope, configured path and then the project default', () => {
+    const project = path.join(tempDir, 'config', 'mcporter.json');
+    const persistPath = path.join(tempDir, 'explicit.json');
+    const configPath = path.join(tempDir, 'configured.json');
+    const configured = { ...loadOptions, configPath };
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(tempDir, '.config'));
+    expect(resolveWriteTarget({ persistPath, scope: 'home' }, configured)).toBe(persistPath);
+    expect(resolveWriteTarget({ scope: 'home' }, configured)).toBe(
+      path.join(tempDir, '.config', 'mcporter', 'mcporter.json')
     );
-    expect(explicit).toBe(path.join(tempDir, 'explicit.json'));
+    expect(resolveWriteTarget({ scope: 'project' }, configured)).toBe(project);
+    expect(resolveWriteTarget({}, configured)).toBe(configPath);
+    expect(resolveWriteTarget({}, loadOptions)).toBe(project);
+  });
 
-    expect(resolveWriteTarget({ args: [], env: {}, headers: {}, scope: 'project' }, {}, tempDir)).toBe(
-      path.join(tempDir, 'config', 'mcporter.json')
-    );
-    expect(
-      resolveWriteTarget(
-        { args: [], env: {}, headers: {} },
-        { configPath: path.join(tempDir, 'configured.json') },
-        tempDir
-      )
-    ).toBe(path.join(tempDir, 'configured.json'));
+  it('prints the complete SSE definition without writing a file', async () => {
+    await run([
+      'example',
+      'https://api.example.com/mcp',
+      '--env',
+      'FOO=bar',
+      '--header',
+      'X-Test=1',
+      '--description',
+      'desc',
+      '--auth',
+      'oauth',
+      '--client-name',
+      'mcporter',
+      '--oauth-client-id',
+      'client-123',
+      '--oauth-client-secret-env',
+      'HUBSPOT_CLIENT_SECRET',
+      '--oauth-token-endpoint-auth-method',
+      'client_secret_post',
+      '--oauth-redirect-url',
+      'https://example.com/callback',
+      '--transport',
+      'sse',
+      '--oauth-callback-listen',
+      'localhost:3000',
+      '--dry-run',
+    ]);
+    expect(vi.mocked(console.log).mock.calls).toEqual([
+      [
+        JSON.stringify(
+          {
+            example: {
+              baseUrl: 'https://api.example.com/mcp',
+              description: 'desc',
+              env: { FOO: 'bar' },
+              headers: { 'X-Test': '1' },
+              clientName: 'mcporter',
+              oauthClientId: 'client-123',
+              oauthClientSecretEnv: 'HUBSPOT_CLIENT_SECRET',
+              oauthTokenEndpointAuthMethod: 'client_secret_post',
+              oauthRedirectUrl: 'https://example.com/callback',
+              oauthCallbackListen: 'localhost:3000',
+              auth: 'oauth',
+            },
+          },
+          null,
+          2
+        ),
+      ],
+      ['(dry-run) No changes were written.'],
+    ]);
+    await expect(fs.access(path.join(tempDir, 'config', 'mcporter.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('accepts repeated --args with a command and values beginning with dashes', async () => {
+    await run(['worker', '--command', 'node', '--args', 'server.js', '--args', '--port=3000', '--dry-run']);
+    expect(JSON.parse(vi.mocked(console.log).mock.calls[0]?.[0])).toEqual({
+      worker: { command: 'node', args: ['server.js', '--port=3000'] },
+    });
+  });
+
+  it.each([
+    ['project', 'config'],
+    ['home', 'home/.mcporter'],
+    ['xdg', 'xdg/mcporter'],
+    ['persist', 'custom'],
+  ])('writes to the selected %s directory', async (scope, directory) => {
+    const target = path.join(tempDir, directory, 'mcporter.json');
+    if (scope === 'xdg') vi.stubEnv('XDG_CONFIG_HOME', path.join(tempDir, 'xdg'));
+    const flags = scope === 'persist' ? ['--persist', target] : ['--scope', scope === 'xdg' ? 'home' : scope];
+    loadOptions = { ...loadOptions, configPath: path.join(tempDir, 'other.json') };
+    await run(['demo', 'https://example.com/mcp', ...flags]);
+    expect(JSON.parse(await fs.readFile(target, 'utf8')).mcpServers.demo).toEqual({
+      baseUrl: 'https://example.com/mcp',
+    });
+  });
+
+  it.each([true, false])('leaves omitted imports unset (existing config: %s)', async (existing) => {
+    const configPath = path.join(tempDir, 'config', 'mcporter.json');
+    loadOptions = { ...loadOptions, configPath };
+    if (existing) {
+      await fs.mkdir(path.dirname(configPath));
+      await fs.writeFile(configPath, JSON.stringify({ mcpServers: {} }));
+    }
+    await run(['local', 'https://local.example/mcp']);
+    const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    expect(config).not.toHaveProperty('imports');
+    expect(config.mcpServers.local.baseUrl).toBe('https://local.example/mcp');
   });
 });

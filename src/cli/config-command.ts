@@ -1,8 +1,8 @@
-import { handleAddCommand, resolveWriteTarget } from './config/add.js';
+import { handleAddCommand } from './config/add.js';
 import { handleLoginCommand, handleLogoutCommand } from './config/auth.js';
 import { handleDoctorCommand } from './config/doctor.js';
 import { handleGetCommand } from './config/get.js';
-import { type ConfigSubcommand, consumeInlineHelpTokens, isHelpToken, printConfigHelp } from './config/help.js';
+import { consumeInlineHelpTokens, isHelpToken, printConfigHelp } from './config/help.js';
 import { handleImportCommand } from './config/import.js';
 import { handleListCommand } from './config/list.js';
 import { handleRemoveCommand } from './config/remove.js';
@@ -10,25 +10,15 @@ import type { ConfigCliOptions } from './config/types.js';
 import { CliUsageError } from './errors.js';
 
 export async function handleConfigCli(options: ConfigCliOptions, args: string[]): Promise<void> {
-  const initialToken = args[0];
-  if (args.length === 0 || (initialToken && isHelpToken(initialToken))) {
-    printConfigHelp();
-    return;
-  }
-
   const subcommand = args.shift();
-  if (!subcommand) {
+  if (!subcommand || isHelpToken(subcommand)) {
     printConfigHelp();
     return;
   }
 
   if (subcommand === 'help') {
     const target = args[0];
-    if (!target || isHelpToken(target)) {
-      printConfigHelp();
-    } else {
-      printConfigHelp(target);
-    }
+    printConfigHelp(target && !isHelpToken(target) ? target : undefined);
     return;
   }
 
@@ -37,36 +27,24 @@ export async function handleConfigCli(options: ConfigCliOptions, args: string[])
     return;
   }
 
-  switch (subcommand as ConfigSubcommand) {
+  switch (subcommand) {
     case 'list':
-      await handleListCommand(options, args);
-      return;
+      return handleListCommand(options, args);
     case 'get':
-      await handleGetCommand(options, args);
-      return;
+      return handleGetCommand(options, args);
     case 'add':
-      await handleAddCommand(options, args);
-      return;
+      return handleAddCommand(options, args);
     case 'remove':
-      await handleRemoveCommand(options, args);
-      return;
+      return handleRemoveCommand(options, args);
     case 'import':
-      await handleImportCommand(options, args);
-      return;
+      return handleImportCommand(options, args);
     case 'login':
-      await handleLoginCommand(options, args);
-      return;
+      return handleLoginCommand(options, args);
     case 'logout':
-      await handleLogoutCommand(options, args);
-      return;
+      return handleLogoutCommand(options, args);
     case 'doctor':
-      await handleDoctorCommand(options, args);
-      return;
+      return handleDoctorCommand(options, args);
     default:
       throw new CliUsageError(`Unknown config subcommand '${subcommand}'. Run 'mcporter config --help'.`);
   }
 }
-
-export const __configCommandInternals = {
-  resolveWriteTarget,
-};
