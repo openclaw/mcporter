@@ -2,6 +2,8 @@
 
 ## [0.19.1] - Unreleased
 
+- Name the config file in one line when an explicit `--config` / `MCPORTER_CONFIG` file is not valid JSON, or when any loaded config does not match the schema, instead of printing a raw parser or schema error with a stack trace. Thanks @KrasimirKralev.
+
 ## [0.19.0] - 2026-12-21
 
 **Highlights:** Generic keep-alive servers now stop after four idle hours by default and lose their session state. Set `idleTimeoutMs: 0` under `lifecycle` to opt out. Existing Chrome relay sessions are exempt and now resist authentication downgrades across upgrades.

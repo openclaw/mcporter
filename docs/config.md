@@ -34,7 +34,7 @@ JSON and JSONC config files, including editor imports, accept a leading UTF-8 BO
 An explicit path selects a single MCPorter config layer. That layer can still import editor servers. Set `"imports": []` in the selected file to limit discovery to its own entries.
 
 1. `--config <file>` or the programmatic `configPath` takes precedence. Quoted home-relative paths such as `--config '~/.mcporter/mcporter.json'` expand consistently for reads and writes.
-2. Otherwise, `MCPORTER_CONFIG` can select a file. With either explicit setting, a read failure names the path and the reason. `mcporter config add` can still create a missing file.
+2. Otherwise, `MCPORTER_CONFIG` can select a file. With either explicit setting, a read failure, invalid JSON or an entry that does not match the config schema names the path and the reason in one line. A discovered layer with invalid JSON is skipped with a warning; one that does not match the schema stops with the same one-line error. `mcporter config add` can still create a missing file.
 3. Otherwise, mcporter loads both of these layers (when present):
    - `$XDG_CONFIG_HOME/mcporter/mcporter.json[c]` when `XDG_CONFIG_HOME` is set, falling back to `~/.mcporter/mcporter.json[c]` when no XDG mcporter config exists
    - `<root>/config/mcporter.json`

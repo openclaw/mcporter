@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { ZodError } from 'zod';
 import { CliUsageError } from '../cli/errors.js';
 import { type LoadConfigOptions, type RawConfig, RawConfigSchema } from '../config-schema.js';
 import { parseJsonBuffer } from './imports/shared.js';
@@ -55,8 +56,20 @@ export async function readConfigFile(configPath: string, explicit: boolean): Pro
       warnConfigFallback(configPath, error);
       return { mcpServers: {} };
     }
+    if (error instanceof SyntaxError) {
+      throw configContentError(`Config file ${configPath} is not valid JSON: ${error.message}.`, configPath, error);
+    }
+    if (error instanceof ZodError) {
+      const problems = error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`);
+      const message = `Config file ${configPath} is not a valid mcporter config: ${problems.join('; ')}.`;
+      throw configContentError(message, configPath, error);
+    }
     throw error;
   }
+}
+
+function configContentError(message: string, configPath: string, cause: Error): CliUsageError {
+  return Object.assign(new CliUsageError(message), { cause, path: configPath });
 }
 
 function isMissingConfigError(error: unknown): boolean {
