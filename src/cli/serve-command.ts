@@ -1,3 +1,4 @@
+import { expectValue, readOption } from './flag-utils.js';
 import { DaemonClient } from '../daemon/client.js';
 import { createKeepAliveRuntime } from '../daemon/runtime-wrapper.js';
 import { isKeepAliveServer } from '../lifecycle.js';
@@ -117,59 +118,21 @@ export function parseServeArgs(args: string[]): ParsedServeArgs {
   let explicitHttp = false;
 
   for (let index = 0; index < args.length; index += 1) {
-    const token = args[index];
-    if (!token) {
-      continue;
-    }
+    const { flag: token, value, width } = readOption(args, index);
     if (token === '--stdio') {
       explicitStdio = true;
       mode = 'stdio';
       continue;
     }
-    if (token === '--http') {
-      explicitHttp = true;
-      mode = 'http';
-      const value = args[index + 1];
-      if (!value) {
-        throw new CliUsageError("Flag '--http' requires a port.");
-      }
-      port = parsePort(value);
-      index += 1;
-      continue;
-    }
-    if (token.startsWith('--http=')) {
-      explicitHttp = true;
-      mode = 'http';
-      port = parsePort(token.slice('--http='.length));
-      continue;
-    }
-    if (token === '--servers') {
-      const value = args[index + 1];
-      if (!value) {
-        throw new CliUsageError("Flag '--servers' requires a comma-separated list.");
-      }
-      servers = parseServerList(value);
-      index += 1;
-      continue;
-    }
-    if (token.startsWith('--servers=')) {
-      servers = parseServerList(token.slice('--servers='.length));
-      continue;
-    }
-    if (token === '--host') {
-      const value = args[index + 1];
-      if (!value) {
-        throw new CliUsageError("Flag '--host' requires a value.");
-      }
-      host = value;
-      index += 1;
-      continue;
-    }
-    if (token.startsWith('--host=')) {
-      host = token.slice('--host='.length);
-      if (!host) {
-        throw new CliUsageError("Flag '--host' requires a value.");
-      }
+    if (token === '--http' || token === '--host' || token === '--servers') {
+      const input = expectValue(token, value, width);
+      if (token === '--http') {
+        explicitHttp = true;
+        mode = 'http';
+        port = parsePort(input);
+      } else if (token === '--servers') servers = parseServerList(input);
+      else host = input;
+      index += width - 1;
       continue;
     }
     throw new CliUsageError(`Unknown serve flag '${token}'.`);
@@ -186,9 +149,6 @@ export function parseServeArgs(args: string[]): ParsedServeArgs {
 }
 
 function parsePort(value: string): number {
-  if (value.trim().length === 0) {
-    throw new CliUsageError("Flag '--http' requires a port.");
-  }
   const port = Number(value);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     throw new CliUsageError(`Invalid HTTP port '${value}'.`);

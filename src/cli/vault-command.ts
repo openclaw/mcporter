@@ -1,3 +1,4 @@
+import { beforeSeparator, extractFlags, takeTarget } from './flag-utils.js';
 import fs from 'node:fs/promises';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/client';
 import type { Runtime } from '../runtime.js';
@@ -38,11 +39,11 @@ async function handleVaultSet(
   args: string[],
   options: VaultCommandOptions
 ): Promise<void> {
-  const server = args.shift();
+  const source = consumeVaultPayloadSource(args);
+  const server = takeTarget(args);
   if (!server) {
     throw new CliUsageError('Usage: mcporter vault set <server> (--tokens-file <path> | --stdin)');
   }
-  const source = consumeVaultPayloadSource(args);
   if (args.length > 0) {
     throw new CliUsageError(`Unknown vault set argument '${args[0]}'.`);
   }
@@ -56,7 +57,7 @@ async function handleVaultSet(
 }
 
 async function handleVaultClear(runtime: Pick<Runtime, 'getDefinition'>, args: string[]): Promise<void> {
-  const server = args.shift();
+  const server = takeTarget(args);
   if (!server) {
     throw new CliUsageError('Usage: mcporter vault clear <server>');
   }
@@ -69,17 +70,12 @@ async function handleVaultClear(runtime: Pick<Runtime, 'getDefinition'>, args: s
 }
 
 function consumeVaultPayloadSource(args: string[]): VaultPayloadSource {
-  const fileIndex = args.indexOf('--tokens-file');
-  const stdinIndex = args.indexOf('--stdin');
-  if (fileIndex !== -1 && stdinIndex !== -1) {
+  const filePath = extractFlags(args, ['--tokens-file'])['--tokens-file'];
+  const stdinIndex = beforeSeparator(args).indexOf('--stdin');
+  if (filePath !== undefined && stdinIndex !== -1) {
     throw new CliUsageError("Use either '--tokens-file' or '--stdin', not both.");
   }
-  if (fileIndex !== -1) {
-    const filePath = args[fileIndex + 1];
-    if (!filePath) {
-      throw new CliUsageError("Flag '--tokens-file' requires a path.");
-    }
-    args.splice(fileIndex, 2);
+  if (filePath !== undefined) {
     return { kind: 'file', path: filePath };
   }
   if (stdinIndex !== -1) {
@@ -213,9 +209,15 @@ function validateOAuthClientInfo(clientInfo: Record<string, unknown>): void {
   }
 }
 
-export function printVaultHelp(): void {
+export function printVaultHelp(subcommand?: string): void {
+  const usage =
+    subcommand === 'set'
+      ? 'set <server> (--tokens-file <path> | --stdin)'
+      : subcommand === 'clear'
+        ? 'clear <server>'
+        : '<set|clear> ...';
   const lines = [
-    'Usage: mcporter vault <set|clear> ...',
+    `Usage: mcporter vault ${usage}`,
     '',
     'Commands:',
     '  vault set <server> --tokens-file <path>   Seed OAuth tokens from JSON.',

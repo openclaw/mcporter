@@ -11,6 +11,7 @@ import { formatExampleBlock } from './list-signature.js';
 import type { ListSummaryResult, StatusCategory } from './list-format.js';
 import { classifyListError, formatSourceSuffix, renderServerListRow } from './list-format.js';
 import { CliUsageError } from './errors.js';
+import { takeTarget } from './flag-utils.js';
 import { extractListFlags } from './list-flags.js';
 import type { ToolMetadata } from './generate/tools.js';
 import {
@@ -27,7 +28,7 @@ import { formatTransportSummary } from './transport-utils.js';
 
 export async function handleList(runtime: Runtime, args: string[]): Promise<void> {
   const flags = extractListFlags(args);
-  let target = args.shift();
+  let target = takeTarget(args);
   const unknownOption =
     target?.startsWith('-') &&
     !runtime.getDefinitions().some(({ name }) => name === target) &&

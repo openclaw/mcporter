@@ -1,10 +1,11 @@
 import { resolveConfigPath } from '../../config.js';
+import { takeTarget } from '../flag-utils.js';
 import { CliUsageError } from '../errors.js';
 import { findServerNameWithFuzzyMatch, updateServers } from './shared.js';
 import type { ConfigCliOptions } from './types.js';
 
 export async function handleRemoveCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
-  const name = args.shift();
+  const name = takeTarget(args);
   if (!name) {
     throw new CliUsageError('Usage: mcporter config remove <name>');
   }

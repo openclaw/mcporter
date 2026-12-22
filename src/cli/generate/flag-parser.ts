@@ -1,3 +1,4 @@
+import { expectValue, readOption } from '../flag-utils.js';
 import { parsePositiveInteger } from '../timeouts.js';
 import { CliUsageError } from '../errors.js';
 
@@ -15,31 +16,23 @@ export function extractGeneratorFlags(args: string[], options: ExtractOptions = 
   const result: GeneratorCommonFlags = {};
   let index = 0;
   while (index < args.length) {
-    const token = args[index];
-    if (!token) {
-      index += 1;
-      continue;
-    }
+    const { flag: token, value, width } = readOption(args, index);
+    if (token === '--') break;
     if (token === '--runtime') {
-      const value = args[index + 1];
       if (value !== 'node' && value !== 'bun') {
         throw new CliUsageError("--runtime must be 'node' or 'bun'.");
       }
       result.runtime = value;
-      args.splice(index, 2);
+      args.splice(index, width);
       continue;
     }
     if (token === '--timeout') {
-      const raw = args[index + 1];
-      if (!raw) {
-        throw new CliUsageError("Flag '--timeout' requires a value.");
-      }
-      const parsed = parsePositiveInteger(raw);
+      const parsed = parsePositiveInteger(expectValue(token, value, width));
       if (parsed === undefined) {
         throw new CliUsageError('--timeout must be a positive integer.');
       }
       result.timeout = parsed;
-      args.splice(index, 2);
+      args.splice(index, width);
       continue;
     }
     if (options.allowIncludeOptional && (token === '--include-optional' || token === '--all-parameters')) {

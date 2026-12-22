@@ -1,5 +1,6 @@
 import { loadServerDefinitions } from '../../config.js';
 import { clearOAuthCaches } from '../../oauth-persistence.js';
+import { takeTarget } from '../flag-utils.js';
 import { CliUsageError } from '../errors.js';
 import { resolveServerDefinition } from './shared.js';
 import type { ConfigCliOptions } from './types.js';
@@ -12,7 +13,7 @@ export async function handleLoginCommand(options: ConfigCliOptions, args: string
 }
 
 export async function handleLogoutCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
-  const name = args.shift();
+  const name = takeTarget(args);
   if (!name) {
     throw new CliUsageError('Usage: mcporter config logout <name>');
   }

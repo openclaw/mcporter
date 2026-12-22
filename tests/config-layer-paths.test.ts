@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { listConfigLayerPaths, pathExistsAsync } from '../src/config/path-discovery.js';
+import { listConfigLayerPaths, pathExistsAsync, resolveConfigPath } from '../src/config/path-discovery.js';
 
 describe('config layer path discovery', () => {
   const originalEnv = { ...process.env };
@@ -30,6 +30,14 @@ describe('config layer path discovery', () => {
     await expect(listConfigLayerPaths({}, path.join(tempDir, 'project'))).resolves.toEqual([homePath, projectPath]);
     await expect(pathExistsAsync(homePath)).resolves.toBe(true);
     await expect(pathExistsAsync(path.join(tempDir, 'missing.json'))).resolves.toBe(false);
+  });
+
+  it.each(['', '  '])('never falls back from an explicit blank file %j', async (configPath) => {
+    expect(() => resolveConfigPath(configPath, tempDir)).toThrow('--config');
+    await expect(listConfigLayerPaths({ configPath }, tempDir)).rejects.toThrow('--config');
+    process.env.MCPORTER_CONFIG = configPath;
+    expect(() => resolveConfigPath(undefined, tempDir)).toThrow('MCPORTER_CONFIG');
+    await expect(listConfigLayerPaths({}, tempDir)).rejects.toThrow('MCPORTER_CONFIG');
   });
 
   it('uses a trimmed explicit environment path without merging defaults', async () => {

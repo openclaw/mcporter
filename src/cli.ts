@@ -1,10 +1,12 @@
 #!/usr/bin/env node
+import { helpTarget, parseCliArguments } from './cli/arguments.js';
 import { buildGlobalContext } from './cli/cli-factory.js';
 import { inferCommandRouting } from './cli/command-inference.js';
 import { CliUsageError } from './cli/errors.js';
-import { consumeHelpTokens, isHelpToken, isVersionToken, printHelp, printVersion } from './cli/help-output.js';
+import { isVersionToken, printHelp, printVersion } from './cli/help-output.js';
 import { logError, logWarn } from './cli/logger-context.js';
 import { DEBUG_HANG, dumpActiveHandles, terminateChildProcesses } from './cli/runtime-debug.js';
+import { beforeSeparator } from './cli/flag-utils.js';
 import { resolveConfigPath } from './config/path-discovery.js';
 import { configureAutoSelectFamilyAttemptTimeout } from './network-family-autoselection.js';
 import type { Runtime, RuntimeOptions } from './runtime.js';
@@ -111,33 +113,59 @@ export async function handleResource(
   return imported(...args);
 }
 
+async function printCommandHelp([command, subcommand]: string[]): Promise<void> {
+  switch (command) {
+    case 'config':
+      return (await import('./cli/config/help.js')).printConfigHelp(subcommand);
+    case 'daemon':
+      return (await import('./cli/daemon-command.js')).printDaemonHelp(subcommand);
+    case 'vault':
+      return (await import('./cli/vault-command.js')).printVaultHelp(subcommand);
+    case 'serve':
+      return (await import('./cli/serve-command.js')).printServeHelp();
+    case 'list':
+      return (await import('./cli/list-command.js')).printListHelp();
+    case 'call':
+      return (await import('./cli/call-command.js')).printCallHelp();
+    case 'auth':
+      return (await import('./cli/auth-command.js')).printAuthHelp();
+    case 'resource':
+      return (await import('./cli/resource-command.js')).printResourceHelp();
+    case 'record':
+    case 'replay':
+      return (await import('./cli/record-replay-command.js')).printRecordReplayHelp(command);
+    case 'generate-cli':
+      return (await import('./cli/generate-cli-runner.js')).printGenerateCliHelp();
+    case 'inspect-cli':
+      return (await import('./cli/inspect-cli-command.js')).printInspectCliHelp();
+    case 'emit-ts':
+      return (await import('./cli/emit-ts-command.js')).printEmitTsHelp();
+    default:
+      return printHelp();
+  }
+}
+
 export async function runCli(argv: string[]): Promise<void> {
-  const args = [...argv];
+  const help = helpTarget(argv);
+  if (help) {
+    await printCommandHelp(help);
+    process.exitCode = 0;
+    return;
+  }
+  const { args, globalFlags } = parseCliArguments(argv);
   if (args.length === 0) {
     printHelp();
     process.exit(1);
     return;
   }
 
-  const context = buildGlobalContext(args);
+  const context = buildGlobalContext(globalFlags);
   if ('exit' in context) {
     process.exit(context.code);
     return;
   }
-  const { globalFlags, runtimeOptions } = context;
-  const command = args.shift();
-
-  if (!command) {
-    printHelp();
-    process.exit(1);
-    return;
-  }
-
-  if (isHelpToken(command)) {
-    printHelp();
-    process.exitCode = 0;
-    return;
-  }
+  const { runtimeOptions } = context;
+  const command = args.shift()!;
 
   if (isVersionToken(command)) {
     await printVersion();
@@ -146,47 +174,32 @@ export async function runCli(argv: string[]): Promise<void> {
 
   // Early-exit command handlers that don't require runtime inference.
   if (command === 'generate-cli') {
-    if (consumeHelpTokens(args)) {
-      const { printGenerateCliHelp } = await import('./cli/generate-cli-runner.js');
-      printGenerateCliHelp();
-      process.exitCode = 0;
-      return;
-    }
     const { handleGenerateCli: importedHandleGenerateCli } = await import('./cli/generate-cli-runner.js');
     await importedHandleGenerateCli(args, globalFlags);
     return;
   }
   if (command === 'inspect-cli') {
-    if (consumeHelpTokens(args)) {
-      const { printInspectCliHelp } = await import('./cli/inspect-cli-command.js');
-      printInspectCliHelp();
-      process.exitCode = 0;
-      return;
-    }
     const { handleInspectCli: importedHandleInspectCli } = await import('./cli/inspect-cli-command.js');
     await importedHandleInspectCli(args);
     return;
   }
-  const rootOverride = globalFlags['--root'];
-  const configPath = runtimeOptions.configPath ?? globalFlags['--config'];
+  const rootOverride = runtimeOptions.rootDir;
   const configResolution = resolveConfigPath(globalFlags['--config'], rootOverride ?? process.cwd());
-  const configPathResolved = configPath ?? configResolution.path;
-  // Only pass configPath to runtime options if it was explicitly provided (via --config flag or env var).
-  // If not explicit, let loadConfigLayers handle the default resolution to avoid ENOENT on missing config.
+  const configPath = configResolution.explicit ? configResolution.path : undefined;
   const interactiveElicitation =
     process.stdin.isTTY && process.stderr.isTTY && !isReplayModeActive()
       ? createInteractiveElicitationResponder()
       : undefined;
   const runtimeOptionsWithPath: RuntimeOptions = {
     ...runtimeOptions,
-    configPath: configResolution.explicit ? configPathResolved : runtimeOptions.configPath,
+    configPath,
     ...(interactiveElicitation ? { elicitationHandler: interactiveElicitation.handler } : {}),
   };
 
   if (command === 'daemon') {
     const { handleDaemonCli } = await import('./cli/daemon-command.js');
     await handleDaemonCli(args, {
-      configPath: configPathResolved,
+      configPath: configResolution.path,
       configExplicit: configResolution.explicit,
       rootDir: rootOverride,
     });
@@ -194,14 +207,9 @@ export async function runCli(argv: string[]): Promise<void> {
   }
 
   if (command === 'serve') {
-    const { handleServeCli, printServeHelp } = await import('./cli/serve-command.js');
-    if (consumeHelpTokens(args)) {
-      printServeHelp();
-      process.exitCode = 0;
-      return;
-    }
+    const { handleServeCli } = await import('./cli/serve-command.js');
     await handleServeCli(args, {
-      configPath: configPathResolved,
+      configPath: configResolution.path,
       configExplicit: configResolution.explicit,
       rootDir: rootOverride,
     });
@@ -209,12 +217,7 @@ export async function runCli(argv: string[]): Promise<void> {
   }
 
   if (command === 'record' || command === 'replay') {
-    const { handleRecordReplayCli, printRecordReplayHelp } = await import('./cli/record-replay-command.js');
-    if (consumeHelpTokens(wrapperArgsBeforeSeparator(args))) {
-      printRecordReplayHelp(command);
-      process.exitCode = 0;
-      return;
-    }
+    const { handleRecordReplayCli } = await import('./cli/record-replay-command.js');
     await handleRecordReplayCli(command, args);
     return;
   }
@@ -232,12 +235,6 @@ export async function runCli(argv: string[]): Promise<void> {
   }
 
   if (command === 'emit-ts') {
-    if (consumeHelpTokens(args)) {
-      const { printEmitTsHelp } = await import('./cli/emit-ts-command.js');
-      printEmitTsHelp();
-      process.exitCode = 0;
-      return;
-    }
     const [{ createRuntime }, { handleEmitTs }] = await Promise.all([
       import('./runtime.js'),
       import('./cli/emit-ts-command.js'),
@@ -292,60 +289,30 @@ export async function runCli(argv: string[]): Promise<void> {
     const resolvedArgs = inference.args;
 
     if (resolvedCommand === 'list') {
-      if (consumeHelpTokens(resolvedArgs)) {
-        const { printListHelp } = await import('./cli/list-command.js');
-        printListHelp();
-        process.exitCode = 0;
-        return;
-      }
       const { handleList: importedHandleList } = await import('./cli/list-command.js');
       await importedHandleList(runtime, resolvedArgs);
       return;
     }
 
     if (resolvedCommand === 'call') {
-      if (consumeHelpTokens(resolvedArgs)) {
-        const { printCallHelp } = await import('./cli/call-command.js');
-        printCallHelp();
-        process.exitCode = 0;
-        return;
-      }
       const { handleCall: runHandleCall } = await import('./cli/call-command.js');
       await runHandleCall(runtime, resolvedArgs);
       return;
     }
 
     if (resolvedCommand === 'auth') {
-      if (consumeHelpTokens(resolvedArgs)) {
-        const { printAuthHelp: importedPrintAuthHelp } = await import('./cli/auth-command.js');
-        importedPrintAuthHelp();
-        process.exitCode = 0;
-        return;
-      }
       const { handleAuth: importedHandleAuth } = await import('./cli/auth-command.js');
       await importedHandleAuth(runtime, resolvedArgs, { oauthTimeoutMs: runtimeOptionsWithPath.oauthTimeoutMs });
       return;
     }
 
     if (resolvedCommand === 'vault') {
-      if (consumeHelpTokens(resolvedArgs)) {
-        const { printVaultHelp } = await import('./cli/vault-command.js');
-        printVaultHelp();
-        process.exitCode = 0;
-        return;
-      }
       const { handleVault } = await import('./cli/vault-command.js');
       await handleVault(runtime, resolvedArgs);
       return;
     }
 
     if (resolvedCommand === 'resource' || resolvedCommand === 'resources') {
-      if (consumeHelpTokens(resolvedArgs)) {
-        const { printResourceHelp } = await import('./cli/resource-command.js');
-        printResourceHelp();
-        process.exitCode = 0;
-        return;
-      }
       const { handleResource: importedHandleResource } = await import('./cli/resource-command.js');
       await importedHandleResource(runtime, resolvedArgs);
       return;
@@ -416,17 +383,12 @@ function isReplayModeActive(): boolean {
   return Boolean(!process.env.MCPORTER_RECORD && process.env.MCPORTER_REPLAY);
 }
 
-function wrapperArgsBeforeSeparator(args: readonly string[]): string[] {
-  const separatorIndex = args.indexOf('--');
-  return separatorIndex === -1 ? [...args] : args.slice(0, separatorIndex);
-}
-
 export const __cliInternals = {
   flushStdioThenForceExit,
   flushWriteStreamForExit,
   handleStdioError,
   installStdioErrorHandlers,
-  wrapperArgsBeforeSeparator,
+  wrapperArgsBeforeSeparator: beforeSeparator,
 };
 
 // main parses CLI flags and dispatches to list/call commands.
@@ -570,9 +532,7 @@ function resolveExplicitCallServer(args: readonly string[]): string | undefined 
     if (!token) {
       continue;
     }
-    if (isHelpToken(token)) {
-      return undefined;
-    }
+    if (token === '--') break;
     if (token === '--server') {
       serverFlag = args[index + 1];
       index += 1;

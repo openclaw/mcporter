@@ -80,7 +80,7 @@ const CONFIG_HELP_ENTRIES = {
     ],
     examples: [
       'pnpm mcporter config add linear https://mcp.linear.app/mcp',
-      'pnpm mcporter config add cursor --command "npx -y cursor" --arg --stdio',
+      'pnpm mcporter config add cursor --command "npx -y cursor" --arg=--stdio',
     ],
   },
   remove: {
@@ -158,7 +158,7 @@ export function printConfigHelp(subcommand?: string): void {
     return;
   }
   const resolved = subcommand.toLowerCase();
-  if (!(resolved in CONFIG_HELP_ENTRIES)) {
+  if (!Object.hasOwn(CONFIG_HELP_ENTRIES, resolved)) {
     console.log(`Unknown config subcommand '${subcommand}'. Available commands: ${CONFIG_HELP_ORDER.join(', ')}.`);
     return;
   }

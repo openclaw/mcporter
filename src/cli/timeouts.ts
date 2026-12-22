@@ -1,3 +1,4 @@
+import { expectValue, readOption } from './flag-utils.js';
 import type { ServerDefinition } from '../config.js';
 import { resolveChromeDevtoolsAutoConnectCommand } from '../chrome-devtools-command.js';
 import { raceWithTimeout, resolveCommandArgument, resolveCommandArguments } from '../runtime/utils.js';
@@ -59,16 +60,12 @@ export function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<
   return raceWithTimeout(promise, timeoutMs);
 }
 
-export function consumeTimeoutFlag(args: string[], index: number, options?: { missingValueMessage?: string }): number {
-  const missingValueMessage = options?.missingValueMessage ?? `Flag '--timeout' requires a value.`;
-  const value = args[index + 1];
-  if (!value) {
-    throw new CliUsageError(missingValueMessage);
-  }
-  const parsed = parsePositiveInteger(value);
+export function consumeTimeoutFlag(args: string[], index: number): number {
+  const { flag, value, width } = readOption(args, index);
+  const parsed = parsePositiveInteger(expectValue(flag, value, width));
   if (parsed === undefined) {
     throw new CliUsageError(`--timeout must be a positive integer (milliseconds).`);
   }
-  args.splice(index, 2);
+  args.splice(index, width);
   return parsed;
 }

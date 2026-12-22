@@ -1,3 +1,4 @@
+import { expectValue } from './flag-utils.js';
 import {
   parseJsonWithPrecision,
   parseNumberWithPrecision,
@@ -46,11 +47,7 @@ export function parseKeyValueToken(token: string, nextToken: string | undefined)
       // In a single `key: value` token the whitespace after the colon separates; it is not part of the value.
       return { key, rawValue: remainder.replace(/^\s+(?=\S)/, ''), consumed: 1 };
     }
-    if (nextToken !== undefined) {
-      return { key, rawValue: nextToken, consumed: 2 };
-    }
-    warnMissingNamedArgumentValue(key);
-    return { key, rawValue: '', consumed: 1 };
+    return { key, rawValue: expectValue(key, nextToken), consumed: 2 };
   }
 
   return undefined;
@@ -98,17 +95,4 @@ export function coerceValue(value: string, coercionMode: CoercionMode = 'default
 export function shouldPromoteSelectorToCommand(selector: string): boolean {
   const trimmed = selector.trim();
   return /\s/.test(trimmed) || /^(?:\.{1,2}\/|~\/|\/|[A-Za-z]:\\|\\\\)/.test(trimmed);
-}
-
-function warnMissingNamedArgumentValue(key: string): void {
-  const hint =
-    key === 'command' ? `Example: mcporter call iterm-mcp.write_to_terminal --args '{"command":"echo hi"}'` : undefined;
-  const lines = [
-    `[mcporter] Argument '${key}' was provided without a value.`,
-    `Wrap the entire key/value pair in quotes (e.g., 'command: echo hi') or use --args with JSON.`,
-  ];
-  if (hint) {
-    lines.push(hint);
-  }
-  console.warn(lines.join(' '));
 }

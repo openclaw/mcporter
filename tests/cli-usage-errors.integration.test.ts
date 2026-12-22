@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,30 +22,75 @@ describe('mcporter usage errors', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
+  it('looks up and removes a literal dash-leading name only after the separator', async () => {
+    const config = path.join(tempDir, 'literal.json');
+    const original = JSON.stringify({ imports: [], mcpServers: { '--help': { command: 'fixture' } } });
+    await fs.writeFile(config, original);
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [CLI_ENTRY, '--config=' + config, 'config', ...args], {
+        cwd: tempDir,
+        encoding: 'utf8',
+        env: { HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+      });
+    expect(run('remove', '--help').status).toBe(0);
+    expect(await fs.readFile(config, 'utf8')).toBe(original);
+    expect(JSON.parse(run('get', '--json', '--', '--help').stdout).name).toBe('--help');
+    expect(run('remove', '--', '--help').status).toBe(0);
+    expect(JSON.parse(await fs.readFile(config, 'utf8')).mcpServers).toEqual({});
+  });
+
   it.each([
-    [['resource'], 'Missing server name. Usage: mcporter resource <server> [uri]'],
+    { args: ['--config', '', 'config', 'remove', 'demo'], code: 1 },
+    { args: ['config', 'remove', 'demo', '--config='], code: 1 },
+    { args: ['config', 'add', 'svc', 'https://example.invalid', '--config', '--help'], code: 0, help: 'add' },
+    { args: ['config', 'remove', 'svc', '--config', '--help'], code: 0, help: 'remove' },
+  ])('leaves config files untouched for $args', async ({ args, code, help }) => {
+    const cwd = await fs.mkdtemp(path.join(tempDir, 'project-'));
+    const config = path.join(cwd, 'config', 'mcporter.json');
+    const decoy = path.join(cwd, '--help');
+    const original = JSON.stringify({
+      imports: [],
+      mcpServers: { demo: { command: 'fixture' }, svc: { command: 'fixture' } },
+    });
+    await fs.mkdir(path.dirname(config));
+    await fs.writeFile(config, original);
+    if (help === 'remove') await fs.writeFile(decoy, original);
+
+    const result = spawnSync(process.execPath, [CLI_ENTRY, ...args], {
+      cwd,
+      encoding: 'utf8',
+      env: { HOME: cwd, USERPROFILE: cwd, MCPORTER_DAEMON_DIR: cwd },
+    });
+
+    expect(await fs.readFile(config, 'utf8')).toBe(original);
+    if (help === 'remove') expect(await fs.readFile(decoy, 'utf8')).toBe(original);
+    else await expect(fs.stat(decoy)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(result.status).toBe(code);
+    if (help) expect(result.stdout).toContain(`mcporter config ${help}`);
+    else expect(result.stderr).toContain('--config');
+  });
+
+  it.each([
+    [['resource'], 'Usage: mcporter resource <server> [uri]'],
     [['inspect-cli'], 'Usage: mcporter inspect-cli <artifact> [--json]'],
     [['inspect-cli', './missing-cli.js'], 'CLI artifact not found: ./missing-cli.js'],
     [['generate-cli', '--from', './missing-cli.js'], 'CLI artifact not found: ./missing-cli.js'],
     [['auth', '--browser', 'x', 'linear'], "--browser must be 'none' when provided to mcporter auth."],
     [['list', '--output', 'bogus'], '--output format must be one of: auto, text, markdown, json, raw.'],
-    [['list', '--brief'], '--brief requires a server target.'],
+    [['list', '--brief'], 'Usage: mcporter list <server>'],
     [['list', '--stdio'], "Flag '--stdio' requires a value."],
     [['list', '--http-url', 'ftp://example.com'], "Unsupported protocol 'ftp:' for --http-url."],
     [['serve', '--http'], "Flag '--http' requires a port."],
     [['record'], 'Usage: mcporter record <session-name> [--server <name>] [-- <command-to-run>]'],
-    [['generate-cli', '--bundler', 'x'], "--bundler must be 'rolldown' or 'bun'."],
-    [['generate-cli', '--runtime', 'x'], "--runtime must be 'node' or 'bun'."],
-    [
-      ['generate-cli'],
-      'Provide --server with a definition or a command we can infer a name from (use --name to override).',
-    ],
+    [['generate-cli', 'demo', '--bundler', 'x'], "--bundler must be 'rolldown' or 'bun'."],
+    [['generate-cli', 'demo', '--runtime', 'x'], "--runtime must be 'node' or 'bun'."],
+    [['generate-cli'], 'Usage: mcporter generate-cli <server | command | url> or --from <artifact>'],
     [
       ['generate-cli', '--from', 'cli.js', '--name', 'demo'],
       '--from cannot be combined with --command/--description/--name.',
     ],
     [
-      ['generate-cli', '--include-tools', 'a', '--exclude-tools', 'b'],
+      ['generate-cli', 'demo', '--include-tools', 'a', '--exclude-tools', 'b'],
       '--include-tools and --exclude-tools cannot be used together.',
     ],
     [['--config'], "Flag '--config' requires a value."],
@@ -63,7 +108,9 @@ describe('mcporter usage errors', () => {
         );
       });
       expect(code).toBe(1);
-      expect(stderr.trim()).toBe(`[mcporter] ${message}`);
+      const flag = message.match(/^Flag '(--[a-z-]+)' requires/)?.[1];
+      const hint = flag ? ` Use ${flag}=<value> for a leading dash or put literal arguments after '--'.` : '';
+      expect(stderr.trim()).toBe(`[mcporter] ${message}${hint}`);
     },
     budget(20_000)
   );

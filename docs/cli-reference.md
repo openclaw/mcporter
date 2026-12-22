@@ -9,7 +9,11 @@ read_when:
 A quick reference for the primary `mcporter` subcommands. Each command inherits
 `--config <file>` and `--root <dir>` to override where servers are loaded from.
 
-Invalid command arguments exit with a concise usage diagnostic rather than an internal stack trace. Runtime failures retain their normal diagnostics.
+Use `mcporter help config remove` or `mcporter config remove --help` for command-specific help. A standalone `--help` or `-h` anywhere before `--` wins even in a value position, prints help and exits 0 before config discovery or command execution.
+
+Options that take values accept `--flag value` and `--flag=value`. Missing, empty and whitespace-only values or targets exit 1. Omit optional arguments to select defaults. For a value beginning with a dash, use `=`, as in `--stdio-arg=--verbose`. The single `-` still reads JSON from stdin on `call --args -`, `--params -` and `--json -`.
+
+Use `--` to pass literal arguments to `call`, the stdio command in `config add`, or the child process in `record` and `replay`. These arguments can include empty strings, `--help` and global flags. Quoted empty arguments inside stdio command strings also retain their positions. For commands that take a server name or path, put a dash-leading target after `--`, as in `mcporter config get -- --name` or `mcporter vault set --stdin -- --name`.
 
 ## `mcporter list [server]`
 
@@ -49,8 +53,7 @@ List accepts one target. Extra targets and unknown options fail with a usage err
 
 A text-only response with an empty string prints a blank line. An empty placeholder alongside an image or resource link keeps the other content visible. The same rules apply to generated CLIs. Stdio diagnostics, including `MCPORTER_STDIO_TRACE=1` output, go to stderr so the result on stdout can be piped to another program.
 
-- Invokes a tool once and prints the response; supports positional arguments via
-  pseudo-TS syntax and `--arg` flags.
+- Invokes a tool once and prints the response. For a server with only one tool, `mcporter call --server demo` can infer the tool name. Pass positional arguments with pseudo-TS syntax or after `--`.
 - Useful flags:
   - `--server`, `--tool` – alternate way to target a tool.
   - `--args <json>`, `--params <json>`, `--json <json>` – provide a JSON object payload. Missing or invalid payloads produce a usage error. To request JSON output, use `--output json`.
@@ -115,9 +118,9 @@ A text-only response with an empty string prints a blank line. An empty placehol
   - `--server <name>` (or inline JSON) – choose the server definition.
   - `--command <url|command>` – point at an ad-hoc HTTP endpoint (include `https://` or use `host/path.tool`) or a stdio command (anything with spaces, e.g., `"npx -y chrome-devtools-mcp@latest"`). If you omit `--command`, the first positional argument is inspected: whitespace → stdio, otherwise the parser probes for HTTP/HTTPS and falls back to config names.
   - `--output <path>` – where to write the TypeScript template.
-  - `--bundle <path>` – emit a bundle (Node/Bun) ready for `bun x`.
+  - `--bundle [path]` – emit a bundle (Node/Bun) ready for `bun x`.
   - `--bundler rolldown|bun` – pick the bundler implementation (defaults to Rolldown unless the runtime resolves to Bun, in which case Bun’s bundler is used automatically; still requires a local Bun install).
-  - `--compile <path>` – compile with Bun (implies `--runtime bun`).
+  - `--compile [path]` – compile with Bun (implies `--runtime bun`).
   - `--include-tools <a,b,c>` – only generate subcommands for the specified tools (exact MCP tool names). It is an error if any requested tool is missing.
   - `--exclude-tools <a,b,c>` – generate subcommands for every tool except the ones listed. Unknown tool names are ignored. If all tools are excluded, generation fails.
   - `--include-tools` and `--exclude-tools` are mutually exclusive.

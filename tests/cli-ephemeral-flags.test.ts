@@ -52,7 +52,7 @@ describe('extractEphemeralServerFlags', () => {
   });
 
   it('captures stdio commands and additional args', () => {
-    const args = ['--stdio', 'bun run ./server.ts', '--stdio-arg', '--watch', 'call'];
+    const args = ['--stdio', 'bun run ./server.ts', '--stdio-arg=--watch', 'call'];
     const spec = extractEphemeralServerFlags(args);
     expect(spec).toEqual({ stdioCommand: 'bun run ./server.ts', stdioArgs: ['--watch'] });
     expect(args).toEqual(['call']);

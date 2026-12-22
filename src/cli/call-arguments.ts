@@ -1,3 +1,4 @@
+import { expectValue, readOption } from './flag-utils.js';
 import fs from 'node:fs';
 import { parseJsonWithPrecision } from '../json-precision.js';
 import type { EphemeralServerSpec } from './adhoc-server.js';
@@ -62,32 +63,29 @@ function scanCallTokens(args: string[], result: CallArgsParseResult) {
   const positional: string[] = [];
   let coercionMode: CoercionMode = 'default';
   for (let index = 0; index < args.length; index++) {
-    const token = args[index];
+    const { flag: token, value, width } = readOption(args, index);
     if (!token) continue;
     switch (token) {
       case '--':
         return { positional, literalPositional: args.slice(index + 1), coercionMode };
       case '--server':
       case '--mcp':
-        result.server = consumeFlagValue(token, args[++index]);
-        break;
       case '--tool':
-        result.tool = consumeFlagValue(token, args[++index]);
+      case '--save-images': {
+        const key = token === '--tool' ? 'tool' : token === '--save-images' ? 'saveImagesDir' : 'server';
+        result[key] = expectValue(token, value, width);
+        index += width - 1;
         break;
+      }
       case '--timeout':
-        result.timeoutMs = consumeTimeoutFlag(args, index, {
-          missingValueMessage: '--timeout requires a value (milliseconds).',
-        });
-        index--; // The timeout parser removes both tokens in place.
+        result.timeoutMs = consumeTimeoutFlag(args, index);
+        index--;
         break;
       case '--tail-log':
         result.tailLog = true;
         break;
       case '--no-oauth':
         result.disableOAuth = true;
-        break;
-      case '--save-images':
-        result.saveImagesDir = consumeFlagValue(token, args[++index], '--save-images requires a directory path.');
         break;
       case '--yes':
         break;
@@ -99,13 +97,14 @@ function scanCallTokens(args: string[], result: CallArgsParseResult) {
       case '--args':
       case '--params':
       case '--json': {
-        const missing = token === '--json' ? '--json requires a JSON object value.' : `${token} requires a JSON value.`;
-        applyJsonArgs(result, token, consumeFlagValue(token, args[++index], missing));
+        applyJsonArgs(result, token, expectValue(token, value, width, 'call'));
+        index += width - 1;
         break;
       }
       default:
         if (token.startsWith('--')) {
-          index += handleNamedArgumentFlag(result, token, args[index + 1], coercionMode);
+          handleNamedArgumentFlag(result, args[index]!, token.slice(2), expectValue(token, value, width), coercionMode);
+          index += width - 1;
         } else {
           positional.push(token);
         }
@@ -223,18 +222,15 @@ function clearCoercionCandidates(result: CallArgsParseResult, keys: string[]): v
 function handleNamedArgumentFlag(
   result: CallArgsParseResult,
   token: string,
-  next: string | undefined,
+  rawKey: string,
+  rawValue: string,
   coercionMode: CoercionMode
-): number {
-  const body = token.slice(2);
-  const eqIndex = body.indexOf('=');
-  const rawKey = eqIndex === -1 ? body : body.slice(0, eqIndex);
+): void {
   const key = normalizeLongFlagArgumentKey(rawKey);
   if (!key) {
     throw new CliUsageError(buildUnknownCallFlagMessage(token));
   }
 
-  const rawValue = eqIndex === -1 ? consumeFlagValue(token, next) : body.slice(eqIndex + 1);
   const { value, schemaValue } = resolveNamedArgumentValue(rawValue, coercionMode);
   setNamedArgument(result, key, value, schemaValue);
   if (
@@ -246,7 +242,6 @@ function handleNamedArgumentFlag(
   }
   result.genericLongFlagArguments ??= [];
   result.genericLongFlagArguments.push({ key, token });
-  return eqIndex === -1 ? 1 : 0;
 }
 
 function resolveNamedArgumentValue(
@@ -286,11 +281,4 @@ function normalizeLongFlagArgumentKey(rawKey: string): string {
     return '';
   }
   return rawKey.replace(/-([a-zA-Z0-9])/g, (_match, char: string) => char.toUpperCase());
-}
-
-function consumeFlagValue(token: string, value: string | undefined, missingValueMessage?: string): string {
-  if (value) {
-    return value;
-  }
-  throw new CliUsageError(missingValueMessage ?? `Flag '${token}' requires a value.`);
 }

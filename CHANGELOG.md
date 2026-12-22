@@ -2,6 +2,8 @@
 
 ## [0.19.2] - Unreleased
 
+- Prevent `config remove` from deleting a server from the default config when `--config` is blank. Reject missing and blank arguments before discovery and show help before any action, including in newly generated CLIs.
+
 ## [0.19.1] - 2026-12-22
 
 **Highlights:** Generated Node bundles now run in ES module projects, and TypeScript declarations compile even when a parameter is a reserved word. Config errors identify the file and flag invalid fields.
