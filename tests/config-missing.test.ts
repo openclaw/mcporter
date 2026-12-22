@@ -103,6 +103,74 @@ describe('loadServerDefinitions when config is optional', () => {
     }
   );
 
+  it.each([
+    {
+      name: 'truncated JSON',
+      content: '{ "mcpServers": {',
+      problem: 'is not valid JSON: Failed to parse JSON (offset 17): CloseBraceExpected',
+    },
+    {
+      name: 'mcpServers as an array',
+      content: '{ "mcpServers": [] }',
+      problem: 'is not a valid mcporter config: mcpServers: Invalid input: expected record, received array',
+    },
+    {
+      name: 'a numeric server command',
+      content: '{ "mcpServers": { "demo": { "command": 5 } } }',
+      problem:
+        'is not a valid mcporter config: mcpServers.demo.command: Invalid input (expected string, received number | expected array, received number)',
+    },
+  ])('throws a usage error naming the path when an explicit config has $name', async ({ content, problem }) => {
+    const configPath = path.join(tempHomeDir, 'bad.json');
+    await fs.writeFile(configPath, content, 'utf8');
+    const servers = loadServerDefinitions({ configPath });
+    await expect(servers).rejects.toBeInstanceOf(CliUsageError);
+    await expect(servers).rejects.toMatchObject({
+      path: configPath,
+      cause: expect.any(Error),
+      message: `Config file ${configPath} ${problem}.`,
+    });
+  });
+
+  it('escapes controls in schema paths without changing the original error', async () => {
+    const configPath = path.join(tempHomeDir, 'bad.json');
+    const name = 'demo\nnext\u001b\u0085\u2028';
+    await fs.writeFile(configPath, JSON.stringify({ mcpServers: { [name]: { command: 5 } } }));
+    await expect(loadServerDefinitions({ configPath })).rejects.toMatchObject({
+      message: expect.stringContaining('mcpServers.demo\\u000anext\\u001b\\u0085\\u2028.command'),
+      cause: expect.objectContaining({
+        issues: [expect.objectContaining({ path: ['mcpServers', name, 'command'] })],
+      }),
+    });
+  });
+
+  it('does not mistake a server named ENOENT for a missing config file', async () => {
+    const configPath = path.join(tempHomeDir, 'config', 'mcporter.json');
+    await fs.mkdir(path.dirname(configPath));
+    await fs.writeFile(configPath, '{"mcpServers":{"ENOENT":{"command":5}}}');
+    await expect(loadServerDefinitions({ rootDir: tempHomeDir })).rejects.toMatchObject({
+      path: configPath,
+      message: expect.stringContaining('mcpServers.ENOENT.command'),
+    });
+  });
+
+  it('names the path when a discovered project config has the wrong shape', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-config-shape-'));
+    const configPath = path.join(tempDir, 'config', 'mcporter.json');
+    await fs.mkdir(path.dirname(configPath), { recursive: true });
+    await fs.writeFile(configPath, '{ "mcpServers": [] }', 'utf8');
+    try {
+      const servers = loadServerDefinitions({ rootDir: tempDir });
+      await expect(servers).rejects.toBeInstanceOf(CliUsageError);
+      await expect(servers).rejects.toMatchObject({
+        path: configPath,
+        message: `Config file ${configPath} is not a valid mcporter config: mcpServers: Invalid input: expected record, received array.`,
+      });
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
   it('loads project config files that contain JSONC comments and trailing commas', async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-config-jsonc-project-'));
     const configDir = path.join(tempDir, 'config');

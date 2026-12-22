@@ -2,6 +2,8 @@
 
 ## [0.19.1] - Unreleased
 
+- Report JSON and schema errors on one line with the config file path, including files passed to `generate-cli`. Library callers can inspect the original error through `error.cause`. Thanks @KrasimirKralev (#593).
+
 ## [0.19.0] - 2026-12-21
 
 **Highlights:** Generic keep-alive servers now stop after four idle hours by default and lose their session state. Set `idleTimeoutMs: 0` under `lifecycle` to opt out. Existing Chrome relay sessions are exempt and now resist authentication downgrades across upgrades.
