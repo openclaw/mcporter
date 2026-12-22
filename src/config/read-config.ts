@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ZodError } from 'zod';
+import { ZodError, type core } from 'zod';
 import { CliUsageError } from '../cli/errors.js';
 import { type LoadConfigOptions, type RawConfig, RawConfigSchema } from '../config-schema.js';
 import { parseJsonBuffer } from './imports/shared.js';
@@ -60,12 +60,28 @@ export async function readConfigFile(configPath: string, explicit: boolean): Pro
       throw configContentError(`Config file ${configPath} is not valid JSON: ${error.message}.`, configPath, error);
     }
     if (error instanceof ZodError) {
-      const problems = error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`);
+      const problems = error.issues.map((issue) => {
+        const where = issue.path.join('.') || '(root)';
+        return `${where}: ${describeConfigIssue(issue)}`;
+      });
       const message = `Config file ${configPath} is not a valid mcporter config: ${problems.join('; ')}.`;
       throw configContentError(message, configPath, error);
     }
     throw error;
   }
+}
+
+function describeConfigIssue(issue: core.$ZodIssue): string {
+  if (issue.code !== 'invalid_union' || !issue.errors.length) return issue.message;
+  const options = issue.errors.map((branch) =>
+    branch
+      .map((nested) => {
+        const reason = describeConfigIssue(nested).replace(/^Invalid input: /, '');
+        return nested.path.length ? `${nested.path.join('.')}: ${reason}` : reason;
+      })
+      .join(', ')
+  );
+  return `${issue.message} (${options.join(' | ')})`;
 }
 
 function configContentError(message: string, configPath: string, cause: Error): CliUsageError {

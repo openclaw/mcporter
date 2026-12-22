@@ -117,7 +117,8 @@ describe('loadServerDefinitions when config is optional', () => {
     {
       name: 'a numeric server command',
       content: '{ "mcpServers": { "demo": { "command": 5 } } }',
-      problem: 'is not a valid mcporter config: mcpServers.demo.command: Invalid input',
+      problem:
+        'is not a valid mcporter config: mcpServers.demo.command: Invalid input (expected string, received number | expected array, received number)',
     },
   ])('throws a usage error naming the path when an explicit config has $name', async ({ content, problem }) => {
     const configPath = path.join(tempHomeDir, 'bad.json');
