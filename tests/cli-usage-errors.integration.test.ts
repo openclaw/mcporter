@@ -12,6 +12,9 @@ const CLI_ENTRY = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 
 describe('mcporter usage errors', () => {
   let tempDir: string;
+  const fixture = fileURLToPath(new URL('./fixtures/stdio-emit-ts-server.mjs', import.meta.url));
+  const stdio = ['--stdio', JSON.stringify(process.execPath), '--stdio-arg', fixture];
+  const query = '- first item\n- second item';
 
   beforeAll(async () => {
     await ensureDistBuilt(CLI_ENTRY);
@@ -22,34 +25,31 @@ describe('mcporter usage errors', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  it(
-    'delivers dash-leading text and a negative number to a real stdio tool',
-    async () => {
-      const config = path.join(tempDir, 'dashes.json');
-      const fixture = fileURLToPath(new URL('./fixtures/stdio-emit-ts-server.mjs', import.meta.url));
+  it.each([
+    ['named', ['fixture.search', '--query', query, '--limit', '-33.8']],
+    ['positional', ['fixture.search', query, '-33.8']],
+    ['expression', ['--server', 'fixture', `search(query: ${JSON.stringify(query)})`, '-33.8']],
+    ['explicit tool', [...stdio, '--tool', 'search', query, '-33.8']],
+    ['named first', [...stdio, 'query=' + query, 'search', '-33.8']],
+    ['server hint', [...stdio, 'demo', 'search', 'query=' + query, '-33.8']],
+    ['positional first', [...stdio, query, 'search', '-33.8']],
+  ] as const)(
+    'delivers dash-leading text and a negative number to a real stdio tool (%s)',
+    async (name, args) => {
+      const config = path.join(tempDir, name + '.json');
       await fs.writeFile(
         config,
         JSON.stringify({ imports: [], mcpServers: { fixture: { command: process.execPath, args: [fixture] } } })
       );
-      const stdio = ['--stdio', JSON.stringify(process.execPath), '--stdio-arg', fixture];
-      const query = '- first item\n- second item';
-      for (const args of [
-        ['fixture.search', '--query', query, '--limit', '-33.8'],
-        ['fixture.search', query, '-33.8'],
-        ['--server', 'fixture', `search(query: ${JSON.stringify(query)})`, '-33.8'],
-        [...stdio, '--tool', 'search', query, '-33.8'],
-        [...stdio, 'query=' + query, 'search', '-33.8'],
-        [...stdio, 'demo', 'search', 'query=' + query, '-33.8'],
-        [...stdio, query, 'search', '-33.8'],
-      ]) {
-        const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
-          cwd: tempDir,
-          encoding: 'utf8',
-          env: { HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
-        });
-        expect(result.status, result.stderr).toBe(0);
-        expect(JSON.parse(result.stdout).received).toMatchObject({ query, limit: -33.8 });
-      }
+      const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
+        cwd: tempDir,
+        encoding: 'utf8',
+        timeout: budget(15_000),
+        env: { HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout).received).toMatchObject({ query, limit: -33.8 });
     },
     budget(20_000)
   );
