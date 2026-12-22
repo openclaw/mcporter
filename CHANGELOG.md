@@ -2,7 +2,7 @@
 
 ## [0.19.1] - Unreleased
 
-- Name the config file in one line when an explicit `--config` / `MCPORTER_CONFIG` file is not valid JSON, or when any loaded config does not match the schema, instead of printing a raw parser or schema error with a stack trace. Thanks @KrasimirKralev.
+- Report JSON and schema errors on one line with the config file path, including files passed to `generate-cli`. Library callers can inspect the original error through `error.cause`. Thanks @KrasimirKralev (#593).
 
 ## [0.19.0] - 2026-12-21
 

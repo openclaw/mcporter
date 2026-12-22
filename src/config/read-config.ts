@@ -46,29 +46,45 @@ export async function readConfigFile(configPath: string, explicit: boolean): Pro
       const problem = accessProblems.get(error.code);
       if (problem) {
         const message = `Config file ${configPath} ${problem}. Check the --config path or MCPORTER_CONFIG.`;
-        throw Object.assign(new CliUsageError(message), error, { cause: error, path: configPath });
+        throw Object.assign(new CliUsageError(oneLine(message)), error, { cause: error, path: configPath });
       }
     }
-    if (!explicit && isMissingConfigError(error)) {
+    if (!explicit && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       return { mcpServers: {} };
     }
     if (!explicit && error instanceof SyntaxError) {
       warnConfigFallback(configPath, error);
       return { mcpServers: {} };
     }
-    if (error instanceof SyntaxError) {
-      throw configContentError(`Config file ${configPath} is not valid JSON: ${error.message}.`, configPath, error);
-    }
-    if (error instanceof ZodError) {
-      const problems = error.issues.map((issue) => {
-        const where = issue.path.join('.') || '(root)';
-        return `${where}: ${describeConfigIssue(issue)}`;
-      });
-      const message = `Config file ${configPath} is not a valid mcporter config: ${problems.join('; ')}.`;
-      throw configContentError(message, configPath, error);
-    }
-    throw error;
+    return rethrowConfigFileError(configPath, error);
   }
+}
+
+function oneLine(message: string): string {
+  return message.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+export function rethrowConfigFileError(configPath: string, cause: unknown): never {
+  let problem: string;
+  if (cause instanceof SyntaxError) {
+    problem = `is not valid JSON: ${cause.message}`;
+  } else if (cause instanceof ZodError) {
+    const problems = cause.issues.map((issue) => {
+      const where = issue.path.join('.') || '(root)';
+      return `${where}: ${describeConfigIssue(issue)}`;
+    });
+    problem = `is not a valid mcporter config: ${problems.join('; ')}`;
+  } else {
+    throw cause;
+  }
+  throw configStructureError(configPath, problem, cause);
+}
+
+export function configStructureError(configPath: string, problem: string, cause?: Error): CliUsageError {
+  return Object.assign(new CliUsageError(oneLine(`Config file ${configPath} ${problem}.`)), {
+    cause,
+    path: configPath,
+  });
 }
 
 function describeConfigIssue(issue: core.$ZodIssue): string {
@@ -84,18 +100,6 @@ function describeConfigIssue(issue: core.$ZodIssue): string {
   return `${issue.message} (${options.join(' | ')})`;
 }
 
-function configContentError(message: string, configPath: string, cause: Error): CliUsageError {
-  return Object.assign(new CliUsageError(message), { cause, path: configPath });
-}
-
-function isMissingConfigError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  return (
-    ('code' in error && error.code === 'ENOENT') ||
-    ('message' in error && typeof error.message === 'string' && error.message.includes('ENOENT'))
-  );
-}
-
 const warnedConfigPaths = new Set<string>();
 
 function warnConfigFallback(configPath: string, error: unknown): void {
@@ -104,5 +108,5 @@ function warnConfigFallback(configPath: string, error: unknown): void {
   }
   warnedConfigPaths.add(configPath);
   const reason = error instanceof Error ? error.message : String(error);
-  console.warn(`[mcporter] Ignoring config at ${configPath}: ${reason}`);
+  console.warn(oneLine(`[mcporter] Ignoring config at ${configPath}: ${reason}`));
 }

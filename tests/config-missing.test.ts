@@ -132,6 +132,28 @@ describe('loadServerDefinitions when config is optional', () => {
     });
   });
 
+  it('escapes controls in schema paths without changing the original error', async () => {
+    const configPath = path.join(tempHomeDir, 'bad.json');
+    const name = 'demo\nnext\u001b\u0085\u2028';
+    await fs.writeFile(configPath, JSON.stringify({ mcpServers: { [name]: { command: 5 } } }));
+    await expect(loadServerDefinitions({ configPath })).rejects.toMatchObject({
+      message: expect.stringContaining('mcpServers.demo\\u000anext\\u001b\\u0085\\u2028.command'),
+      cause: expect.objectContaining({
+        issues: [expect.objectContaining({ path: ['mcpServers', name, 'command'] })],
+      }),
+    });
+  });
+
+  it('does not mistake a server named ENOENT for a missing config file', async () => {
+    const configPath = path.join(tempHomeDir, 'config', 'mcporter.json');
+    await fs.mkdir(path.dirname(configPath));
+    await fs.writeFile(configPath, '{"mcpServers":{"ENOENT":{"command":5}}}');
+    await expect(loadServerDefinitions({ rootDir: tempHomeDir })).rejects.toMatchObject({
+      path: configPath,
+      message: expect.stringContaining('mcpServers.ENOENT.command'),
+    });
+  });
+
   it('names the path when a discovered project config has the wrong shape', async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-config-shape-'));
     const configPath = path.join(tempDir, 'config', 'mcporter.json');

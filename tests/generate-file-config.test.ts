@@ -6,6 +6,26 @@ import { expect, it } from 'vitest';
 import { resolveServerDefinition } from '../src/cli/generate/definition.js';
 import { createRuntime } from '../src/runtime.js';
 
+it.each([
+  ['{', 'not valid JSON'],
+  ['{"mcpServers":{"demo":{"command":5}}}', 'command: Invalid input'],
+  ['null', 'does not contain mcpServers'],
+  ['{"mcpServers":{"demo":null}}', 'not a valid mcporter config'],
+])('names the invalid config file passed directly to the generator (%s)', async (contents, reason) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-generate-invalid-'));
+  try {
+    const file = path.join(dir, 'broken.json');
+    await fs.writeFile(file, contents);
+    await expect(resolveServerDefinition(file)).rejects.toMatchObject({
+      name: 'CliUsageError',
+      message: expect.stringContaining(reason),
+      path: file,
+    });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 it('accepts the JSONC and URL aliases used by normal config loading', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-generate-jsonc-'));
   try {

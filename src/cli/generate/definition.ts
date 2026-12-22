@@ -14,7 +14,8 @@ import {
   type VaultEncryptionPolicy,
   VaultEncryptionPolicySchema,
 } from '../../config-schema.js';
-import { parseJsonBuffer } from '../../config/imports/shared.js';
+import { configStructureError, rethrowConfigFileError } from '../../config/read-config.js';
+import { isRecord, parseJsonBuffer } from '../../config/imports/shared.js';
 import { resolveLifecycle } from '../../lifecycle.js';
 import type { Runtime, ServerToolInfo } from '../../runtime.js';
 import { createRuntime } from '../../runtime.js';
@@ -52,29 +53,23 @@ export async function resolveServerDefinition(
   const possiblePath = path.resolve(trimmed);
   try {
     const buffer = await fs.readFile(possiblePath, 'utf8');
-    const parsed = parseJsonBuffer(buffer) as {
-      mcpServers?: Record<string, unknown>;
-      oauthVaultEncryption?: unknown;
-    };
-    if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') {
-      throw new Error(`Config file ${possiblePath} does not contain mcpServers.`);
+    const parsed = parseJsonBuffer(buffer);
+    if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) {
+      throw configStructureError(possiblePath, 'does not contain mcpServers');
     }
     const first = Object.entries(parsed.mcpServers)[0];
     if (!first) {
-      throw new Error(`Config file ${possiblePath} does not define any servers.`);
+      throw configStructureError(possiblePath, 'does not define any servers');
     }
     const [name, value] = first;
-    const raw = value as Record<string, unknown>;
+    const raw = isRecord(value) ? value : {};
     // The file's top-level policy applies to every server, as loadServerDefinitions does.
     const policy = getVaultEncryptionPolicy(parsed.oauthVaultEncryption);
     const withPolicy = (definition: ServerDefinition): ServerDefinition =>
       policy === undefined ? definition : { ...definition, oauthVaultEncryption: policy };
     // Preserve the existing normalized-command and command-as-URL file forms.
     // Ordinary mcporter config entries use the same parsing/normalization as discovery.
-    if (
-      (typeof raw.command === 'object' && !Array.isArray(raw.command)) ||
-      (typeof raw.command === 'string' && /^https?:\/\//i.test(raw.command))
-    ) {
+    if (isRecord(raw.command) || (typeof raw.command === 'string' && /^https?:\/\//i.test(raw.command))) {
       return { definition: withPolicy(normalizeDefinition({ name, ...raw })), name };
     }
     const source: ServerSource = { kind: 'local', path: possiblePath };
@@ -86,7 +81,7 @@ export async function resolveServerDefinition(
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw error;
+      rethrowConfigFileError(possiblePath, error);
     }
   }
 
