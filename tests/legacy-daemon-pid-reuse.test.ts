@@ -24,6 +24,7 @@ const realExecFile = promisify(
   (await vi.importActual<typeof import('node:child_process')>('node:child_process')).execFile
 );
 
+const listenerPath = path.join(import.meta.dirname, 'fixtures', 'legacy-daemon-listener.mjs');
 const DAY = 86_400_000;
 const windows = process.platform === 'win32';
 const children = new Set<ChildProcess>();
@@ -79,11 +80,7 @@ async function unrelatedProcess(): Promise<ChildProcess> {
  */
 async function abandonedEndpoint(socket: string): Promise<void> {
   if (windows) return;
-  const child = spawn(
-    process.execPath,
-    ['-e', `require('node:net').createServer().listen(${JSON.stringify(socket)},()=>process.exit(0))`],
-    { stdio: 'ignore' }
-  );
+  const child = spawn(process.execPath, [listenerPath, socket, 'abandon'], { stdio: 'ignore' });
   await once(child, 'exit');
 }
 
@@ -93,21 +90,9 @@ async function abandonedEndpoint(socket: string): Promise<void> {
  * without closing, abandoning its endpoint.
  */
 async function legacyListener(socket: string, answer: 'self' | 'other' | 'once', metadata?: string) {
-  const reply = `s.end(JSON.stringify({id:r.id,ok:true,result:{pid:${answer === 'self' ? 'process.pid' : '1'},socketPath:${JSON.stringify(socket)},protocolVersion:2,servers:[]}}))`;
-  const publish = metadata
-    ? `fs.writeFileSync(${JSON.stringify(metadata)},JSON.stringify({pid:process.pid,socketPath:${JSON.stringify(socket)},protocolVersion:2,startedAt:Date.now()}),{mode:384});`
-    : '';
-  const child = spawn(
-    process.execPath,
-    [
-      '-e',
-      `const net=require('node:net'),fs=require('node:fs');
- const server=net.createServer(s=>s.on('data',chunk=>{const r=JSON.parse(chunk);${reply};${answer === 'once' ? 's.on("close",()=>process.exit(0));' : ''}}));
- process.on('message',()=>{server.close();process.disconnect();});
- server.listen(${JSON.stringify(socket)},()=>{${publish}process.send('ready');});`,
-    ],
-    { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }
-  );
+  const child = spawn(process.execPath, [listenerPath, socket, answer, ...(metadata ? [metadata] : [])], {
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
   children.add(child);
   const [message] = await once(child, 'message', { signal: AbortSignal.timeout(budget(5_000)) });
   expect(message).toBe('ready');
