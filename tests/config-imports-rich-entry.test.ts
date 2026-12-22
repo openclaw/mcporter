@@ -61,7 +61,7 @@ describe('rich external config imports', () => {
       command: ['node', 'server.js'],
       args: ['ignored-by-array-but-preserved'],
       env: { PORT: '3000', ENABLED: 'true' },
-      headers: { 'X-Number': '42', Authorization: '$env:TOKEN_ENV' },
+      headers: { 'X-Number': '42', Authorization: 'Bearer ${TOKEN_ENV}' },
       auth: 'oauth',
       tokenCacheDir: '/tmp/tokens',
       clientName: 'client',

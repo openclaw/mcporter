@@ -275,7 +275,7 @@ function buildHeaders(raw: RawEntry): Record<string, string> | undefined {
 
   const bearerTokenEnv = raw.bearerTokenEnv ?? raw.bearer_token_env;
   if (bearerTokenEnv) {
-    headers.Authorization = `$env:${bearerTokenEnv}`;
+    headers.Authorization = `Bearer \${${bearerTokenEnv}}`;
   }
 
   return Object.keys(headers).length > 0 ? headers : undefined;

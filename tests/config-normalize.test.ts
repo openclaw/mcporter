@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadConfigSnapshot, loadServerDefinitions } from '../src/config.js';
+import { materializeHeaders } from '../src/runtime-header-utils.js';
 
 const TEMP_DIR = path.join(os.tmpdir(), 'mcporter-config-test');
 
@@ -455,6 +456,28 @@ describe('config normalization', () => {
       process.env = originalEnv;
     }
   });
+
+  it.each(['bearerTokenEnv', 'bearer_token_env'])(
+    'sends the token named by %s with the Bearer scheme',
+    async (field) => {
+      await fs.mkdir(TEMP_DIR, { recursive: true });
+      const configPath = path.join(TEMP_DIR, 'mcporter-bearer-token-env.json');
+      await fs.writeFile(
+        configPath,
+        JSON.stringify({ mcpServers: { test: { baseUrl: 'https://example.com/mcp', [field]: 'EXAMPLE_TOKEN' } } }),
+        'utf8'
+      );
+
+      const servers = await loadServerDefinitions({ configPath });
+      const command = servers.find((entry) => entry.name === 'test')?.command;
+      const headers = command?.kind === 'http' ? command.headers : undefined;
+
+      expect(materializeHeaders(headers, 'test', { EXAMPLE_TOKEN: 'secret-token' })?.Authorization).toBe(
+        'Bearer secret-token'
+      );
+      expect(() => materializeHeaders(headers, 'test', {})).toThrow(/EXAMPLE_TOKEN/);
+    }
+  );
 
   it('reports the config field when a required placeholder is missing', async () => {
     const originalEnv = { ...process.env };

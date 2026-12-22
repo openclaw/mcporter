@@ -173,7 +173,7 @@ function buildExternalHeaders(record: Record<string, unknown>): Record<string, s
 
   const bearerTokenEnv = asString(record.bearerTokenEnv ?? record.bearer_token_env);
   if (bearerTokenEnv) {
-    headers.Authorization = `$env:${bearerTokenEnv}`;
+    headers.Authorization = `Bearer \${${bearerTokenEnv}}`;
   }
 
   return Object.keys(headers).length > 0 ? headers : undefined;
