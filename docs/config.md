@@ -238,7 +238,26 @@ Server definition fields (subset of what `RawEntrySchema` accepts):
 mcporter normalizes headers to include `Accept: application/json, text/event-stream` automatically, matching the runtime’s streaming expectations.
 String-valued config fields support `${VAR}` and `${VAR:-fallback}` placeholders. Secret-bearing `headers`, `env`, and bearer-token placeholders are preserved in `config get`/`config list` output and resolved only when the transport runs; `*Env` fields name environment variables and are not expanded.
 
-Generic keep-alive servers honor `lifecycle.idleTimeoutMs` after queued and active calls finish. Different idle policies use separate transports; existing-Chrome owners remain retained, and an unknown-outcome timeout blocks automatic retirement. Plain `chrome-devtools-mcp` launches without auto-connect, connection or browser-selection flags, or ambiguous wrappers follow the generic lifecycle and require no canonical Chrome owner configuration. Connection selectors and ambiguous wrappers remain refused even without a reserved owner. Top-level `daemonIdleTimeoutMs` (or `daemon_idle_timeout_ms`) controls host shutdown only from the selected canonical OS-user config, and only without active calls, a Chrome owner, unknown outcomes or failed retirement. Project settings cannot stop the shared host. See [daemon lifecycle](daemon.md).
+### Keep-alive idle timeout
+
+Generic keep-alive servers stop after **four idle hours** (14,400,000 ms) by default. This includes `"lifecycle": "keep-alive"`, `{ "mode": "keep-alive" }` and built-in keep-alive defaults. The timer starts after all queued and active calls finish. The next call starts a fresh session, so server-side state can be lost.
+
+Set `lifecycle.idleTimeoutMs` to a positive integer in milliseconds to choose another deadline. Set it to `0` to keep a session indefinitely across idle gaps.
+
+```json
+{
+  "mcpServers": {
+    "workspace": {
+      "command": "workspace-mcp",
+      "lifecycle": { "mode": "keep-alive", "idleTimeoutMs": 0 }
+    }
+  }
+}
+```
+
+The opt-out disables idle expiry only. Daemon shutdown and capacity limits still apply. Older clients reject zero in configuration, so upgrade clients that read the file before adding it. Existing-Chrome owners remain retained. Unknown outcomes and failed retirements block automatic retirement.
+
+Plain `chrome-devtools-mcp` launches without auto-connect, connection or browser-selection flags, or ambiguous wrappers follow the generic lifecycle and require no canonical Chrome owner configuration. Connection selectors and ambiguous wrappers remain refused even without a reserved owner. Top-level `daemonIdleTimeoutMs` (or `daemon_idle_timeout_ms`) controls host shutdown only from the selected canonical OS-user config, and only without active calls, a Chrome owner, unknown outcomes or failed retirement. Project settings cannot stop the shared host. See [daemon lifecycle](daemon.md).
 
 ### Refreshable Bearer Tokens
 

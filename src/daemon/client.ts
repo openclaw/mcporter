@@ -1,3 +1,4 @@
+import { encodeViewDefinition } from './view-codec.js';
 import { requestDaemon } from './socket-rpc.js';
 import { normalizeSupportedJson } from '../json-precision.js';
 import { readJsonFile, writeJsonFile } from '../fs-json.js';
@@ -200,7 +201,7 @@ export class DaemonClient {
             .map((definition) => effectiveDefinition(definition, process.env, 'view'))
         );
         return {
-          definitions: effective,
+          definitions: effective.map(encodeViewDefinition),
           clientInfo: epoch.clientInfo,
           relayIdentityVersion: daemon.relayRuntimeIdentityVersion,
           relayGeneration: daemon.generation,

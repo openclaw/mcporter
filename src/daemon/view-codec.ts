@@ -1,6 +1,18 @@
 import { z } from 'zod';
 import { RawEntrySchema, type ServerDefinition, VaultEncryptionPolicySchema } from '../config-schema.js';
+import { keepAliveLifecycle } from '../lifecycle.js';
 import type { ResolvedServerDefinition } from './connection-identity.js';
+
+export function encodeViewDefinition(definition: ResolvedServerDefinition): ResolvedServerDefinition {
+  if (definition.lifecycle?.mode !== 'keep-alive') return definition;
+  const { idleTimeoutMs } = definition.lifecycle;
+  // Older hosts reject zero but ignore extra lifecycle fields and retain an omitted timeout indefinitely.
+  const lifecycle =
+    idleTimeoutMs === 0
+      ? { mode: 'keep-alive' as const, idleTimeoutDisabled: true }
+      : keepAliveLifecycle(idleTimeoutMs);
+  return { ...definition, lifecycle };
+}
 
 const command = z.discriminatedUnion('kind', [
   z
@@ -25,7 +37,14 @@ const definition = z
     launchCommand: z.string().min(1).optional(),
     command,
     lifecycle: z
-      .object({ mode: z.enum(['keep-alive', 'ephemeral']), idleTimeoutMs: z.number().positive().optional() })
+      .object({
+        mode: z.enum(['keep-alive', 'ephemeral']),
+        idleTimeoutMs: z.number().nonnegative().optional(),
+        idleTimeoutDisabled: z.literal(true).optional(),
+      })
+      .transform(({ mode, idleTimeoutMs, idleTimeoutDisabled }) =>
+        mode === 'keep-alive' ? keepAliveLifecycle(idleTimeoutMs ?? (idleTimeoutDisabled ? 0 : undefined)) : { mode }
+      )
       .optional(),
     source: z.unknown().optional(),
     sources: z.unknown().optional(),
