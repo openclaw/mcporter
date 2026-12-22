@@ -195,10 +195,10 @@ function applyJsonArgs(result: CallArgsParseResult, flagName: string, rawFlagVal
   try {
     decoded = parseJsonWithPrecision(raw);
   } catch (error) {
-    throw new Error(`Unable to parse ${flagName}: ${(error as Error).message}`, { cause: error });
+    throw new CliUsageError(`Unable to parse ${flagName}: ${(error as Error).message}`, { cause: error });
   }
   if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) {
-    throw new Error(`Unable to parse ${flagName}: ${flagName} must be a JSON object.`);
+    throw new CliUsageError(`Unable to parse ${flagName}: ${flagName} must be a JSON object.`);
   }
   clearCoercionCandidates(result, Object.keys(decoded));
   Object.assign(result.args, decoded);
@@ -292,5 +292,5 @@ function consumeFlagValue(token: string, value: string | undefined, missingValue
   if (value) {
     return value;
   }
-  throw new Error(missingValueMessage ?? `Flag '${token}' requires a value.`);
+  throw new CliUsageError(missingValueMessage ?? `Flag '${token}' requires a value.`);
 }

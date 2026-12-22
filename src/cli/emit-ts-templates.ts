@@ -2,12 +2,13 @@ import path from 'node:path';
 import type { ServerDefinition } from '../config.js';
 import { isRecord } from '../config/imports/shared.js';
 import type { ToolDocModel } from './list-detail-helpers.js';
-import { formatParameterObjectType } from './list-signature.js';
+import { formatParameterObjectType, formatPositionalParameters, inferReturnTypeName } from './list-signature.js';
 
 export interface ToolDocEntry {
   toolName: string;
   doc: ToolDocModel;
   inputSchema?: unknown;
+  outputSchema?: unknown;
 }
 
 export interface EmitMetadata {
@@ -156,19 +157,12 @@ function renderDocComment(docLines: string[] | undefined, indent: string): strin
   );
 }
 
-const SIGNATURE_PATTERN = /^function\s+([^(]+)\((.*)\)\s*(?::\s*([^;]+))?;?$/;
-
 function toInterfaceSignature(entry: ToolDocEntry, style: SignatureStyle): string {
   if (style === 'object') {
     return `${toMemberName(entry.toolName)}(${toObjectParams(entry)}): Promise<CallResult>;`;
   }
-  const trimmed = entry.doc.tsSignature.trim();
-  const match = trimmed.match(SIGNATURE_PATTERN);
-  if (!match) {
-    return trimmed.replace(/^function\s+/, '');
-  }
-  const [, , positionalParams, returnTypeRaw] = match;
-  const returnType = (returnTypeRaw ?? 'void').trim();
+  const positionalParams = formatPositionalParameters(entry.doc.displayOptions);
+  const returnType = inferReturnTypeName(entry.outputSchema) ?? 'CallResult';
   return `${toMemberName(entry.toolName)}(${positionalParams}): Promise<${returnType}>;`;
 }
 

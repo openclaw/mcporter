@@ -94,14 +94,30 @@ function buildEsmRequireBanner(): string {
 }
 
 function outputFormatForTarget(targetPath: string, runtimeKind: 'node' | 'bun'): 'cjs' | 'esm' {
-  const extension = path.extname(targetPath).toLowerCase();
+  const existing = runtimeKind === 'node' && fsSync.existsSync(targetPath);
+  const output = existing ? fsSync.realpathSync(targetPath) : targetPath;
+  const extension = path.extname(output).toLowerCase();
   if (extension === '.mjs') {
     return 'esm';
   }
   if (extension === '.cjs') {
     return 'cjs';
   }
-  return runtimeKind === 'bun' ? 'esm' : 'cjs';
+  if (runtimeKind === 'bun') return 'esm';
+  if (extension === '.js') {
+    let dir = existing ? path.dirname(output) : fsSync.realpathSync(path.dirname(output));
+    while (path.basename(dir) !== 'node_modules') {
+      const manifest = path.join(dir, 'package.json');
+      if (fsSync.existsSync(manifest)) {
+        const pkg = JSON.parse(fsSync.readFileSync(manifest, 'utf8').replace(/^\uFEFF/, '')) as { type?: string };
+        return pkg.type === 'module' ? 'esm' : 'cjs';
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return 'cjs';
 }
 
 async function bundleWithBun({ sourcePath, targetPath, runtimeKind, minify }: BundleOptions): Promise<string> {

@@ -119,6 +119,13 @@ describe('CLI call argument parsing', () => {
     });
   });
 
+  it.each(['--args', '--params', '--json'])('treats bad %s input as a usage error', async (flag) => {
+    const { parseCallArguments } = await cliModulePromise;
+    for (const args of [[], ['{'], ['[]']]) {
+      expect(() => parseCallArguments(['demo.search', flag, ...args])).toThrow(CliUsageError);
+    }
+  });
+
   it('reports invalid JSON argument payloads and malformed long flags', async () => {
     const { parseCallArguments } = await cliModulePromise;
     expect(() => parseCallArguments(['linear.search', '--args', '{bad'])).toThrow('Unable to parse --args');

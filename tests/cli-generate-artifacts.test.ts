@@ -214,8 +214,36 @@ describe('artifact implementation behavior', () => {
     expect(artifactsTestHooks.outputFormatForTarget('bundle.mjs', 'node')).toBe('esm');
     expect(artifactsTestHooks.outputFormatForTarget('bundle.cjs', 'bun')).toBe('cjs');
     expect(artifactsTestHooks.outputFormatForTarget('bundle.js', 'bun')).toBe('esm');
-    expect(artifactsTestHooks.outputFormatForTarget('bundle.js', 'node')).toBe('cjs');
     expect(artifactsTestHooks.buildEsmRequireBanner()).toContain('__mcporterCreateRequire(import.meta.url)');
+  });
+
+  it('respects the nearest package boundary for Node .js targets', async () => {
+    const dir = await fsPromises.mkdtemp(TMP_PREFIX);
+    try {
+      await fsPromises.writeFile(path.join(dir, 'package.json'), '{"type":"module"}');
+      const nested = path.join(dir, 'nested');
+      await fsPromises.mkdir(nested);
+      const format = (file: string) => artifactsTestHooks.outputFormatForTarget(path.join(nested, file), 'node');
+      expect(format('bundle.js')).toBe('esm');
+      expect(format('bundle.cjs')).toBe('cjs');
+      await fsPromises.writeFile(path.join(nested, 'package.json'), '{}');
+      expect(format('bundle.js')).toBe('cjs');
+      expect(format('bundle.mjs')).toBe('esm');
+      const out = path.join(nested, 'out');
+      await fsPromises.mkdir(out);
+      const linked = path.join(dir, 'linked');
+      await fsPromises.symlink(out, linked, 'junction');
+      expect(artifactsTestHooks.outputFormatForTarget(path.join(linked, 'bundle.js'), 'node')).toBe('cjs');
+      if (process.platform !== 'win32') {
+        const file = path.join(dir, 'linked.js');
+        const target = path.join(out, 'existing.js');
+        await fsPromises.writeFile(target, '');
+        await fsPromises.symlink(target, file);
+        expect(artifactsTestHooks.outputFormatForTarget(file, 'node')).toBe('cjs');
+      }
+    } finally {
+      await fsPromises.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('recognizes only unresolved Node builtin warnings', () => {

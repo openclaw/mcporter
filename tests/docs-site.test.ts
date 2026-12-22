@@ -7,6 +7,12 @@ import { expect, it } from 'vitest';
 
 it.each([
   {
+    name: 'contains wide tables inside their own scroll region',
+    markdown: '| Kind | Path |\n| --- | --- |\n| Config | `long-path` |\n',
+    expected:
+      '<div class="table-scroll"><table><thead><tr><th>Kind</th><th>Path</th></tr></thead><tbody><tr><td>Config</td><td><code>long-path</code></td></tr></tbody></table></div>',
+  },
+  {
     name: 'keeps a fenced code block and its explanation inside a numbered item across blank lines',
     markdown:
       '1. Create a config file:\n\n   ```jsonc\n   {\n\n     "enabled": true\n   }\n   ```\n   Save the file.\n\n2. Run the CLI.\n',

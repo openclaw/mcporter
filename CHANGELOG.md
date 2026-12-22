@@ -2,6 +2,10 @@
 
 ## [0.19.1] - Unreleased
 
+- Generate runnable Node `.js` bundles in ES module projects and report MCPorter's own version in generated artifacts.
+- Keep `emit-ts --mode types` declarations valid for reserved or non-identifier parameter names and optional arguments before required ones.
+- Show a usage error without a stack trace for malformed JSON call arguments and missing flag values.
+- Keep long paths and wide tables readable on narrow documentation pages.
 - Report JSON and schema errors on one line with the config file path, including files passed to `generate-cli`. Library callers can inspect the original error through `error.cause`. Thanks @KrasimirKralev (#593).
 
 ## [0.19.0] - 2026-12-21

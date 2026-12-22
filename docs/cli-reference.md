@@ -53,7 +53,7 @@ A text-only response with an empty string prints a blank line. An empty placehol
   pseudo-TS syntax and `--arg` flags.
 - Useful flags:
   - `--server`, `--tool` – alternate way to target a tool.
-  - `--args <json>`, `--params <json>` – provide a JSON object payload.
+  - `--args <json>`, `--params <json>`, `--json <json>` – provide a JSON object payload. Missing or invalid payloads produce a usage error. To request JSON output, use `--output json`.
   - `--` – stop flag parsing so remaining tokens stay literal positional values.
   - `--timeout <ms>` – override the call timeout (60 s normally, 300 s for Chrome auto-connect to cover cumulative relay startup); `MCPORTER_CALL_TIMEOUT` provides the equivalent environment override.
   - `--output text|markdown|json|raw` – choose how to render the `CallResult`.

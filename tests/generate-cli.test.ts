@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { MCPORTER_VERSION } from '../src/version.js';
 import { readCliMetadata } from '../src/cli-metadata.js';
 import { buildExampleValue, buildPlaceholder, getDescriptorDefault, getEnumValues } from '../src/cli/generate/tools.js';
 import { generateCli, applyToolFilters } from '../src/generate-cli.js';
@@ -336,6 +337,26 @@ describeGenerateCli('generateCli', () => {
     expect(stdout).toContain('qs-demo list-comments');
     expect(stdout).not.toContain('<tool> key=value');
   }, 30_000);
+
+  it('runs a Node .js bundle in an ES module project and reports the generator version', async () => {
+    const project = await fs.mkdtemp(path.join(tmpDir, 'module-'));
+    await fs.writeFile(path.join(project, 'package.json'), '{"type":"module","name":"consumer","version":"1.2.3"}');
+    const inline = JSON.stringify({ name: 'integration-js', command: baseUrl.toString() });
+    const bundle = path.join(project, 'dist', 'cli.js');
+    await ensureDistBuilt(CLI_ENTRY);
+    await execFileAsync(
+      process.execPath,
+      [CLI_ENTRY, 'generate-cli', '--server', inline, '--runtime', 'node', '--bundle', bundle],
+      { ...execOptions(), cwd: project }
+    );
+    const result = await execFileAsync(
+      process.execPath,
+      [bundle, 'add', '--a', '20', '--b', '22', '--output', 'json'],
+      execOptions()
+    );
+    expect(JSON.parse(result.stdout)).toEqual({ result: 42 });
+    expect((await readCliMetadata(bundle)).generator).toEqual({ name: 'mcporter', version: MCPORTER_VERSION });
+  }, 60_000);
 
   it('runs node .mjs bundles without leaving an implicit template in cwd', async () => {
     const inline = JSON.stringify({
