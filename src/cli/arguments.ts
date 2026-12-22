@@ -1,9 +1,10 @@
 import { splitCommandLine } from './adhoc-server.js';
-import { parseKeyValueToken, shouldPromoteSelectorToCommand } from './call-argument-values.js';
+import { parseLeadingCallExpression } from './call-argument-expression.js';
+import { isCallName, parseKeyValueToken, shouldPromoteSelectorToCommand } from './call-argument-values.js';
 import { inferSelectorCommand } from './command-inference.js';
-import { CALL_TARGET_FLAGS, COMMAND_OPTIONS, GLOBAL_FLAGS } from './command-options.js';
+import { CALL_TARGET_FLAGS, COMMAND_OPTIONS, GLOBAL_FLAGS, registeredFlags } from './command-options.js';
 import { CliUsageError } from './errors.js';
-import { beforeSeparator, expectValue, type FlagMap, readOption } from './flag-utils.js';
+import { beforeSeparator, expectValue, type FlagMap, isOptionToken, readOption } from './flag-utils.js';
 import { isHelpToken, isVersionToken } from './help-output.js';
 import { looksLikeHttpUrl } from './http-utils.js';
 
@@ -26,9 +27,13 @@ export function helpTarget(argv: readonly string[]): string[] | undefined {
   let help = false;
   for (let i = 0; i < tokens.length; i++) {
     const { flag, value, width } = readOption(tokens, i);
-    const loggingValue = words[0] === 'daemon' && COMMAND_OPTIONS[words.join(' ')]?.values?.includes(flag);
-    if (GLOBAL_FLAGS.includes(flag) || loggingValue) {
-      if (width === 2 && value !== undefined && !value.startsWith('-')) i++;
+    const command = words[0] && rootCommand(words[0]).command;
+    const path = command && nested.has(command) ? words.join(' ') : (command ?? '');
+    const spec = COMMAND_OPTIONS[path];
+    const toolFlag =
+      command === 'call' && flag.startsWith('--') && !spec?.switches?.includes(flag) && flag !== '--help';
+    if (GLOBAL_FLAGS.includes(flag) || spec?.values?.includes(flag) || spec?.optional?.includes(flag) || toolFlag) {
+      if (width === 2 && value !== undefined && !isOptionToken(value, registeredFlags(path))) i++;
     } else if (isHelpToken(tokens[i]!) && !(flag === 'help' && words[0] === 'config' && words.length > 1)) {
       help = true;
     } else if (flag.trim() && !flag.startsWith('-') && words.length < 2) {
@@ -67,15 +72,16 @@ function suppliesCallTarget(token: string): boolean {
 export function parseCliArguments(argv: readonly string[]) {
   const globalFlags: FlagMap = {};
   const args: string[] = [];
-  // Keep optional paths together so removing intervening flags cannot bind a bare --bundle to a later target.
-  const optionalArgs: string[] = [];
+  // Keep optional paths and named call data from displacing positional targets during downstream scans.
+  const deferredArgs: string[] = [];
   const seen = new Set<string>();
-  const explicitServer = beforeSeparator(argv).some((_, index) =>
-    CALL_TARGET_FLAGS.includes(readOption(argv, index).flag)
-  );
+  const flags = new Set(beforeSeparator(argv).map((_, index) => readOption(argv, index).flag));
+  const explicitServer = CALL_TARGET_FLAGS.some((flag) => flags.has(flag));
   let command = '';
+  let registered = registeredFlags(command);
   let positionals = 0;
   let firstPositional: string | undefined;
+  let secondPositional: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
     if (token === '--') {
@@ -87,14 +93,13 @@ export function parseCliArguments(argv: readonly string[]) {
           throw new CliUsageError(`Expected a non-blank target after '--'. Run 'mcporter help ${command}'.`);
         }
         positionals += targets.length;
-        args.push(...optionalArgs.splice(0));
       }
-      args.push(...argv.slice(i));
+      args.push(...deferredArgs.splice(0), ...argv.slice(i));
       break;
     }
     const { flag, value, width } = readOption(argv, i);
     if (GLOBAL_FLAGS.includes(flag)) {
-      globalFlags[flag] = expectValue(flag, value, width);
+      globalFlags[flag] = expectValue(flag, value, width, registered);
       i += width - 1;
       continue;
     }
@@ -105,15 +110,16 @@ export function parseCliArguments(argv: readonly string[]) {
     if (!command) {
       const route = rootCommand(token);
       command = route.command;
+      registered = registeredFlags(command);
       if (!route.implicit) {
         args.push(token);
         continue;
       }
-      if (token.startsWith('-')) throw new CliUsageError(`Unknown command '${token}'.`);
       if (command === 'call') args.push('call');
     }
     if (nested.has(command)) {
       command += ` ${token}`;
+      registered = registeredFlags(command);
       if (!Object.hasOwn(COMMAND_OPTIONS, command)) throw new CliUsageError(`Unknown command '${command}'.`);
       args.push(token);
       continue;
@@ -127,26 +133,24 @@ export function parseCliArguments(argv: readonly string[]) {
       continue;
     }
     const optional = spec.optional?.includes(flag);
-    if (optional && width === 2 && (value === undefined || value.startsWith('--'))) {
-      optionalArgs.push(flag);
+    if (optional && width === 2 && (value === undefined || isOptionToken(value, registered))) {
+      deferredArgs.push(flag);
       continue;
     }
     if (optional || spec.values?.includes(flag) || (command === 'call' && flag.startsWith('--'))) {
-      const input = expectValue(flag, value, width, command);
+      const input = expectValue(flag, value, width, registered);
       if (flag === '--stdio' || (flag === '--command' && command !== 'call')) validateExecutable(input, flag);
-      (optional ? optionalArgs : args).push(...argv.slice(i, i + width));
+      (optional ? deferredArgs : args).push(...argv.slice(i, i + width));
       seen.add(flag);
       i += width - 1;
       continue;
     }
+    if (command !== 'list' && command !== 'call' && isOptionToken(token, registered)) {
+      throw new CliUsageError(`Unexpected ${command} option '${flag}'.`);
+    }
     if (command === 'generate-cli' || (command === 'config add' && positionals === 1))
       validateExecutable(token, command);
     if (command === 'call') {
-      if (token.startsWith('-')) {
-        throw new CliUsageError(
-          `Unexpected call argument '${token}'. Put literal arguments after '--' or use --key=<value>.`
-        );
-      }
       const selector = !positionals && !explicitServer && !seen.has('--server');
       const inlineTarget =
         selector &&
@@ -156,24 +160,38 @@ export function parseCliArguments(argv: readonly string[]) {
           /^[^:=]*\(/.test(token));
       const named = inlineTarget ? undefined : parseKeyValueToken(token, value);
       if (named?.key === 'tool' || named?.key === 'server') {
-        expectValue(named.key, named.rawValue, 1);
-        if (selector) {
-          const alias = `--${named.key}`;
-          args.push(`${alias}=${named.rawValue}`);
+        const alias = `--${named.key}`;
+        const serverFlag = flags.has('--server') || flags.has('--mcp') || seen.has('--server');
+        const positionalTool =
+          serverFlag || flags.has('--stdio')
+            ? isCallName(firstPositional)
+            : (!firstPositional?.includes('.') || flags.has('--http-url') || flags.has('--sse')) &&
+              isCallName(secondPositional);
+        const payload =
+          (named.key === 'server' ? serverFlag : flags.has('--tool') || seen.has('--tool') || positionalTool) ||
+          (firstPositional && parseLeadingCallExpression(firstPositional)?.[named.key]);
+        if (!payload) {
+          expectValue(named.key, named.rawValue, 1);
           seen.add(alias);
-          i += named.consumed - 1;
-          continue;
+          if (!positionals) {
+            args.push(`${alias}=${named.rawValue}`);
+            i += named.consumed - 1;
+            continue;
+          }
         }
       }
       if (named) {
-        args.push(...argv.slice(i, i + named.consumed));
+        // Bind a separate colon value before any downstream option scan can reinterpret it.
+        const dest = named.key === 'tool' || named.key === 'server' ? args : deferredArgs;
+        dest.push(named.consumed === 2 ? `${named.key}=${named.rawValue}` : token);
         i += named.consumed - 1;
         continue;
       }
     }
+    if (positionals === 1) secondPositional = token;
     firstPositional ??= token;
     positionals++;
-    if ((token.startsWith('-') && command !== 'list') || positionals > (spec.max ?? (spec.target ? 1 : 0))) {
+    if (positionals > (spec.max ?? (spec.target ? 1 : 0))) {
       throw new CliUsageError(`Unexpected ${command} argument '${token}'.`);
     }
     args.push(token);
@@ -191,6 +209,6 @@ export function parseCliArguments(argv: readonly string[]) {
     }
   }
   if (command === 'vault') throw new CliUsageError('Usage: mcporter vault <set|clear> ...');
-  args.push(...optionalArgs);
+  args.push(...deferredArgs);
   return { args, globalFlags };
 }

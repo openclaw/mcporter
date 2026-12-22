@@ -1,7 +1,8 @@
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { helpTarget, parseCliArguments } from '../src/cli/arguments.js';
-import { CALL_TARGET_FLAGS, COMMAND_OPTIONS, GLOBAL_FLAGS } from '../src/cli/command-options.js';
+import { CALL_TARGET_FLAGS, COMMAND_OPTIONS, GLOBAL_FLAGS, registeredFlags } from '../src/cli/command-options.js';
+import { expectValue, HELP_FLAGS, VERSION_FLAGS } from '../src/cli/flag-utils.js';
 import { CliUsageError } from '../src/cli/errors.js';
 import { parseCallArguments } from '../src/cli/call-arguments.js';
 import { runGeneratedCli } from '../src/cli/generate/arguments.js';
@@ -43,19 +44,60 @@ describe('root argument parsing', () => {
     async ({ command, flag, optional, toggle }) => {
       const prefix = command.split(' ');
       const invalid = [[flag + '='], [flag + '=  ']];
-      if (!toggle) invalid.push([flag, ''], [flag, ' \t '], [flag, '-x']);
-      if (!toggle && !optional) invalid.push([flag], [flag, '--config', 'other.json']);
+      if (!toggle) invalid.push([flag, ''], [flag, ' \t ']);
+      if (!toggle && !optional) invalid.push([flag], [flag, '--config', 'other.json'], [flag, '--unknown-flag']);
       for (const suffix of invalid) {
         await expect(runCli([...prefix, ...suffix])).rejects.toMatchObject({
           name: 'CliUsageError',
           message: expect.stringContaining(flag),
         });
       }
-      for (const help of ['--help', '-h']) {
+      for (const help of HELP_FLAGS) {
         output.length = 0;
         await runCli([...prefix, 'fixture', flag, help]);
         expect(output.join('\n')).toContain(`mcporter ${command}`);
         expect(process.exitCode).toBe(0);
+      }
+    }
+  );
+
+  it.each(options.filter(({ toggle }) => !toggle))(
+    '$command $flag accepts dash-leading data and never consumes a registered flag',
+    ({ command, flag, optional }) => {
+      const spec = COMMAND_OPTIONS[command]!;
+      const prefix = [...command.split(' '), ...Array(spec.min ?? (spec.target ? 1 : 0)).fill('fixture')];
+      if (spec.required) prefix.push(spec.required[0] + '=fixture');
+      for (const value of [
+        '-1.5',
+        '-1001234567',
+        '- first item',
+        '-foo bar',
+        '-5d',
+        '- first\n- second',
+        '-',
+        '-x',
+        '--not a flag',
+      ]) {
+        const parsed = parseCliArguments([...prefix, flag, value]);
+        if (GLOBAL_FLAGS.includes(flag)) expect(parsed.globalFlags[flag]).toBe(value);
+        else expect(parsed.args.slice(-2)).toEqual([flag, value]);
+      }
+      for (const value of ['--help', '-h', '--unknown-flag', '-1.5']) {
+        const parsed = parseCliArguments([...prefix, flag + '=' + value]);
+        if (GLOBAL_FLAGS.includes(flag)) expect(parsed.globalFlags[flag]).toBe(value);
+        else expect(parsed.args.at(-1)).toBe(flag + '=' + value);
+      }
+      const registered = registeredFlags(command);
+      for (const other of [...registered, '--unknown-flag']) {
+        const tokens = [other, other + '=anything'];
+        if (registered.includes(other)) tokens.push(other + '=first\nsecond');
+        for (const value of tokens) {
+          // Optional paths may be omitted before the next flag. Their value reader must still reject it.
+          const parse = optional
+            ? () => expectValue(flag, value, 2, registered)
+            : () => parseCliArguments([...prefix, flag, value]);
+          expect(parse).toThrow(`Flag '${flag}' requires`);
+        }
       }
     }
   );
@@ -98,8 +140,11 @@ describe('root argument parsing', () => {
     ['config', 'remove', 'demo', '--config=one', '--config=  '],
     ['config', 'add', 'demo', '   ', '--command=node'],
     ['config', 'remove', 'demo', '--typo'],
+    ['config', 'remove', '--version'],
+    ['vault', 'clear', '--version'],
+    ['call', 'demo.echo', 'text:', '--stdio=node\nfixture', 'Alice'],
+    ['config', 'add', '--dryrun', 'demo', '--url', 'https://example.invalid'],
     ['config', 'add', 'demo'],
-    ['config', 'add', 'demo', '--command=node', '--args', '-'],
     ['generate-cli', '--output=demo.ts'],
     ['vault', 'set', 'demo'],
     ['emit-ts', 'demo'],
@@ -120,8 +165,6 @@ describe('root argument parsing', () => {
     ['call', 'echo()'],
     ['call', '--server', 'demo', ' ()'],
     ['call', '.tool'],
-    ['call', 'demo.echo', '-x'],
-    ['demo.echo', '-1'],
     ['call', 'demo.echo', 'text:'],
     ['call', 'demo.echo', 'display name:', '--config', 'cfg.json', 'Alice'],
     ['call', 'display name:', '--config', 'cfg.json', 'Alice', '--server', 'demo', '--tool', 'echo'],
@@ -130,7 +173,7 @@ describe('root argument parsing', () => {
     ['call', "--stdio='' node", '--tool=echo'],
     ['generate-cli', '--command', '"  " server'],
     ['config', 'add', 'svc', '"" server'],
-    ['call', 'demo.echo', 'text:', '-x'],
+    ['call', 'demo.echo', 'text:', '--jsn'],
     ['demo.echo', 'text:', '--config', 'file'],
     ['call', 'demo.echo', 'tool=  '],
     ['call', '--tool=echo', 'query=value'],
@@ -142,6 +185,7 @@ describe('root argument parsing', () => {
     ['config', 'remove', '--', ''],
     ['config', 'remove', 'demo', '--', '--config='],
     ['call', 'demo.echo', 'server='],
+    ['call', '--http-url', 'https://example.invalid/mcp', 'demo', '-1.5', 'tool='],
     ['list-tools', '--timeout', ''],
     ['resources', 'demo', '   '],
     ['daemon', 'restart', '--log-file', '--log'],
@@ -197,13 +241,56 @@ describe('root argument parsing', () => {
     expect(() => parseCliArguments([...command, '--', '   '])).toThrow(CliUsageError);
   });
 
-  it('reserves a separate dash for call JSON stdin', async () => {
-    for (const flag of ['--args', '--params', '--json']) {
-      const args = ['call', 'demo.echo', flag, '-'];
-      expect(parseCliArguments(args).args).toEqual(args);
-      const program = new Command();
-      program.command('echo').option(`${flag} <value>`);
-      await expect(runGeneratedCli(program, ['echo', flag, '-'])).rejects.toThrow(CliUsageError);
+  it('checks the actual short aliases of generated commands and their parent', async () => {
+    const program = new Command().option('-o, --output <value>').option('-t, --timeout <value>');
+    const invoke = vi.fn();
+    program.command('echo').option('-q, --query <text>').action(invoke);
+    for (const value of ['-o', '-o=json', '-q', '-q=x', '--output', '--query=x', '--jsn']) {
+      await expect(runGeneratedCli(program, ['echo', '--query', value])).rejects.toThrow('--query');
+    }
+    expect(invoke).not.toHaveBeenCalled();
+    for (const value of ['- first item', '-open', '-test case', '-1.5', '-1001234567']) {
+      await runGeneratedCli(program, ['echo', '--query', value]);
+      expect(invoke.mock.lastCall?.[0]).toMatchObject({ query: value });
+      expect(program.opts()).toEqual({});
+    }
+    await runGeneratedCli(program, ['echo', '--query=-o']);
+    expect(invoke.mock.lastCall?.[0]).toMatchObject({ query: '-o' });
+  });
+
+  it('retains positional values and literal dashes without swallowing flags', () => {
+    for (const value of ['-1.5', '-1001234567', '- first item', '-5d', '-x', '-']) {
+      for (const args of [
+        ['call', 'demo', 'echo', value],
+        ['config', 'get', value],
+        ['config', 'add', 'demo', 'node', '--args', value],
+      ]) {
+        expect(parseCliArguments(args).args).toEqual(args);
+      }
+    }
+    for (const flag of VERSION_FLAGS) expect(() => parseCliArguments(['--config', flag, 'list'])).toThrow('--config');
+    expect(helpTarget(['call', 'demo.echo', '--text', 'help'])).toBeUndefined();
+  });
+
+  it('binds separate colon values and preserves explicit payload fields', () => {
+    for (const value of ['-x', '- first item', '--not a flag']) {
+      const { args } = parseCliArguments(['call', 'demo.echo', 'text:', value]);
+      expect(parseCallArguments(args.slice(1)).args.text).toBe(value);
+    }
+    const positional = parseCliArguments(['call', 'demo', 'echo', 'tool=']);
+    expect(parseCallArguments(positional.args.slice(1))).toMatchObject({ tool: 'echo', args: { tool: '' } });
+    for (const target of [['--server', 'demo'], ['server=demo'], ['--stdio', 'node']]) {
+      const parsed = parseCliArguments(['call', ...target, 'dotted.tool', 'tool=']);
+      expect(parseCallArguments(parsed.args.slice(1))).toMatchObject({ tool: 'dotted.tool', args: { tool: '' } });
+    }
+    for (const target of [
+      ['--server', 'demo', '--tool', 'echo'],
+      ['demo.echo()'],
+      ['demo.foo', 'tool=echo', 'server=other'],
+      ['https://example.invalid/mcp.echo'],
+    ]) {
+      const { args } = parseCliArguments(['call', ...target, 'tool=', 'server=']);
+      expect(parseCallArguments(args.slice(1))).toMatchObject({ tool: 'echo', args: { tool: '', server: '' } });
     }
   });
 
@@ -238,6 +325,90 @@ describe('root argument parsing', () => {
       }
     }
   );
+
+  it.each([
+    ['--stdio', 'node'],
+    ['--http-url', 'https://example.invalid/mcp'],
+  ])('keeps ad-hoc %s tool data separate from selectors', (...transport) => {
+    const hinted = parseCliArguments(['call', ...transport, 'server=demo', 'echo', '-1.5']);
+    expect(parseCallArguments(hinted.args.slice(1))).toMatchObject({
+      server: 'demo',
+      tool: 'echo',
+      positionalArgs: [-1.5],
+    });
+    for (const tool of [['--tool', 'echo'], ['echo'], ['tool=echo']]) {
+      if (transport[0] === '--stdio') {
+        const plain = parseCliArguments(['call', ...transport, ...tool, 'hello']);
+        expect(parseCallArguments(plain.args.slice(1))).toMatchObject({ tool: 'echo', positionalArgs: ['hello'] });
+      }
+      const { args } = parseCliArguments(['call', ...transport, ...tool, '-1.5', '- first item']);
+      expect(parseCallArguments(args.slice(1))).toMatchObject({ tool: 'echo', positionalArgs: [-1.5, '- first item'] });
+    }
+  });
+
+  it('keeps positional data before an explicit tool alias on an HTTP server', () => {
+    const { args } = parseCliArguments([
+      'call',
+      '--http-url',
+      'https://example.invalid/mcp',
+      'demo',
+      '-1.5',
+      '- first item',
+      'tool=echo',
+    ]);
+    expect(parseCallArguments(args.slice(1))).toMatchObject({
+      selector: 'demo',
+      tool: 'echo',
+      positionalArgs: [-1.5, '- first item'],
+    });
+  });
+
+  it('preserves a dash-leading HTTP tool name after a server hint', () => {
+    const { args } = parseCliArguments(['call', '--http-url', 'https://example.invalid/mcp', 'demo', '-echo']);
+    expect(parseCallArguments(args.slice(1))).toMatchObject({ selector: 'demo', tool: '-echo' });
+  });
+
+  it('keeps short HTTP server hints separate from literal tool arguments', () => {
+    const { args } = parseCliArguments([
+      'call',
+      '--http-url',
+      'https://example.invalid/mcp',
+      '--tool',
+      'echo',
+      '-x',
+      '--',
+      '-x',
+    ]);
+    expect(parseCallArguments(args.slice(1))).toMatchObject({ selector: '-x', tool: 'echo', positionalArgs: ['-x'] });
+  });
+
+  it.each([['echo'], ['tool=echo'], ['tool:echo'], ['tool:', 'echo'], ['tool:=echo']])(
+    'preserves the HTTP server hint before %j',
+    (...tool) => {
+      const { args } = parseCliArguments([
+        'call',
+        '--http-url',
+        'https://example.invalid/mcp',
+        'demo',
+        ...tool,
+        '-1.5',
+      ]);
+      expect(parseCallArguments(args.slice(1))).toMatchObject({
+        selector: 'demo',
+        tool: 'echo',
+        positionalArgs: [-1.5],
+      });
+    }
+  );
+
+  it.each([
+    { aliases: ['server=other'], tool: 'foo.bar' },
+    { aliases: ['server=other', 'tool=echo'], tool: 'echo' },
+    { aliases: ['tool=echo', 'server=other'], tool: 'echo' },
+  ])('overrides just the specified parts of a dotted selector with $aliases', ({ aliases, tool }) => {
+    const { args } = parseCliArguments(['call', 'demo.foo.bar', ...aliases]);
+    expect(parseCallArguments(args.slice(1))).toMatchObject({ server: 'other', tool, args: {} });
+  });
 
   it('keeps a working directory in an inline stdio command', () => {
     expect(parseCliArguments(['list', '--stdio', 'node server ""']).args).toEqual([

@@ -22,6 +22,34 @@ describe('mcporter usage errors', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
+  it(
+    'delivers dash-leading text and a negative number to a real stdio tool',
+    async () => {
+      const config = path.join(tempDir, 'dashes.json');
+      const fixture = fileURLToPath(new URL('./fixtures/stdio-emit-ts-server.mjs', import.meta.url));
+      await fs.writeFile(
+        config,
+        JSON.stringify({ imports: [], mcpServers: { fixture: { command: process.execPath, args: [fixture] } } })
+      );
+      const query = '- first item\n- second item';
+      for (const args of [
+        ['fixture.search', '--query', query, '--limit', '-33.8'],
+        ['fixture.search', query, '-33.8'],
+        ['--stdio', process.execPath, '--stdio-arg', fixture, '--tool', 'search', query, '-33.8'],
+        ['--stdio', process.execPath, '--stdio-arg', fixture, 'query=' + query, 'search', '-33.8'],
+      ]) {
+        const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
+          cwd: tempDir,
+          encoding: 'utf8',
+          env: { HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout).received).toMatchObject({ query, limit: -33.8 });
+      }
+    },
+    budget(20_000)
+  );
+
   it('looks up and removes a literal dash-leading name only after the separator', async () => {
     const config = path.join(tempDir, 'literal.json');
     const original = JSON.stringify({ imports: [], mcpServers: { '--help': { command: 'fixture' } } });
@@ -109,7 +137,7 @@ describe('mcporter usage errors', () => {
       });
       expect(code).toBe(1);
       const flag = message.match(/^Flag '(--[a-z-]+)' requires/)?.[1];
-      const hint = flag ? ` Use ${flag}=<value> for a leading dash or put literal arguments after '--'.` : '';
+      const hint = flag ? ` Use ${flag}=<value> to pass a literal flag.` : '';
       expect(stderr.trim()).toBe(`[mcporter] ${message}${hint}`);
     },
     budget(20_000)

@@ -25,7 +25,7 @@ mcporter daemon restart
 mcporter daemon migrate
 ```
 
-`daemon <command> --help`, `-h`, or `help` prints usage before any daemon lifecycle action. To use a dash-leading value, write `--log-file=--help` or `--log-servers=-h`. A separate `--help` or `-h` always displays help.
+`daemon <command> --help`, `-h`, or `help` prints usage before any daemon lifecycle action. For literal flag names, write `--log-file=--help` or `--log-servers=-h`. A separate `--help` or `-h` always displays help.
 
 Explicit starts and automatic launches report process creation failures immediately with the executable and OS error. After a successful spawn, clients wait up to 45 seconds for authenticated daemon readiness; a timeout includes `mcporter daemon start --foreground --log` guidance for diagnosing startup.
 

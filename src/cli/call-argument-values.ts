@@ -1,3 +1,4 @@
+import { registeredFlags } from './command-options.js';
 import { expectValue } from './flag-utils.js';
 import {
   parseJsonWithPrecision,
@@ -47,7 +48,7 @@ export function parseKeyValueToken(token: string, nextToken: string | undefined)
       // In a single `key: value` token the whitespace after the colon separates; it is not part of the value.
       return { key, rawValue: remainder.replace(/^\s+(?=\S)/, ''), consumed: 1 };
     }
-    return { key, rawValue: expectValue(key, nextToken), consumed: 2 };
+    return { key, rawValue: expectValue(key, nextToken, 2, registeredFlags('call')), consumed: 2 };
   }
 
   return undefined;
@@ -90,6 +91,11 @@ export function coerceValue(value: string, coercionMode: CoercionMode = 'default
     }
   }
   return value;
+}
+
+// Negative numbers and text with spaces are data when a tool name is supplied separately.
+export function isCallName(token: string | undefined): token is string {
+  return !!token && !/[\s=:]/.test(token) && !(token.startsWith('-') && Number.isFinite(Number(token)));
 }
 
 export function shouldPromoteSelectorToCommand(selector: string): boolean {

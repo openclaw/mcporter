@@ -2,7 +2,7 @@
 
 ## [0.19.2] - Unreleased
 
-- Prevent `config remove` from deleting a server from the default config when `--config` is blank. Reject missing and blank arguments before discovery and show help before any action, including in newly generated CLIs.
+- Prevent `config remove` from deleting a server from the default config when `--config` is blank. Reject missing and blank values before discovery, preserve negative numbers and dash-leading text, and show help before any action, including in newly generated CLIs.
 
 ## [0.19.1] - 2026-12-22
 

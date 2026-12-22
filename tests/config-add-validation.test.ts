@@ -72,8 +72,7 @@ describe('config add validation and persistence', () => {
       'E=a=b',
       '--description',
       'old',
-      '--description',
-      'new',
+      '--description=- first\n- second',
       '--token-cache-dir',
       '.cache/tokens',
       '--',
@@ -86,7 +85,7 @@ describe('config add validation and persistence', () => {
       command: 'node',
       args: ['--verbose', 'first', 'server.js', '--port=3000'],
       env: { E: 'a=b' },
-      description: 'new',
+      description: '- first\n- second',
       tokenCacheDir: '.cache/tokens',
     });
   });

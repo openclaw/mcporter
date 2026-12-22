@@ -1,3 +1,4 @@
+import { HELP_FLAGS, VERSION_FLAGS } from './flag-utils.js';
 import { EPHEMERAL_FLAGS } from './ephemeral-flags.js';
 
 export const GLOBAL_FLAGS = ['--config', '--root', '--log-level', '--oauth-timeout'];
@@ -140,3 +141,15 @@ export const COMMAND_OPTIONS: Record<string, CommandOptions> = {
   'daemon migrate': { switches: ['--stop-legacy', '--confirmed-drained'] },
   serve: { values: ['--http', '--host', '--servers'], switches: ['--stdio'] },
 };
+
+export function registeredFlags(command: string): string[] {
+  const spec = COMMAND_OPTIONS[command];
+  return [
+    ...GLOBAL_FLAGS,
+    ...VERSION_FLAGS,
+    ...HELP_FLAGS,
+    ...(spec?.values ?? []),
+    ...(spec?.optional ?? []),
+    ...(spec?.switches ?? []),
+  ];
+}

@@ -1,4 +1,4 @@
-import { expectValue, readOption, takeTarget } from '../flag-utils.js';
+import { expectValue, isOptionToken, readOption, takeTarget } from '../flag-utils.js';
 import { looksLikeHttpUrl, splitHttpToolSelector } from '../http-utils.js';
 import { extractGeneratorFlags } from './flag-parser.js';
 import { looksLikeInlineCommand, normalizeCommandInput as normalizeGeneratedCommandInput } from './name-utils.js';
@@ -42,7 +42,7 @@ export function parseGenerateFlags(args: string[]): GenerateFlags {
       case '--bundle':
       case '--compile': {
         const target =
-          width === 2 && (next === undefined || next.startsWith('--')) ? true : expectValue(token, next, width);
+          width === 2 && (next === undefined || isOptionToken(next)) ? true : expectValue(token, next, width);
         flags[token === '--bundle' ? 'bundle' : 'compile'] = target;
         if (target === true) width = 1;
         break;

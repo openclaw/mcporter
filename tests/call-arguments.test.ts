@@ -187,6 +187,20 @@ describe('parseCallArguments', () => {
     }
   });
 
+  it.each(['tool', 'server'])('rejects blank %s overrides from files but preserves payload data', (key) => {
+    const read = vi
+      .spyOn(fs, 'readFileSync')
+      .mockReturnValueOnce(Buffer.from(' \n'))
+      .mockReturnValueOnce(Buffer.alloc(0));
+    try {
+      expect(() => parseCallArguments(['demo.echo', key + '=@blank.txt'])).toThrow(CliUsageError);
+      const parsed = parseCallArguments(['--server', 'demo', '--tool', 'echo', key + '=@empty.txt']);
+      expect(parsed.args[key]).toBe('');
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('supports @path through generic long tool flags', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcporter-call-args-'));
     const payloadPath = path.join(tempDir, 'payload.txt');

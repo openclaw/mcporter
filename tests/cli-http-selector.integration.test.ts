@@ -172,6 +172,20 @@ describe('mcporter HTTP selector CLI integration', () => {
     async () => {
       const cases: Array<{ args: string[]; configPath: string; expectedTool: string }> = [
         {
+          args: [
+            'call',
+            '--http-url',
+            baseUrl.href,
+            '--allow-http',
+            'xhs.selector_tool',
+            'check_login_status',
+            '--output',
+            'json',
+          ],
+          configPath: emptyPath,
+          expectedTool: 'check_login_status',
+        },
+        {
           args: ['call', 'xhs.check_login_status', '--output', 'json'],
           configPath: configuredPath,
           expectedTool: 'check_login_status',

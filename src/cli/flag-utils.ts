@@ -1,5 +1,14 @@
 import { CliUsageError } from './errors.js';
 
+export const VERSION_FLAGS = ['--version', '-v', '-V'];
+export const HELP_FLAGS = ['--help', '-h'];
+
+export function isOptionToken(token: string, registered: readonly (string | undefined)[] = VERSION_FLAGS): boolean {
+  if (token === '--' || /^--[A-Za-z][A-Za-z0-9-]*(=.*)?$/.test(token)) return true;
+  const name = token.split('=', 1)[0]!;
+  return HELP_FLAGS.includes(name) || registered.includes(name);
+}
+
 export type FlagMap = Partial<Record<string, string>>;
 
 export function beforeSeparator(args: readonly string[]): string[] {
@@ -24,7 +33,7 @@ export function extractFlags(args: string[], keys: readonly string[]): FlagMap {
       index++;
       continue;
     }
-    flags[flag] = expectValue(flag, value, width);
+    flags[flag] = expectValue(flag, value, width, [...VERSION_FLAGS, ...keys]);
     args.splice(index, width);
   }
   return flags;
@@ -39,13 +48,15 @@ const valueLabels: Record<string, string> = {
   '--save-images': 'a directory path',
 };
 
-export function expectValue(flag: string, value: string | undefined, width = 2, command?: string): string {
-  const stdin = command === 'call' && value === '-' && ['--args', '--params', '--json'].includes(flag);
-  if (!value?.trim() || (width === 2 && value.startsWith('-') && !stdin)) {
+export function expectValue(
+  flag: string,
+  value: string | undefined,
+  width = 2,
+  registered?: readonly (string | undefined)[]
+): string {
+  if (!value?.trim() || (width === 2 && isOptionToken(value, registered))) {
     const label = valueLabels[flag] ?? 'a value';
-    throw new CliUsageError(
-      `Flag '${flag}' requires ${label}. Use ${flag}=<value> for a leading dash or put literal arguments after '--'.`
-    );
+    throw new CliUsageError(`Flag '${flag}' requires ${label}. Use ${flag}=<value> to pass a literal flag.`);
   }
   return value;
 }

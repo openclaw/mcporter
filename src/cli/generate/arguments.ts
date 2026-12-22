@@ -2,10 +2,11 @@ import type { Command } from 'commander';
 import { helpTarget, parseCliArguments } from '../arguments.js';
 import { handleDaemonCli, printDaemonHelp } from '../daemon-command.js';
 import { CliUsageError } from '../errors.js';
-import { beforeSeparator, expectValue, readOption } from '../flag-utils.js';
+import { beforeSeparator, expectValue, isOptionToken, readOption } from '../flag-utils.js';
 
 export async function runGeneratedCli(program: Command, argv: string[]): Promise<void> {
   const tokens = beforeSeparator(argv);
+  const literalTail = argv.slice(tokens.length);
   const findTool = (name: string) =>
     program.commands.find((cmd) => cmd.name() === name || cmd.aliases().includes(name));
   const prefix = tokens[0] === 'help' && (!findTool('help') || (tokens[1] && !tokens[1].startsWith('-')));
@@ -28,10 +29,16 @@ export async function runGeneratedCli(program: Command, argv: string[]): Promise
       });
       return;
     }
-    const option = [...program.options, ...(tool?.options ?? [])].find((o) => o.long === flag || o.short === flag);
+    const options = [...program.options, ...(tool?.options ?? [])];
+    const option = options.find((o) => o.long === flag || o.short === flag);
     if (option?.required || (!tool && (flag === '--config' || flag === '--root'))) {
-      if (!help) expectValue(option?.long ?? flag, value, width);
-      if (width === 2 && !value?.startsWith('-')) index++;
+      const registered = options.flatMap(({ short, long }) => [short, long]);
+      if (!help) expectValue(option?.long ?? flag, value, width, registered);
+      if (width === 2 && value !== undefined && !isOptionToken(value, registered)) {
+        // Commander scans for parent short flags before handing tool options to a subcommand.
+        if (option?.long && value.startsWith('-')) tokens.splice(index, 2, `${option.long}=${value}`);
+        else index++;
+      }
     } else if (!flag.trim() && !help) {
       throw new CliUsageError('Expected a non-blank command. Run with --help.');
     } else if (!tool) {
@@ -42,5 +49,5 @@ export async function runGeneratedCli(program: Command, argv: string[]): Promise
     (tool ?? program).outputHelp();
     return;
   }
-  await program.parseAsync(argv, { from: 'user' });
+  await program.parseAsync([...tokens, ...literalTail], { from: 'user' });
 }

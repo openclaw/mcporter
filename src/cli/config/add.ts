@@ -1,4 +1,4 @@
-import { expectValue, readOption } from '../flag-utils.js';
+import { expectValue, isOptionToken, readOption } from '../flag-utils.js';
 import path from 'node:path';
 import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
@@ -99,7 +99,7 @@ function extractAddFlags(args: string[]): AddFlags {
       args.splice(index, 1);
       continue;
     }
-    if (!token.startsWith('--')) {
+    if (!isOptionToken(token)) {
       index++;
       continue;
     }

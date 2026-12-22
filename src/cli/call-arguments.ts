@@ -7,12 +7,14 @@ import {
   type CoercionMode,
   coerceValue,
   DeferredNumericLiteral,
+  isCallName,
   parseKeyValueToken,
   shouldPromoteSelectorToCommand,
 } from './call-argument-values.js';
 import { buildUnknownCallFlagMessage } from './call-help.js';
 import { extractEphemeralServerFlags } from './ephemeral-flags.js';
 import { CliUsageError } from './errors.js';
+import { looksLikeHttpUrl } from './http-utils.js';
 import { consumeOutputFormat } from './output-format.js';
 import type { OutputFormat } from './output-utils.js';
 import { consumeTimeoutFlag } from './timeouts.js';
@@ -50,6 +52,10 @@ export function parseCallArguments(args: string[]): CallArgsParseResult {
   applyLeadingCallExpression(positional, result);
   resolveSelectorAndTool(positional, result);
   applyTrailingArguments(positional, result, coercionMode);
+  if (result.server && result.selector?.includes('.') && !looksLikeHttpUrl(result.selector)) {
+    result.tool ??= result.selector.slice(result.selector.indexOf('.') + 1);
+    result.selector = undefined;
+  }
   for (const token of literalPositional) {
     (result.positionalArgs ??= []).push(coerceValue(token, coercionMode));
   }
@@ -97,7 +103,7 @@ function scanCallTokens(args: string[], result: CallArgsParseResult) {
       case '--args':
       case '--params':
       case '--json': {
-        applyJsonArgs(result, token, expectValue(token, value, width, 'call'));
+        applyJsonArgs(result, token, expectValue(token, value, width));
         index += width - 1;
         break;
       }
@@ -139,7 +145,11 @@ function applyLeadingCallExpression(positional: string[], result: CallArgsParseR
 }
 
 function resolveSelectorAndTool(positional: string[], result: CallArgsParseResult): void {
-  if (positional.length && !result.server) {
+  const [first, second] = positional;
+  const toolAlias = positional.some((arg) => /^tool[:=]/.test(arg));
+  const httpAlias = isCallName(first) && (first.includes('.') || result.tool || isCallName(second) || toolAlias);
+  const needsSelector = !result.ephemeral?.stdioCommand && (!result.ephemeral?.httpUrl || httpAlias);
+  if (positional.length && !result.server && needsSelector) {
     result.selector = positional.shift();
   }
   if (
@@ -152,6 +162,13 @@ function resolveSelectorAndTool(positional: string[], result: CallArgsParseResul
     result.selector = undefined;
   }
   const nextPositional = positional[0];
+  if (
+    result.selector?.includes('.') &&
+    !looksLikeHttpUrl(result.selector) &&
+    !(result.ephemeral?.httpUrl && isCallName(nextPositional))
+  )
+    return;
+  if (toolAlias && !isCallName(nextPositional)) return;
   if (!result.tool && nextPositional !== undefined && !nextPositional.includes('=') && !nextPositional.includes(':')) {
     result.tool = positional.shift();
     result.toolFromPositional = true;
@@ -178,7 +195,7 @@ function applyTrailingArguments(positional: string[], result: CallArgsParseResul
       if (typeof value !== 'string') {
         throw new Error(`Argument '${parsed.key}' must be a string value.`);
       }
-      result[parsed.key] = value;
+      result[parsed.key] = expectValue(parsed.key, value, 1);
       continue;
     }
     setNamedArgument(result, parsed.key, value, schemaValue);

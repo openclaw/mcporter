@@ -11,9 +11,9 @@ A quick reference for the primary `mcporter` subcommands. Each command inherits
 
 Use `mcporter help config remove` or `mcporter config remove --help` for command-specific help. A standalone `--help` or `-h` anywhere before `--` wins even in a value position, prints help and exits 0 before config discovery or command execution.
 
-Options that take values accept `--flag value` and `--flag=value`. Missing, empty and whitespace-only values or targets exit 1. Omit optional arguments to select defaults. For a value beginning with a dash, use `=`, as in `--stdio-arg=--verbose`. The single `-` still reads JSON from stdin on `call --args -`, `--params -` and `--json -`.
+Options that take values accept `--flag value` and `--flag=value`. Missing, empty and whitespace-only values or targets exit 1. Omit optional arguments to select defaults. Negative numbers, IDs and text such as `--query "- first item"` work with a space. A registered flag or a token shaped like a long option such as `--jsn` cannot supply a separate value. To pass one literally, use `--stdio-arg=--verbose` or `--query=--help`. The single `-` still reads JSON from stdin on `call --args -`, `--params -` and `--json -`.
 
-Use `--` to pass literal arguments to `call`, the stdio command in `config add`, or the child process in `record` and `replay`. These arguments can include empty strings, `--help` and global flags. Quoted empty arguments inside stdio command strings also retain their positions. For commands that take a server name or path, put a dash-leading target after `--`, as in `mcporter config get -- --name` or `mcporter vault set --stdin -- --name`.
+Use `--` to pass literal arguments to `call`, the stdio command in `config add`, or the child process in `record` and `replay`. These arguments can include empty strings, `--help` and global flags. Quoted empty arguments inside stdio command strings also retain their positions. To disambiguate a server name or path that matches an option, put it after `--`, as in `mcporter config get -- --name` or `mcporter vault set --stdin -- --name`.
 
 ## `mcporter list [server]`
 
