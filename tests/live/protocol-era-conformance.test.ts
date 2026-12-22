@@ -33,13 +33,14 @@ interface CliResult {
 }
 
 // One or more representatives per protocol revision mcporter must interoperate with.
-// Verified reachable 2026-08-02; see tests/live/README.md for the full survey.
+// See tests/live/README.md for the survey and protocol changes.
 const ERA_TARGETS: readonly EraTarget[] = [
   { name: 'javadocs', url: 'https://www.javadocs.dev/mcp', expectedVersion: '2026-07-28', expectedEra: 'modern' },
   { name: 'hf', url: 'https://huggingface.co/mcp', expectedVersion: '2026-07-28', expectedEra: 'modern' },
   { name: 'cfdocs', url: 'https://docs.mcp.cloudflare.com/mcp', expectedVersion: '2026-07-28', expectedEra: 'modern' },
   { name: 'context7', url: 'https://mcp.context7.com/mcp', expectedVersion: '2026-07-28', expectedEra: 'modern' },
-  { name: 'mslearn', url: 'https://learn.microsoft.com/api/mcp', expectedVersion: '2025-06-18', expectedEra: 'legacy' },
+  { name: 'mslearn', url: 'https://learn.microsoft.com/api/mcp', expectedVersion: '2026-07-28', expectedEra: 'modern' },
+  { name: 'astro', url: 'https://mcp.docs.astro.build/mcp', expectedVersion: '2025-06-18', expectedEra: 'legacy' },
   { name: 'gitmcp', url: 'https://gitmcp.io/docs', expectedVersion: '2025-03-26', expectedEra: 'legacy' },
 ];
 
@@ -58,9 +59,15 @@ const ERA_CALLS: readonly EraCall[] = [
   },
   {
     server: 'mslearn',
-    revision: '2025-06-18',
+    revision: '2026-07-28',
     toolNames: ['microsoft_docs_search'],
     args: { query: 'TypeScript Model Context Protocol SDK' },
+  },
+  {
+    server: 'astro',
+    revision: '2025-06-18',
+    toolNames: ['search_astro_docs'],
+    args: { query: 'routing' },
   },
   {
     server: 'gitmcp',
@@ -108,8 +115,8 @@ beforeAll(async () => {
     url: 'https://www.javadocs.dev/mcp',
     protocolVersion: '2026-07-28',
   };
-  mcpServers['mslearn-modern-pin'] = {
-    url: 'https://learn.microsoft.com/api/mcp',
+  mcpServers['astro-modern-pin'] = {
+    url: 'https://mcp.docs.astro.build/mcp',
     protocolVersion: '2026-07-28',
   };
   await fs.writeFile(configPath, JSON.stringify({ mcpServers }, null, 2), 'utf8');
@@ -138,7 +145,7 @@ describe.skipIf(!LIVE_FLAG)('live protocol-era conformance', () => {
   }
 
   for (const liveCall of ERA_CALLS) {
-    it(`calls a real tool over ${liveCall.revision}`, async ({ skip }) => {
+    it(`calls a real tool on ${liveCall.server} over ${liveCall.revision}`, async ({ skip }) => {
       // Regression: listing succeeds but mcporter cannot dispatch or decode the call result. Vendor drift:
       // a renamed tool or newly required auth skips this call while the separate negotiation test stays active.
       const tools = await runtime.listTools(liveCall.server, { includeSchema: true, disableOAuth: true });
@@ -173,15 +180,15 @@ describe.skipIf(!LIVE_FLAG)('live protocol-era conformance', () => {
   }, 90_000);
 
   it('preserves the SDK pin error against a legacy-only server', async () => {
-    // Regression: auto fallback masks the pinned negotiation failure as an SSE error. Vendor drift: if Microsoft
-    // Learn adopts 2026-07-28 this begins succeeding, clearly signaling that the survey target needs replacing.
+    // Regression: auto fallback masks the pinned negotiation failure as an SSE error. Vendor drift: if Astro
+    // adopts 2026-07-28 this begins succeeding, clearly signaling that the survey target needs replacing.
     let failure: unknown;
     try {
-      await runtime.listTools('mslearn-modern-pin', { disableOAuth: true });
+      await runtime.listTools('astro-modern-pin', { disableOAuth: true });
     } catch (error) {
       failure = error;
     }
-    expect(failure, 'Microsoft Learn unexpectedly accepted the modern pin').toBeDefined();
+    expect(failure, 'Astro unexpectedly accepted the modern pin').toBeDefined();
     const message = String(failure);
     expect(message).toMatch(/pinned protocol version 2026-07-28|pin mode/i);
     expect(message).not.toMatch(/SSE error/i);

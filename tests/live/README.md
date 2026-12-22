@@ -28,7 +28,11 @@ transport, pagination, decoding, bridge, record/replay, or error-classification 
 
 ## Public-server survey
 
-Re-probed 2026-08-02; every endpoint below returned HTTP 200 and completed MCP negotiation unless noted.
+On 2026-12-22 Microsoft Learn accepted `2026-07-28`. Astro Docs now covers `2025-06-18` negotiation, a real
+search and rejection of a modern pin. Jina SSE covers `2025-11-25`. Context7, DeepWiki, Clerk, Vue and Svelte
+also negotiated `2026-07-28` on this check, and Bun negotiated `2025-06-18`.
+
+The original survey below records observations from 2026-08-02.
 
 | Revision     | Era    | Servers observed                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

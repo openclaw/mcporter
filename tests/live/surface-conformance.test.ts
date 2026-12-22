@@ -129,7 +129,10 @@ describe.skipIf(!LIVE_FLAG)('live MCP surface conformance', () => {
     // Vendor drift: a renamed read tool or newly required auth skips the call after transport listing succeeds.
     const tools = await runtime.listTools('jina-sse', { includeSchema: true, disableOAuth: true });
     expect(tools.length).toBeGreaterThan(0);
-    await expect(runtime.getConnectionInfo?.('jina-sse')).resolves.toMatchObject({ era: 'legacy' });
+    await expect(runtime.getConnectionInfo?.('jina-sse')).resolves.toMatchObject({
+      protocolVersion: '2025-11-25',
+      era: 'legacy',
+    });
     const readTool = tools.find((tool) => tool.name === 'read_url');
     if (!readTool) {
       skip('Jina no longer advertises read_url');
