@@ -2,6 +2,7 @@
 
 ## [0.18.2] - Unreleased
 
+- Recover automatically after a verified reboot on the same Linux or macOS host without replaying calls. Thanks @stone-w4tch3r (#491, #525).
 - Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
 
 ## [0.18.1] - 2026-12-21

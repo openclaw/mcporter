@@ -86,6 +86,7 @@ describe('daemon CLI restart', () => {
       return {
         stop: stopMock,
         status: statusMock,
+        statusForStart: statusMock,
       };
     });
     stopMock.mockResolvedValue(undefined);
