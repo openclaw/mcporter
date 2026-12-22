@@ -1,5 +1,7 @@
 # mcporter Changelog
 
+## [0.19.1] - Unreleased
+
 ## [0.19.0] - 2026-12-21
 
 **Highlights:** Generic keep-alive servers now stop after four idle hours by default and lose their session state. Set `idleTimeoutMs: 0` under `lifecycle` to opt out. Existing Chrome relay sessions are exempt and now resist authentication downgrades across upgrades.
@@ -8,6 +10,8 @@
 - Keep Chrome relay connections working across OpenClaw upgrades. MCPorter binds authentication to the intended listener when required and prevents downgrades while still supporting older hosts. Thanks @joshavant (#539).
 - Recover automatically after a verified reboot on the same Linux or macOS host without replaying calls. Thanks @stone-w4tch3r (#491, #525).
 - Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.19.0), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.19.0.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/50992084842), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/50988713363), and [native assets](https://github.com/openclaw/mcporter/actions/runs/50991601315). npm integrity `sha512-AKnCKqCpB5MuxCSrIJFW59NhpU38kSxFTyXXwwVkUB4SQD/5jZvn3c5It8tyzAkaKjF8u4HL8M25VEGrn8J4PQ==`.
 
 ## [0.18.1] - 2026-12-21
 
