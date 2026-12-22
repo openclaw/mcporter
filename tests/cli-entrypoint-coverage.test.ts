@@ -169,6 +169,8 @@ describe('CLI entrypoint dispatch coverage', () => {
 
     if (command === 'auth') {
       expect(handler).toHaveBeenCalledWith(expect.any(Object), args, { oauthTimeoutMs: undefined });
+    } else if (command === 'call') {
+      expect(handler).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({ selector: 'demo.echo' }));
     } else {
       expect(handler).toHaveBeenCalledWith(expect.any(Object), args);
     }

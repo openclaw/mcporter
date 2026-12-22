@@ -31,12 +31,16 @@ describe('mcporter usage errors', () => {
         config,
         JSON.stringify({ imports: [], mcpServers: { fixture: { command: process.execPath, args: [fixture] } } })
       );
+      const stdio = ['--stdio', JSON.stringify(process.execPath), '--stdio-arg', fixture];
       const query = '- first item\n- second item';
       for (const args of [
         ['fixture.search', '--query', query, '--limit', '-33.8'],
         ['fixture.search', query, '-33.8'],
-        ['--stdio', process.execPath, '--stdio-arg', fixture, '--tool', 'search', query, '-33.8'],
-        ['--stdio', process.execPath, '--stdio-arg', fixture, 'query=' + query, 'search', '-33.8'],
+        ['--server', 'fixture', `search(query: ${JSON.stringify(query)})`, '-33.8'],
+        [...stdio, '--tool', 'search', query, '-33.8'],
+        [...stdio, 'query=' + query, 'search', '-33.8'],
+        [...stdio, 'demo', 'search', 'query=' + query, '-33.8'],
+        [...stdio, query, 'search', '-33.8'],
       ]) {
         const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
           cwd: tempDir,

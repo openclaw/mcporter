@@ -12,7 +12,10 @@ import { configureAutoSelectFamilyAttemptTimeout } from './network-family-autose
 import type { Runtime, RuntimeOptions } from './runtime.js';
 import { createInteractiveElicitationResponder } from './runtime/elicitation.js';
 
-export { parseCallArguments } from './cli/call-arguments.js';
+import { type CallArgsParseResult, parseCallArguments } from './cli/call-arguments.js';
+import { looksLikeHttpUrl } from './cli/http-utils.js';
+
+export { parseCallArguments };
 export { extractListFlags } from './cli/list-flags.js';
 export { resolveCallTimeout, STDOUT_FLUSH_TIMEOUT_MS } from './cli/timeouts.js';
 
@@ -183,6 +186,7 @@ export async function runCli(argv: string[]): Promise<void> {
     await importedHandleInspectCli(args);
     return;
   }
+  const parsedCall = command === 'call' ? parseCallArguments([...args]) : undefined;
   const rootOverride = runtimeOptions.rootDir;
   const configResolution = resolveConfigPath(globalFlags['--config'], rootOverride ?? process.cwd());
   const configPath = configResolution.explicit ? configResolution.path : undefined;
@@ -248,7 +252,7 @@ export async function runCli(argv: string[]): Promise<void> {
     return;
   }
 
-  if (await maybeHandleDaemonFastCall(command, args, configResolution, rootOverride)) {
+  if (parsedCall && (await maybeHandleDaemonFastCall(parsedCall, configResolution, rootOverride))) {
     return;
   }
 
@@ -296,7 +300,7 @@ export async function runCli(argv: string[]): Promise<void> {
 
     if (resolvedCommand === 'call') {
       const { handleCall: runHandleCall } = await import('./cli/call-command.js');
-      await runHandleCall(runtime, resolvedArgs);
+      await runHandleCall(runtime, parsedCall ?? resolvedArgs);
       return;
     }
 
@@ -424,24 +428,22 @@ async function invokeAuthCommand(runtimeOptions: RuntimeOptions, args: string[])
 }
 
 async function maybeHandleDaemonFastCall(
-  command: string,
-  args: string[],
+  parsed: CallArgsParseResult,
   configResolution: { path: string; explicit: boolean },
   rootDir: string | undefined
 ): Promise<boolean> {
-  if (isRecordReplayModeActive()) {
+  if (
+    isRecordReplayModeActive() ||
+    parsed.ephemeral ||
+    looksLikeHttpUrl(parsed.selector) ||
+    looksLikeHttpUrl(parsed.server)
+  )
     return false;
-  }
-  const callArgs = resolveDaemonFastCallArgs(command, args);
-  if (!callArgs) {
-    return false;
-  }
-  const server = resolveExplicitCallServer(callArgs);
+  if (parsed.tool === 'list_tools' || parsed.tool === 'help') return false;
+  const { selector } = parsed;
+  const server = parsed.server ?? (selector?.includes('.') ? selector.split('.')[0] : undefined);
   if (!server || !DAEMON_FAST_PATH_SERVERS.has(server) || isFastPathKeepAliveDisabled(server)) {
     return false;
-  }
-  if (await maybeHandleSimpleDaemonFastCall(callArgs, configResolution, rootDir)) {
-    return true;
   }
   const [{ DaemonClient }, { handleCall: importedHandleCall }] = await Promise.all([
     import('./daemon/client.js'),
@@ -452,109 +454,8 @@ async function maybeHandleDaemonFastCall(
     configExplicit: configResolution.explicit,
     rootDir,
   });
-  await importedHandleCall(createDaemonOnlyRuntime(daemonClient), callArgs);
+  await importedHandleCall(createDaemonOnlyRuntime(daemonClient), parsed);
   return true;
-}
-
-async function maybeHandleSimpleDaemonFastCall(
-  callArgs: string[],
-  configResolution: { path: string; explicit: boolean },
-  rootDir: string | undefined
-): Promise<boolean> {
-  const [{ parseCallArguments }, { resolveServerCallTimeout }] = await Promise.all([
-    import('./cli/call-arguments.js'),
-    import('./cli/timeouts.js'),
-  ]);
-  let parsed: ReturnType<typeof parseCallArguments>;
-  try {
-    parsed = parseCallArguments([...callArgs]);
-  } catch {
-    return false;
-  }
-  if (
-    !parsed.server ||
-    !parsed.tool ||
-    parsed.ephemeral ||
-    parsed.tailLog ||
-    parsed.saveImagesDir ||
-    (parsed.positionalArgs?.length ?? 0) > 0 ||
-    parsed.schemaStringCoercionCandidates ||
-    parsed.schemaArrayCoercionCandidates ||
-    (parsed.genericLongFlagArguments?.length ?? 0) > 0
-  ) {
-    return false;
-  }
-
-  const [{ DaemonClient }, { wrapCallResult }, { printCallOutput }] = await Promise.all([
-    import('./daemon/client.js'),
-    import('./result-utils.js'),
-    import('./cli/output-utils.js'),
-  ]);
-  const daemonClient = new DaemonClient({
-    configPath: configResolution.path,
-    configExplicit: configResolution.explicit,
-    rootDir,
-  });
-  const result = await daemonClient.callTool({
-    server: parsed.server,
-    tool: parsed.tool,
-    args: Object.keys(parsed.args).length > 0 ? parsed.args : undefined,
-    timeoutMs: resolveServerCallTimeout(parsed.timeoutMs, undefined, parsed.server),
-    disableOAuth: parsed.disableOAuth,
-  });
-  const { callResult } = wrapCallResult(result);
-  printCallOutput(callResult, result, parsed.output);
-  return true;
-}
-
-function resolveDaemonFastCallArgs(command: string, args: string[]): string[] | undefined {
-  if (command === 'call') {
-    return args;
-  }
-  return !command.includes('://') && /[.(]/.test(command) ? [command, ...args] : undefined;
-}
-
-function hasEphemeralServerFlag(args: readonly string[]): boolean {
-  const end = args.indexOf('--');
-  return (end === -1 ? args : args.slice(0, end)).some((token) => {
-    const flag = token.split('=', 1)[0];
-    return flag === '--http-url' || flag === '--sse' || flag === '--stdio';
-  });
-}
-
-function resolveExplicitCallServer(args: readonly string[]): string | undefined {
-  if (hasEphemeralServerFlag(args)) {
-    return undefined;
-  }
-  let serverFlag: string | undefined;
-  for (let index = 0; index < args.length; index += 1) {
-    const token = args[index];
-    if (!token) {
-      continue;
-    }
-    if (token === '--') break;
-    if (token === '--server') {
-      serverFlag = args[index + 1];
-      index += 1;
-      continue;
-    }
-    if (token.startsWith('--server=')) {
-      serverFlag = token.slice('--server='.length);
-      continue;
-    }
-    if (token.startsWith('-')) {
-      continue;
-    }
-    if (token.includes('://')) {
-      return undefined;
-    }
-    const separator = token.indexOf('.');
-    if (separator > 0) {
-      return token.slice(0, separator);
-    }
-    return serverFlag;
-  }
-  return serverFlag;
 }
 
 function isFastPathKeepAliveDisabled(server: string): boolean {

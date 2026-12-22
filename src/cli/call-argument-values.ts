@@ -1,5 +1,6 @@
 import { registeredFlags } from './command-options.js';
 import { expectValue } from './flag-utils.js';
+import { looksLikeHttpUrl } from './http-utils.js';
 import {
   parseJsonWithPrecision,
   parseNumberWithPrecision,
@@ -94,11 +95,37 @@ export function coerceValue(value: string, coercionMode: CoercionMode = 'default
 }
 
 // Negative numbers and text with spaces are data when a tool name is supplied separately.
-export function isCallName(token: string | undefined): token is string {
+function isCallName(token: string | undefined): token is string {
   return !!token && !/[\s=:]/.test(token) && !(token.startsWith('-') && Number.isFinite(Number(token)));
 }
 
 export function shouldPromoteSelectorToCommand(selector: string): boolean {
   const trimmed = selector.trim();
   return /\s/.test(trimmed) || /^(?:\.{1,2}\/|~\/|\/|[A-Za-z]:\\|\\\\)/.test(trimmed);
+}
+
+export function takeCallTargets(
+  positional: string[],
+  flags: { server: boolean; tool: boolean; stdio: boolean; http: boolean },
+  toolAlias = positional.some((arg) => /^tool[:=]/.test(arg))
+) {
+  const [first, second] = positional;
+  // Ad-hoc calls accept a name hint before the tool. Retain data in that slot instead of discarding it.
+  if ((flags.http || flags.stdio) && !flags.server && !flags.tool && isCallName(second)) {
+    const [tool] = positional.splice(1, 1);
+    const hint = isCallName(first) ? positional.shift() : undefined;
+    return { tool, selector: flags.http ? hint : undefined };
+  }
+  const hint =
+    isCallName(first) && (flags.tool || toolAlias || (flags.http && first.indexOf('.') > 0 && !first.endsWith('.')));
+  const needsSelector = !flags.server && (hint || (!flags.stdio && !flags.http));
+  const target = needsSelector ? positional.shift() : undefined;
+  const stdioCommand =
+    target && !flags.stdio && !flags.http && shouldPromoteSelectorToCommand(target) ? target : undefined;
+  const selector = stdioCommand ? undefined : target;
+  const next = positional[0];
+  const dotted = selector?.includes('.') && !looksLikeHttpUrl(selector);
+  const separateTool = (!dotted || (flags.http && isCallName(next))) && (!toolAlias || isCallName(next));
+  const tool = !flags.tool && separateTool && next && !/[=:]/.test(next) ? positional.shift() : undefined;
+  return { selector, stdioCommand, tool };
 }

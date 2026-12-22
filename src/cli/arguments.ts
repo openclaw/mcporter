@@ -1,6 +1,6 @@
 import { splitCommandLine } from './adhoc-server.js';
 import { parseLeadingCallExpression } from './call-argument-expression.js';
-import { isCallName, parseKeyValueToken, shouldPromoteSelectorToCommand } from './call-argument-values.js';
+import { parseKeyValueToken, shouldPromoteSelectorToCommand, takeCallTargets } from './call-argument-values.js';
 import { inferSelectorCommand } from './command-inference.js';
 import { CALL_TARGET_FLAGS, COMMAND_OPTIONS, GLOBAL_FLAGS, registeredFlags } from './command-options.js';
 import { CliUsageError } from './errors.js';
@@ -69,6 +69,25 @@ function suppliesCallTarget(token: string): boolean {
   return !expression || dot > 0;
 }
 
+function hasCallTarget(key: 'server' | 'tool', tokens: string[], flags: Set<string>): boolean {
+  if (flags.has(`--${key}`) || (key === 'server' && flags.has('--mcp'))) return true;
+  if (!tokens.length) return false;
+  const expression = parseLeadingCallExpression(tokens[0]!);
+  if (expression?.[key]) return true;
+  if (key === 'server') return false;
+  const target = takeCallTargets(
+    [...tokens],
+    {
+      server: flags.has('--server') || flags.has('--mcp'),
+      tool: false,
+      stdio: flags.has('--stdio'),
+      http: flags.has('--http-url') || flags.has('--sse'),
+    },
+    true
+  );
+  return !!target.tool;
+}
+
 export function parseCliArguments(argv: readonly string[]) {
   const globalFlags: FlagMap = {};
   const args: string[] = [];
@@ -77,11 +96,12 @@ export function parseCliArguments(argv: readonly string[]) {
   const seen = new Set<string>();
   const flags = new Set(beforeSeparator(argv).map((_, index) => readOption(argv, index).flag));
   const explicitServer = CALL_TARGET_FLAGS.some((flag) => flags.has(flag));
+  const adHoc = flags.has('--stdio') || flags.has('--http-url') || flags.has('--sse');
   let command = '';
   let registered = registeredFlags(command);
   let positionals = 0;
   let firstPositional: string | undefined;
-  let secondPositional: string | undefined;
+  const callPositionals: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
     if (token === '--') {
@@ -153,42 +173,35 @@ export function parseCliArguments(argv: readonly string[]) {
     if (command === 'call') {
       const selector = !positionals && !explicitServer && !seen.has('--server');
       const inlineTarget =
-        selector &&
-        (looksLikeHttpUrl(token) ||
-          (shouldPromoteSelectorToCommand(token) && !/^[^\s:=]+[:=]/.test(token)) ||
-          /^[a-z]:[\\/]/i.test(token) ||
-          /^[^:=]*\(/.test(token));
+        (!positionals && /^[^:=]*\(/.test(token)) ||
+        (selector &&
+          (looksLikeHttpUrl(token) ||
+            (shouldPromoteSelectorToCommand(token) && !/^[^\s:=]+[:=]/.test(token)) ||
+            /^[a-z]:[\\/]/i.test(token)));
       const named = inlineTarget ? undefined : parseKeyValueToken(token, value);
       if (named?.key === 'tool' || named?.key === 'server') {
         const alias = `--${named.key}`;
-        const serverFlag = flags.has('--server') || flags.has('--mcp') || seen.has('--server');
-        const positionalTool =
-          serverFlag || flags.has('--stdio')
-            ? isCallName(firstPositional)
-            : (!firstPositional?.includes('.') || flags.has('--http-url') || flags.has('--sse')) &&
-              isCallName(secondPositional);
-        const payload =
-          (named.key === 'server' ? serverFlag : flags.has('--tool') || seen.has('--tool') || positionalTool) ||
-          (firstPositional && parseLeadingCallExpression(firstPositional)?.[named.key]);
-        if (!payload) {
+        if (!seen.has(alias) && !hasCallTarget(named.key, callPositionals, flags)) {
           expectValue(named.key, named.rawValue, 1);
           seen.add(alias);
           if (!positionals) {
-            args.push(`${alias}=${named.rawValue}`);
-            i += named.consumed - 1;
-            continue;
+            flags.add(alias);
           }
         }
       }
       if (named) {
         // Bind a separate colon value before any downstream option scan can reinterpret it.
-        const dest = named.key === 'tool' || named.key === 'server' ? args : deferredArgs;
-        dest.push(named.consumed === 2 ? `${named.key}=${named.rawValue}` : token);
+        const bound = named.consumed === 2 ? `${named.key}=${named.rawValue}` : token;
+        const alias = named.key === 'tool' || named.key === 'server';
+        if (alias || adHoc) {
+          args.push(bound);
+          if (!alias || positionals) callPositionals.push(bound);
+        } else deferredArgs.push(bound);
         i += named.consumed - 1;
         continue;
       }
     }
-    if (positionals === 1) secondPositional = token;
+    if (command === 'call') callPositionals.push(token);
     firstPositional ??= token;
     positionals++;
     if (positionals > (spec.max ?? (spec.target ? 1 : 0))) {
@@ -199,8 +212,8 @@ export function parseCliArguments(argv: readonly string[]) {
   const spec = COMMAND_OPTIONS[command];
   if (spec?.target && (!spec.targetWhen || spec.targetWhen.some((flag) => seen.has(flag)))) {
     const suppliedByFlag = spec.targetFlags?.some((flag) => seen.has(flag));
-    const explicitCall = suppliedByFlag && seen.has('--tool');
-    if (command === 'call' && firstPositional && (!explicitCall || firstPositional.includes('('))) {
+    const needsSelector = !suppliedByFlag;
+    if (command === 'call' && firstPositional && (needsSelector || firstPositional.includes('('))) {
       if (!suppliesCallTarget(firstPositional)) positionals = 0;
     }
     const minimum = (spec.min ?? 1) - (suppliedByFlag ? 1 : 0);

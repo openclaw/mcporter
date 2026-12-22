@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { helpTarget, parseCliArguments } from '../src/cli/arguments.js';
@@ -156,9 +157,6 @@ describe('root argument parsing', () => {
     ['call', 'demo.echo', 'text=@never-read', '--future-argument='],
     ['demo.echo', '--future-argument', '   '],
     ['call', 'demo.'],
-    ['call', 'demo.', '--http-url=https://example.invalid/mcp'],
-    ['call', '--server=demo', '.tool'],
-    ['call', '--stdio=node', 'demo.'],
     ['demo.   '],
     ['call', 'My Server.()'],
     ['call', '()'],
@@ -185,6 +183,7 @@ describe('root argument parsing', () => {
     ['config', 'remove', '--', ''],
     ['config', 'remove', 'demo', '--', '--config='],
     ['call', 'demo.echo', 'server='],
+    ['call', 'demo.echo', 'server=other', 'tool='],
     ['call', '--http-url', 'https://example.invalid/mcp', 'demo', '-1.5', 'tool='],
     ['list-tools', '--timeout', ''],
     ['resources', 'demo', '   '],
@@ -193,6 +192,25 @@ describe('root argument parsing', () => {
   ])('stops before discovery for %j', async (...tokens) => {
     await expect(runCli(tokens)).rejects.toThrow(CliUsageError);
   });
+
+  it.each(['server', 'tool'] as const)(
+    'checks file-backed %s overrides after raw flags and before discovery',
+    async (key) => {
+      const read = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(Buffer.from(' \n'));
+      const args = ['call', 'demo.echo', key + '=@blank.txt'];
+      await expect(runCli([...args, '--config='])).rejects.toThrow('--config');
+      expect(read).not.toHaveBeenCalled();
+      await expect(runCli(args)).rejects.toThrow(key);
+      expect(read).toHaveBeenCalledExactlyOnceWith('blank.txt');
+      const target = key === 'server' ? '--tool=echo' : '--server=demo';
+      read.mockReturnValueOnce(Buffer.alloc(0));
+      await expect(runCli(['call', target, key + '=@empty.txt'])).rejects.toThrow(key);
+      read.mockReturnValueOnce(Buffer.from('fixture'));
+      const leading = parseCliArguments(['call', target, key + '=@name.txt']);
+      expect(parseCallArguments(leading.args.slice(1))[key]).toBe('fixture');
+      expect(discovery.resolveConfigPath).not.toHaveBeenCalled();
+    }
+  );
 
   it.each(CALL_TARGET_FLAGS)('validates named data in the original order around %s', async (flag) => {
     const target = [flag + '=fixture', '--tool=echo'];
@@ -279,7 +297,11 @@ describe('root argument parsing', () => {
     }
     const positional = parseCliArguments(['call', 'demo', 'echo', 'tool=']);
     expect(parseCallArguments(positional.args.slice(1))).toMatchObject({ tool: 'echo', args: { tool: '' } });
-    for (const target of [['--server', 'demo'], ['server=demo'], ['--stdio', 'node']]) {
+    for (const target of ['node ./server.mjs', 'https://example.invalid/mcp']) {
+      const parsed = parseCliArguments(['call', target, 'echo', 'tool=']);
+      expect(parseCallArguments(parsed.args.slice(1))).toMatchObject({ tool: 'echo', args: { tool: '' } });
+    }
+    for (const target of [['--server', 'demo'], ['server=demo'], ['--stdio', 'node', '--server', 'demo']]) {
       const parsed = parseCliArguments(['call', ...target, 'dotted.tool', 'tool=']);
       expect(parseCallArguments(parsed.args.slice(1))).toMatchObject({ tool: 'dotted.tool', args: { tool: '' } });
     }
@@ -326,10 +348,43 @@ describe('root argument parsing', () => {
     }
   );
 
+  it.each([['--server', 'demo'], ['server=demo'], ['--stdio', 'node'], ['--http-url', 'https://example.invalid/mcp']])(
+    'keeps a leading call expression with %s ahead of its positional data',
+    (...server) => {
+      const { args } = parseCliArguments(['call', ...server, 'echo(text: "hello")', '-33.8', 'tool=']);
+      expect(parseCallArguments(args.slice(1))).toMatchObject({
+        tool: 'echo',
+        args: { text: 'hello', tool: '' },
+        positionalArgs: [-33.8],
+      });
+    }
+  );
+
   it.each([
     ['--stdio', 'node'],
     ['--http-url', 'https://example.invalid/mcp'],
   ])('keeps ad-hoc %s tool data separate from selectors', (...transport) => {
+    for (const value of ['-1.5', '- first item']) {
+      const leading = parseCliArguments(['call', ...transport, value, 'echo']);
+      expect(parseCallArguments(leading.args.slice(1))).toMatchObject({
+        tool: 'echo',
+        positionalArgs: [value === '-1.5' ? -1.5 : value],
+      });
+    }
+    const dataFirst = parseCliArguments(['call', ...transport, 'query=OK', 'search', 'preview']);
+    expect(parseCallArguments(dataFirst.args.slice(1))).toMatchObject({
+      tool: 'search',
+      args: { query: 'OK' },
+      positionalArgs: ['preview'],
+    });
+    const numeric = parseCliArguments(['call', ...transport, '-1', 'search', 'tool=']);
+    expect(parseCallArguments(numeric.args.slice(1))).toMatchObject({
+      tool: 'search',
+      args: { tool: '' },
+      positionalArgs: [-1],
+    });
+    const bare = parseCliArguments(['call', ...transport, 'demo', 'echo', 'tool=']);
+    expect(parseCallArguments(bare.args.slice(1))).toMatchObject({ tool: 'echo', args: { tool: '' } });
     const hinted = parseCliArguments(['call', ...transport, 'server=demo', 'echo', '-1.5']);
     expect(parseCallArguments(hinted.args.slice(1))).toMatchObject({
       server: 'demo',
@@ -337,12 +392,23 @@ describe('root argument parsing', () => {
       positionalArgs: [-1.5],
     });
     for (const tool of [['--tool', 'echo'], ['echo'], ['tool=echo']]) {
-      if (transport[0] === '--stdio') {
-        const plain = parseCliArguments(['call', ...transport, ...tool, 'hello']);
-        expect(parseCallArguments(plain.args.slice(1))).toMatchObject({ tool: 'echo', positionalArgs: ['hello'] });
-      }
+      const named = parseCliArguments(['call', ...transport, 'demo', ...tool, '--', 'hello']);
+      expect(parseCallArguments(named.args.slice(1))).toMatchObject({ tool: 'echo', positionalArgs: ['hello'] });
       const { args } = parseCliArguments(['call', ...transport, ...tool, '-1.5', '- first item']);
       expect(parseCallArguments(args.slice(1))).toMatchObject({ tool: 'echo', positionalArgs: [-1.5, '- first item'] });
+    }
+  });
+
+  it.each([
+    ['--server=demo'],
+    ['--mcp', 'demo'],
+    ['server=demo'],
+    ['--stdio=node'],
+    ['--http-url=https://example.invalid/mcp'],
+  ])('accepts literal tool names with %s', (...server) => {
+    for (const tool of ['.tool', 'tool.']) {
+      const { args } = parseCliArguments(['call', ...server, tool]);
+      expect(parseCallArguments(args.slice(1)).tool).toBe(tool);
     }
   });
 
@@ -368,17 +434,11 @@ describe('root argument parsing', () => {
     expect(parseCallArguments(args.slice(1))).toMatchObject({ selector: 'demo', tool: '-echo' });
   });
 
-  it('keeps short HTTP server hints separate from literal tool arguments', () => {
-    const { args } = parseCliArguments([
-      'call',
-      '--http-url',
-      'https://example.invalid/mcp',
-      '--tool',
-      'echo',
-      '-x',
-      '--',
-      '-x',
-    ]);
+  it.each([
+    ['--stdio', 'node'],
+    ['--http-url', 'https://example.invalid/mcp'],
+  ])('keeps short %s hints separate from literal tool arguments', (...transport) => {
+    const { args } = parseCliArguments(['call', ...transport, '--tool', 'echo', '-x', '--', '-x']);
     expect(parseCallArguments(args.slice(1))).toMatchObject({ selector: '-x', tool: 'echo', positionalArgs: ['-x'] });
   });
 
@@ -408,6 +468,18 @@ describe('root argument parsing', () => {
   ])('overrides just the specified parts of a dotted selector with $aliases', ({ aliases, tool }) => {
     const { args } = parseCliArguments(['call', 'demo.foo.bar', ...aliases]);
     expect(parseCallArguments(args.slice(1))).toMatchObject({ server: 'other', tool, args: {} });
+  });
+
+  it('never promotes a positional path over an explicit transport', () => {
+    for (const hint of ['./demo', '/some/path', '~/hint']) {
+      const stdio = parseCliArguments(['call', '--stdio', 'node', '--stdio-arg', 'worker.mjs', '--tool', 'echo', hint]);
+      expect(parseCallArguments(stdio.args.slice(1)).ephemeral).toEqual({
+        stdioCommand: 'node',
+        stdioArgs: ['worker.mjs'],
+      });
+      const http = parseCliArguments(['call', '--http-url', 'https://example.invalid/mcp', '--tool', 'echo', hint]);
+      expect(parseCallArguments(http.args.slice(1)).ephemeral).toEqual({ httpUrl: 'https://example.invalid/mcp' });
+    }
   });
 
   it('keeps a working directory in an inline stdio command', () => {

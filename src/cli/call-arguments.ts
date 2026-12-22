@@ -7,9 +7,8 @@ import {
   type CoercionMode,
   coerceValue,
   DeferredNumericLiteral,
-  isCallName,
   parseKeyValueToken,
-  shouldPromoteSelectorToCommand,
+  takeCallTargets,
 } from './call-argument-values.js';
 import { buildUnknownCallFlagMessage } from './call-help.js';
 import { extractEphemeralServerFlags } from './ephemeral-flags.js';
@@ -49,6 +48,10 @@ export function parseCallArguments(args: string[]): CallArgsParseResult {
   };
 
   const { positional, literalPositional, coercionMode } = scanCallTokens(args, result);
+  while (positional[0] && /^(server|tool)[:=]/.test(positional[0])) {
+    const alias = parseKeyValueToken(positional[0], positional[1])!;
+    applyTrailingArguments(positional.splice(0, alias.consumed), result, coercionMode);
+  }
   applyLeadingCallExpression(positional, result);
   resolveSelectorAndTool(positional, result);
   applyTrailingArguments(positional, result, coercionMode);
@@ -145,32 +148,16 @@ function applyLeadingCallExpression(positional: string[], result: CallArgsParseR
 }
 
 function resolveSelectorAndTool(positional: string[], result: CallArgsParseResult): void {
-  const [first, second] = positional;
-  const toolAlias = positional.some((arg) => /^tool[:=]/.test(arg));
-  const httpAlias = isCallName(first) && (first.includes('.') || result.tool || isCallName(second) || toolAlias);
-  const needsSelector = !result.ephemeral?.stdioCommand && (!result.ephemeral?.httpUrl || httpAlias);
-  if (positional.length && !result.server && needsSelector) {
-    result.selector = positional.shift();
-  }
-  if (
-    !result.server &&
-    result.selector &&
-    shouldPromoteSelectorToCommand(result.selector) &&
-    !result.ephemeral?.stdioCommand
-  ) {
-    result.ephemeral = { ...result.ephemeral, stdioCommand: result.selector };
-    result.selector = undefined;
-  }
-  const nextPositional = positional[0];
-  if (
-    result.selector?.includes('.') &&
-    !looksLikeHttpUrl(result.selector) &&
-    !(result.ephemeral?.httpUrl && isCallName(nextPositional))
-  )
-    return;
-  if (toolAlias && !isCallName(nextPositional)) return;
-  if (!result.tool && nextPositional !== undefined && !nextPositional.includes('=') && !nextPositional.includes(':')) {
-    result.tool = positional.shift();
+  const { selector, stdioCommand, tool } = takeCallTargets(positional, {
+    server: !!result.server,
+    tool: !!result.tool,
+    stdio: !!result.ephemeral?.stdioCommand,
+    http: !!result.ephemeral?.httpUrl,
+  });
+  if (selector) result.selector = selector;
+  if (stdioCommand) result.ephemeral = { ...result.ephemeral, stdioCommand };
+  if (tool) {
+    result.tool = tool;
     result.toolFromPositional = true;
   }
 }
