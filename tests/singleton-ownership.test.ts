@@ -67,7 +67,7 @@ describe('single-user connection and owner contracts', () => {
           expect(definition?.env?.MCPORTER_CHROME_DEVTOOLS_RELAY_URL).toBe(
             configured ? 'http://127.0.0.1:28799/' : undefined
           );
-          expect(definition?.env?.MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS).toBe(configured ? '23000' : '20000');
+          expect(definition?.env?.MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS).toBe(configured ? '23000' : undefined);
           expect(definition?.env?.OPENCLAW_PROFILE).toBeUndefined();
         }
       } finally {
@@ -79,6 +79,11 @@ describe('single-user connection and owner contracts', () => {
       }
     }
   );
+  it('separates a shared Chrome timeout from the default per-launch budget', () => {
+    const explicit = { ...chrome(), env: { ...chrome().env, MCPORTER_CHROME_DEVTOOLS_RELAY_TIMEOUT_MS: '20000' } };
+    expect(connectionIdentity(chrome())).not.toBe(connectionIdentity(explicit));
+  });
+
   it('excludes aliases, descriptions, sources and view filters from generic identity', () => {
     expect(connectionIdentity(generic())).toBe(
       connectionIdentity({

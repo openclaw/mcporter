@@ -34,9 +34,18 @@ for (const conflictFirst of [true, false])
   it(`retains one real fixture child over authenticated relay after conflicts (conflict first=${conflictFirst})`, async () => {
     const relay = await createRelayFixture();
     const discoveredUrl = new URL(relay.definition.env!.MCPORTER_CHROME_DEVTOOLS_RELAY_URL!);
-    const discovery = vi
-      .spyOn(relayDiscovery, 'discoverOpenClawRelayUrl')
-      .mockResolvedValue({ reason: 'success', url: discoveredUrl });
+    const discoveryResult = (url = discoveredUrl) => {
+      const metadata = JSON.parse(relay.definition.env!.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR!);
+      metadata.browserUrl = url.origin;
+      metadata.wsEndpoint = `ws://${url.host}/cdp`;
+      metadata.auth.challengeUrl = new URL('/_openclaw/relay/auth/v2/challenge', url).toString();
+      metadata.auth.completeUrl = new URL('/_openclaw/relay/auth/v2/complete', url).toString();
+      return relayDiscovery.validateDiscoveryCommandResult(
+        { kind: 'success', stdout: Buffer.from(JSON.stringify(metadata)) },
+        metadata.auth.keyId
+      );
+    };
+    const discovery = vi.spyOn(relayDiscovery, 'discoverOpenClawRelayUrl').mockResolvedValue(discoveryResult());
     const root = await privateFixtureDirectory('mcp-chrome-');
     const previous = process.env.MCPORTER_DAEMON_DIR;
     process.env.MCPORTER_DAEMON_DIR = path.join(root, '.mcporter');
@@ -74,6 +83,7 @@ await server.connect(new StdioServerTransport());
         MCPORTER_CHROME_DEVTOOLS_RELAY_POLICY: 'require',
       };
       delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_URL;
+      delete env.MCPORTER_CHROME_DEVTOOLS_RELAY_DESCRIPTOR;
       const definition = {
         ...relay.definition,
         name: 'canonical',
@@ -172,18 +182,18 @@ await server.connect(new StdioServerTransport());
         });
         expect(relay.activeConnections).toBe(0);
         await expect(fs.stat(path.join(root, 'launches'))).rejects.toMatchObject({ code: 'ENOENT' });
-        discovery.mockResolvedValueOnce({ reason: 'success', url: discoveredUrl });
+        discovery.mockResolvedValueOnce(discoveryResult());
         await expect(a.callTool({ server: 'a', tool: 'identity' })).rejects.toMatchObject({
           code: 'relay_discovery_failed',
           message: expect.stringContaining('discovery-timeout'),
         });
         await expect(fs.stat(path.join(root, 'launches'))).rejects.toMatchObject({ code: 'ENOENT' });
         // A known pending owner remains reserved even when its next validation times out.
-        discovery.mockResolvedValue({ reason: 'success', url: new URL('http://127.0.0.1:1') });
+        discovery.mockResolvedValue(discoveryResult(new URL('http://127.0.0.1:1')));
         await expect(a.callTool({ server: 'a', tool: 'identity' })).rejects.toMatchObject({
           code: 'browser_owner_conflict',
         });
-        discovery.mockResolvedValue({ reason: 'success', url: discoveredUrl });
+        discovery.mockResolvedValue(discoveryResult());
       }
       const settled = await Promise.allSettled([
         a.callTool({ server: 'a', tool: 'identity' }),
@@ -216,14 +226,14 @@ await server.connect(new StdioServerTransport());
         endpoint: undefined,
       });
       expect(host.status().browserOwner).toEqual(ownerBeforeTimeout);
-      discovery.mockResolvedValue({ reason: 'success', url: discoveredUrl });
+      discovery.mockResolvedValue(discoveryResult());
       expect(fixtureResult(await a.callTool({ server: 'a', tool: 'identity' })).id).toBe(first.id);
       expect(host.status().servers[0]?.chromeDevtoolsRelay).toMatchObject({ route: 'relay', reason: 'success' });
-      discovery.mockResolvedValue({ reason: 'success', url: new URL('http://127.0.0.1:1') });
+      discovery.mockResolvedValue(discoveryResult(new URL('http://127.0.0.1:1')));
       await expect(a.callTool({ server: 'a', tool: 'identity' })).rejects.toMatchObject({
         code: 'browser_owner_conflict',
       });
-      discovery.mockResolvedValue({ reason: 'success', url: discoveredUrl });
+      discovery.mockResolvedValue(discoveryResult());
       const bundlePath = path.join(root, 'generated.cjs');
       await generateCli({
         serverRef: 'canonical',

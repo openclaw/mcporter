@@ -2,6 +2,14 @@ import { createHmac, hash, timingSafeEqual } from 'node:crypto';
 
 export const BROWSER_RELAY_AUTH_LABEL = 'openclaw.browser-relay.auth';
 export const BROWSER_RELAY_AUTH_VERSION = 2;
+export type BrowserRelayAuthProtocol = { readonly version: 2 } | { readonly version: 3; readonly audience: string };
+export const BROWSER_RELAY_AUTH_V3_CHALLENGE_PATH = '/_openclaw/relay/auth/v3/challenge';
+export const BROWSER_RELAY_AUTH_V3_COMPLETE_PATH = '/_openclaw/relay/auth/v3/complete';
+export function isBrowserRelayAudience(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = /^(relay|gateway):([1-9][0-9]{0,4})$/u.exec(value);
+  return !!match && Number(match[2]) <= 65535;
+}
 export const BROWSER_RELAY_CHALLENGE_MAX_LIFETIME_MS = 10_000;
 export const BROWSER_RELAY_CLOCK_SKEW_MS = 30_000;
 export const BROWSER_RELAY_AUTH_CHALLENGE_PATH = '/_openclaw/relay/auth/v2/challenge';
@@ -41,11 +49,12 @@ export function deriveBrowserRelayKeyId(key: Uint8Array): string {
 export function canonicalizeBrowserRelayProof(
   proofKind: BrowserRelayProofKind,
   fields: BrowserRelayProofFields,
-  clientProof?: string
+  clientProof?: string,
+  protocol: BrowserRelayAuthProtocol = { version: 2 }
 ): Buffer {
   const canonical: Array<string | number> = [
     BROWSER_RELAY_AUTH_LABEL,
-    BROWSER_RELAY_AUTH_VERSION,
+    protocol.version,
     proofKind,
     fields.keyId,
     fields.instanceId,
@@ -54,6 +63,7 @@ export function canonicalizeBrowserRelayProof(
     fields.serverNonce,
     fields.issuedAtMs,
     fields.expiresAtMs,
+    ...(protocol.version === 3 ? [protocol.audience] : []),
     fields.role,
     fields.transport,
     fields.method,
@@ -75,11 +85,12 @@ export function createBrowserRelayProof(
   key: Uint8Array,
   proofKind: BrowserRelayProofKind,
   fields: BrowserRelayProofFields,
-  clientProof?: string
+  clientProof?: string,
+  protocol: BrowserRelayAuthProtocol = { version: 2 }
 ): string {
   assertRelayKey(key);
   return createHmac('sha256', key)
-    .update(canonicalizeBrowserRelayProof(proofKind, fields, clientProof))
+    .update(canonicalizeBrowserRelayProof(proofKind, fields, clientProof, protocol))
     .digest('base64url');
 }
 
@@ -88,11 +99,12 @@ export function verifyBrowserRelayProof(
   proofKind: BrowserRelayProofKind,
   fields: BrowserRelayProofFields,
   proof: string,
-  clientProof?: string
+  clientProof?: string,
+  protocol: BrowserRelayAuthProtocol = { version: 2 }
 ): boolean {
   if (!isCanonicalBase64Url(proof, 32)) return false;
   const actual = Buffer.from(proof, 'base64url');
-  const expected = Buffer.from(createBrowserRelayProof(key, proofKind, fields, clientProof), 'base64url');
+  const expected = Buffer.from(createBrowserRelayProof(key, proofKind, fields, clientProof, protocol), 'base64url');
   return actual.byteLength === expected.byteLength && timingSafeEqual(actual, expected);
 }
 

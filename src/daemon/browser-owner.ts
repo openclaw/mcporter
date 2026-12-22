@@ -5,7 +5,8 @@ import {
   chromeDevtoolsRelayEnvironmentKeys,
   ChromeDevtoolsRelayDiscoveryError,
   type ChromeDevtoolsRelayDecision,
-  resolveChromeDevtoolsRelayRuntimeIdentity,
+  resolveChromeDevtoolsRelayRuntimeSnapshot,
+  type ChromeDevtoolsRelayRuntimeSnapshot,
   resolveChromeDevtoolsRelayPolicy,
 } from '../chrome-devtools-relay.js';
 import { type ServerDefinition } from '../config-schema.js';
@@ -24,9 +25,15 @@ import { daemonBaseDir } from './paths.js';
 
 export class BrowserOwnerConflict extends Error {
   readonly code = 'browser_owner_conflict';
-  constructor(reason: string) {
+  constructor(reason: string, recovery: 'retire' | 'retry' | 'restore' = 'retire') {
     super(
-      `Existing Chrome request refused: ${reason}. Use the canonical Chrome definition; if changing an existing owner, drain and stop the daemon first. This request was not retried.`
+      `Existing Chrome request refused: ${reason}. ${
+        recovery === 'restore'
+          ? 'Restore the intended listener, then make a new explicit request.'
+          : recovery === 'retry'
+            ? 'Make a new explicit request to authenticate the upgraded listener.'
+            : 'Use the canonical Chrome definition; if changing an existing owner, drain and stop the daemon first.'
+      } This request was not retried.`
     );
   }
 }
@@ -86,7 +93,7 @@ function supportedOwner(definition: ServerDefinition): boolean {
 /** The synchronous reservation also owns asynchronous discovery and every later generation. */
 export class BrowserOwner {
   private identity?: string;
-  private logicalIdentity?: Promise<string>;
+  private logicalIdentity?: Promise<ChromeDevtoolsRelayRuntimeSnapshot>;
   private discoveryFailure?: ChromeDevtoolsRelayDecision;
   get discoveryDecision(): ChromeDevtoolsRelayDecision | undefined {
     return this.discoveryFailure;
@@ -95,6 +102,9 @@ export class BrowserOwner {
   private readonly canonical: readonly ResolvedServerDefinition[];
   get reserved(): boolean {
     return this.identity !== undefined;
+  }
+  async relayDescriptor() {
+    return (await this.logicalIdentity)?.relay?.descriptor;
   }
   constructor(canonical: readonly ResolvedServerDefinition[]) {
     this.canonical = canonical.filter(supportedOwner);
@@ -139,9 +149,12 @@ export class BrowserOwner {
     return configured;
   }
 
-  async resolveIdentity(definition: ServerDefinition): Promise<string> {
+  async resolveIdentity(
+    definition: ServerDefinition,
+    upgradeTransport?: (authenticate: () => Promise<boolean>) => Promise<boolean>
+  ): Promise<string> {
     const resolve = () =>
-      resolveChromeDevtoolsRelayRuntimeIdentity(
+      resolveChromeDevtoolsRelayRuntimeSnapshot(
         chromeDevtoolsRelayEnvironmentKeys([definition], definition.env),
         definition.env
       );
@@ -151,8 +164,8 @@ export class BrowserOwner {
         throw error;
       });
     }
-    let retained: string;
-    let current: string;
+    let retained: ChromeDevtoolsRelayRuntimeSnapshot;
+    let current: ChromeDevtoolsRelayRuntimeSnapshot;
     try {
       retained = await this.logicalIdentity;
       current = await resolve();
@@ -162,11 +175,30 @@ export class BrowserOwner {
       }
       throw error;
     }
-    if (retained !== current)
-      throw new BrowserOwnerConflict(
-        'relay endpoint, credential generation or security context changed; explicit retirement is required'
-      );
+    if (retained.identity !== current.identity) {
+      const before = retained.relay;
+      const after = current.relay;
+      if (
+        retained.configurationIdentity !== current.configurationIdentity ||
+        !before ||
+        !after ||
+        before.keyId !== after.keyId ||
+        before.descriptor.url.toString() !== after.descriptor.url.toString() ||
+        before.descriptor.listener !== after.descriptor.listener ||
+        before.descriptor.protocol.version !== 2 ||
+        after.descriptor.protocol.version !== 3
+      )
+        throw new BrowserOwnerConflict(
+          'relay endpoint, credential generation or security context changed; explicit retirement is required'
+        );
+      if (!upgradeTransport)
+        throw new BrowserOwnerConflict('the intended listener requires a protocol upgrade before dispatch', 'retry');
+      // The broker owns eligibility, authentication, and retirement in its serialized generation.
+      if (!(await upgradeTransport(after.authenticate)))
+        throw new BrowserOwnerConflict('the intended relay listener could not authenticate', 'restore');
+      this.logicalIdentity = Promise.resolve(current);
+    }
     this.discoveryFailure = undefined;
-    return retained;
+    return current.identity;
   }
 }

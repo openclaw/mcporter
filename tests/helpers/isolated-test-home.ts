@@ -1,3 +1,4 @@
+import { privateFixtureDirectory, removePrivateFixtureDirectory } from './private-directory.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,7 +21,7 @@ export interface IsolatedTestHome {
  */
 export async function createIsolatedTestHome(prefix: string): Promise<IsolatedTestHome> {
   const originalEnv = { ...process.env };
-  const ambientRoot = await fs.mkdtemp(path.join(os.tmpdir(), `${prefix}-ambient-`));
+  const ambientRoot = await privateFixtureDirectory(`${prefix}-ambient-`);
   const ambientVaultPath = path.join(ambientRoot, 'mcporter', 'credentials.json');
   await fs.mkdir(path.dirname(ambientVaultPath), { recursive: true });
   await fs.writeFile(ambientVaultPath, AMBIENT_VAULT_SENTINEL, { encoding: 'utf8', mode: 0o600 });
@@ -29,7 +30,7 @@ export async function createIsolatedTestHome(prefix: string): Promise<IsolatedTe
   // the suite installs its isolated HOME/XDG environment.
   process.env.XDG_DATA_HOME = ambientRoot;
 
-  const homeDir = await fs.mkdtemp(path.join(os.tmpdir(), `${prefix}-home-`));
+  const homeDir = await privateFixtureDirectory(`${prefix}-home-`);
   const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(homeDir);
   process.env.HOME = homeDir;
   process.env.USERPROFILE = homeDir;
@@ -56,10 +57,7 @@ export async function createIsolatedTestHome(prefix: string): Promise<IsolatedTe
       } finally {
         homedirSpy.mockRestore();
         process.env = { ...originalEnv };
-        await Promise.all([
-          fs.rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }),
-          fs.rm(ambientRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }),
-        ]);
+        await Promise.all([removePrivateFixtureDirectory(homeDir), removePrivateFixtureDirectory(ambientRoot)]);
       }
     },
   };

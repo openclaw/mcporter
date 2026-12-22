@@ -14,7 +14,7 @@ import { StreamableHTTPClientTransport as LegacyHttpTransport } from '@modelcont
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ServerDefinition } from '../src/config.js';
 import { createRuntime } from '../src/runtime.js';
-import { makeShortTempDir } from './fixtures/test-helpers.js';
+import { makeShortTempDir, removeShortTempDir } from './fixtures/test-helpers.js';
 import { closeFixtureResources, stopFixtureChild as stopChild } from './helpers/fixture-lifecycle.js';
 import { budget } from './helpers/timing.js';
 
@@ -372,7 +372,7 @@ describe('fixture child lifecycle', () => {
       await expect(startHttpFixture('modern', serverPath, 50)).rejects.toThrow('did not become ready');
       expect([...spawnedChildren].filter((child) => !existing.has(child))).toHaveLength(0);
     } finally {
-      await fs.rm(tempDir, { recursive: true, force: true });
+      await removeShortTempDir(tempDir);
     }
   });
 
@@ -393,7 +393,7 @@ describe('fixture child lifecycle', () => {
       await Promise.all(partialChildren.map((child) => stopChild(child)));
       expect([...spawnedChildren].filter((child) => !existing.has(child))).toHaveLength(0);
     } finally {
-      await fs.rm(tempDir, { recursive: true, force: true });
+      await removeShortTempDir(tempDir);
     }
   });
 });
@@ -456,7 +456,7 @@ async function withConfig<T>(
   try {
     return await run(configPath, env, tempDir);
   } finally {
-    await fs.rm(tempDir, { recursive: true, force: true });
+    await removeShortTempDir(tempDir);
   }
 }
 

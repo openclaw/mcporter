@@ -23,12 +23,15 @@ it.each(['list', 'list-all', 'call'] as const)('allows cumulative relay startup 
   vi.stubEnv('MCPORTER_CALL_TIMEOUT', '');
   process.exitCode = undefined;
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const startupMs = 45_000 + 5 * 40_000 + 20_000;
   const runtime = {
     getDefinitions: () => [chrome],
     getDefinition: () => chrome,
-    listTools: () => new Promise((resolve) => setTimeout(() => resolve([{ name: 'list_pages' }]), 35_000)),
+    listTools: () => new Promise((resolve) => setTimeout(() => resolve([{ name: 'list_pages' }]), startupMs)),
     callTool: () =>
-      new Promise((resolve) => setTimeout(() => resolve({ content: [{ type: 'text', text: 'relay ready' }] }), 70_000)),
+      new Promise((resolve) =>
+        setTimeout(() => resolve({ content: [{ type: 'text', text: 'relay ready' }] }), startupMs)
+      ),
     close: vi.fn().mockResolvedValue(undefined),
   } as unknown as Runtime;
   const operation =
@@ -36,7 +39,7 @@ it.each(['list', 'list-all', 'call'] as const)('allows cumulative relay startup 
       ? handleCall(runtime, ['browser.list_pages'])
       : handleList(runtime, mode === 'list' ? ['browser', '--json'] : ['--json']);
   const outcome = Promise.allSettled([operation]);
-  await vi.advanceTimersByTimeAsync(70_001);
+  await vi.advanceTimersByTimeAsync(startupMs + 1);
   expect(await outcome).toEqual([{ status: 'fulfilled', value: undefined }]);
   expect(process.exitCode).toBeUndefined();
   const output = log.mock.calls.map(([text]) => String(text)).join('\n');
