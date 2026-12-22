@@ -23,7 +23,7 @@ describe('Sem example repository selection', () => {
     expect(servers[0]?.command).toMatchObject({
       kind: 'stdio',
       command: 'npx',
-      args: ['-y', '@ataraxy-labs/sem@0.27.0', 'mcp'],
+      args: ['-y', '@ataraxy-labs/sem@0.30.1', 'mcp'],
       cwd: repo,
     });
     expect(servers[0]?.env).toMatchObject({

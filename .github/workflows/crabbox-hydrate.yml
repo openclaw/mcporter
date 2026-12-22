@@ -57,13 +57,20 @@ jobs:
         run: |
           set -euo pipefail
           case "$(uname -s)-$(uname -m)" in
-            Linux-x86_64) target=bun-linux-x64 ;;
-            Linux-aarch64) target=bun-linux-aarch64 ;;
+            Linux-x86_64)
+              target=bun-linux-x64
+              sha256=a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
+              ;;
+            Linux-aarch64)
+              target=bun-linux-aarch64
+              sha256=24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159
+              ;;
             *) echo "Unsupported Crabbox Bun platform" >&2; exit 1 ;;
           esac
           destination="$RUNNER_TEMP/mcporter-bun"
           mkdir -p "$destination"
           curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/$target.zip" -o "$destination/bun.zip"
+          printf '%s  %s\n' "$sha256" "$destination/bun.zip" | sha256sum -c -
           unzip -qo "$destination/bun.zip" -d "$destination"
           echo "$destination/$target" >> "$GITHUB_PATH"
 
