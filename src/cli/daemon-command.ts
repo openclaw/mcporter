@@ -118,7 +118,7 @@ async function handleDaemonStart(args: string[], options: DaemonCliOptions, clie
     return;
   }
 
-  const existing = await client.status();
+  const existing = await client.statusForStart();
   if (existing) {
     console.log(`Daemon already running (pid ${existing.pid}).`);
     return;

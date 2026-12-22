@@ -1,8 +1,8 @@
 import { requestDaemon } from './socket-rpc.js';
 import { normalizeSupportedJson } from '../json-precision.js';
-import { writeJsonFile } from '../fs-json.js';
+import { readJsonFile, writeJsonFile } from '../fs-json.js';
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs/promises';
+import { isPreviousBoot, readBootIdentity, unverifiedRetirement } from './boot-identity.js';
 import { loadServerDefinitions, type ServerDefinition } from '../config.js';
 import { isKeepAliveServer } from '../lifecycle.js';
 import {
@@ -45,21 +45,6 @@ export interface DaemonPaths {
   readonly key: string;
   readonly socketPath: string;
   readonly metadataPath: string;
-}
-
-interface DaemonMetadata {
-  readonly pid: number;
-  readonly protocolVersion?: number;
-  readonly socketPath: string;
-  readonly configPath: string;
-  readonly configMtimeMs?: number | null;
-  readonly configLayers?: Array<{ path: string; mtimeMs: number | null }>;
-  readonly startedAt: number;
-  readonly logPath?: string | null;
-  readonly relayRuntimeIdentityVersion?: number;
-  readonly relayRuntimeIdentity?: string;
-  readonly relayEnvironmentKeys?: string[];
-  readonly oauthNoBrowser?: boolean;
 }
 
 export function resolveDaemonPaths(_configPath: string): DaemonPaths {
@@ -124,6 +109,10 @@ export class DaemonClient {
 
   async status(timeoutMs?: number): Promise<StatusResult | null> {
     return await this.readVerifiedStatus(timeoutMs);
+  }
+
+  async statusForStart(timeoutMs?: number): Promise<StatusResult | null> {
+    return this.readVerifiedStatus(timeoutMs, true);
   }
 
   async stop(): Promise<void> {
@@ -286,16 +275,11 @@ export class DaemonClient {
   private async ensureDaemonStatus(timeoutMs?: number): Promise<StatusResult> {
     await secureDaemonDirectory();
     await assertLegacyDrained();
-    const current = await this.readVerifiedStatus(timeoutMs);
+    const current = await this.statusForStart(timeoutMs);
     if (current) {
       this.requirePrecisionCapability(current);
       return current;
     }
-    const previous = await readDaemonMetadata(this.metadataPath);
-    if (previous && !isProcessRunning(previous.pid))
-      throw new Error(
-        'Previous daemon exited unexpectedly; verify retirement of its transports before deliberate recovery. No replacement was launched.'
-      );
     this.startingPromise ??= (async () => {
       const { launchDaemonDetached } = await import('./launch.js');
       await launchDaemonDetached({
@@ -314,15 +298,22 @@ export class DaemonClient {
     return await this.startingPromise;
   }
 
-  private async readVerifiedStatus(timeoutMs?: number): Promise<StatusResult | null> {
-    const metadata = await readDaemonMetadata(this.metadataPath);
+  private async readVerifiedStatus(timeoutMs?: number, starting = false): Promise<StatusResult | null> {
+    // A live authenticated host can repair a damaged record. Only ENOENT means there was no record.
+    const metadata = await readJsonFile<StatusResult | null>(this.metadataPath).catch(() => null);
     if (metadata && metadata.protocolVersion !== DAEMON_PROTOCOL_VERSION && isProcessRunning(metadata.pid))
       throw new Error('Incompatible daemon: upgrade clients and use deliberate daemon cutover.');
     let result: StatusResult;
     try {
       result = await this.sendRequest<StatusResult>('status', {}, timeoutMs);
     } catch (error) {
-      if (isTransportError(error) && (!metadata || !isProcessRunning(metadata.pid))) return null;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (metadata !== undefined && (code === 'ENOENT' || code === 'ECONNREFUSED')) {
+        if (!starting && (!metadata || !isProcessRunning(metadata.pid))) return null;
+        if (isPreviousBoot(metadata, this.socketPath, await readBootIdentity(this.metadataPath))) return null;
+        throw new Error(unverifiedRetirement, { cause: error });
+      }
+      if (isTransportError(error) && metadata === undefined) return null;
       throw error;
     }
     if (
@@ -396,13 +387,4 @@ function resolveDaemonTimeout(override?: number): number {
     return DEFAULT_DAEMON_TIMEOUT_MS;
   }
   return parsed;
-}
-
-async function readDaemonMetadata(metadataPath: string): Promise<DaemonMetadata | null> {
-  try {
-    const raw = await fs.readFile(metadataPath, 'utf8');
-    return JSON.parse(raw) as DaemonMetadata;
-  } catch {
-    return null;
-  }
 }

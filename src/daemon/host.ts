@@ -8,7 +8,8 @@ import { idleTimerDelay } from './idle-timer.js';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { withFileLock, writeJsonFile } from '../fs-json.js';
+import { readJsonFile, withFileLock, writeJsonFile } from '../fs-json.js';
+import { checkRecoveryFile, isPreviousBoot, readBootIdentity, unverifiedRetirement } from './boot-identity.js';
 import { DaemonBroker, BrokerError, ExpiredViewError } from './broker.js';
 import { canonicalUserConfiguration } from './browser-owner.js';
 import { BrowserProtocolMinimumError } from './browser-protocol-minimum.js';
@@ -46,12 +47,14 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
     logAllServers: options.logAllServers ?? false,
     servers: options.logServers ?? new Set(),
   });
+  const bootIdentity = await readBootIdentity(options.metadataPath);
   const startedAt = Date.now();
   const status = (): StatusResult => ({
     pid: process.pid,
     protocolVersion: DAEMON_PROTOCOL_VERSION,
     relayRuntimeIdentityVersion: CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION,
     startedAt,
+    bootIdentity,
     configPath: '',
     socketPath: options.socketPath,
     logPath: options.logPath,
@@ -212,18 +215,13 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
       await writeJsonFile(options.metadataPath, live);
       return;
     }
-    const metadata = await fs
-      .readFile(options.metadataPath, 'utf8')
-      .then((value) => JSON.parse(value) as { pid: number })
-      .catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') throw error;
-        return undefined;
-      });
-    if (metadata)
-      throw new BrokerError(
-        'daemon_unresponsive',
-        'Previous daemon retirement is unverified; inspect its transports before deliberate recovery.'
-      );
+    const metadata = await readJsonFile<StatusResult | null>(options.metadataPath);
+    if (metadata !== undefined) {
+      if (!isPreviousBoot(metadata, options.socketPath, bootIdentity))
+        throw new BrokerError('daemon_unresponsive', unverifiedRetirement);
+      await checkRecoveryFile(options.metadataPath, 'metadata');
+      await checkRecoveryFile(options.socketPath, 'socket');
+    }
     if (process.platform !== 'win32')
       await fs.unlink(options.socketPath).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
