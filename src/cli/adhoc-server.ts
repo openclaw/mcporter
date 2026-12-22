@@ -69,9 +69,7 @@ export function resolveEphemeralServer(spec: EphemeralServerSpec): EphemeralServ
   if (env) persistedEntry.env = env;
   if (command.kind === 'http' && spec.headers && Object.keys(spec.headers).length)
     persistedEntry.headers = spec.headers;
-  if (lifecycle)
-    persistedEntry.lifecycle =
-      lifecycle.mode === 'keep-alive' && lifecycle.idleTimeoutMs !== undefined ? lifecycle : lifecycle.mode;
+  if (lifecycle) persistedEntry.lifecycle = lifecycle.mode;
   if (command.kind === 'stdio' && spec.cwd) persistedEntry.cwd = spec.cwd;
   return { definition, name, persistedEntry };
 }

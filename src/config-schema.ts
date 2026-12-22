@@ -32,9 +32,11 @@ const RawLifecycleSchema = z
       idleTimeoutMs: z
         .number()
         .int()
-        .positive()
+        .nonnegative()
         .optional()
-        .describe('Idle timeout in milliseconds before disconnecting'),
+        .describe(
+          'Keep-alive idle timeout in milliseconds. Defaults to 14400000 (4 hours). Set 0 to disable idle retirement.'
+        ),
     }),
   ])
   .describe('Server connection lifecycle: keep-alive maintains persistent connections, ephemeral connects on-demand');

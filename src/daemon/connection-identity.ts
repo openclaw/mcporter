@@ -8,6 +8,7 @@ import {
   configuredRelayTimeoutMs,
 } from '../chrome-devtools-relay.js';
 import type { ServerDefinition } from '../config.js';
+import { DEFAULT_KEEP_ALIVE_IDLE_TIMEOUT_MS } from '../lifecycle.js';
 import { stableJsonStringify } from '../stable-json.js';
 import { resolveCommandArgument, resolveCommandArguments } from '../runtime/utils.js';
 import { childEnvWithoutVaultSecrets } from '../oauth-vault-encryption.js';
@@ -147,7 +148,9 @@ export function connectionIdentity(definition: ResolvedServerDefinition): string
         env,
         credentialOwner,
         idleTimeoutMs:
-          !chrome && definition.lifecycle?.mode === 'keep-alive' ? definition.lifecycle.idleTimeoutMs : undefined,
+          !chrome && definition.lifecycle?.mode === 'keep-alive'
+            ? (definition.lifecycle.idleTimeoutMs ?? DEFAULT_KEEP_ALIVE_IDLE_TIMEOUT_MS)
+            : undefined,
         protocolVersion: definition.protocolVersion ?? 'auto',
         httpFetch: definition.httpFetch ?? 'default',
         chromeDevtoolsRelay: chrome ? env.MCPORTER_CHROME_DEVTOOLS_RELAY_POLICY : undefined,

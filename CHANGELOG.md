@@ -2,6 +2,7 @@
 
 ## [0.18.2] - Unreleased
 
+- Generic keep-alive servers now stop after four idle hours by default, so the next call can lose session state. Set `lifecycle.idleTimeoutMs` to `0` to opt out (#535).
 - Recover automatically after a verified reboot on the same Linux or macOS host without replaying calls. Thanks @stone-w4tch3r (#491, #525).
 - Development: use the tiny AWS Crabbox class and automatic root disk sizing for routine checks.
 

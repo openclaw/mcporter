@@ -11,7 +11,7 @@ describe('keep-alive environment overrides', () => {
   it('forces named servers into keep-alive mode', async () => {
     vi.stubEnv('MCPORTER_KEEPALIVE', ' custom , unused ');
     const { resolveLifecycle } = await import('../src/lifecycle.js');
-    expect(resolveLifecycle('custom', undefined, command)).toEqual({ mode: 'keep-alive' });
+    expect(resolveLifecycle('custom', undefined, command)).toEqual({ mode: 'keep-alive', idleTimeoutMs: 14_400_000 });
   });
 
   it('forces default keep-alive servers off by canonical command name', async () => {
@@ -25,13 +25,17 @@ describe('keep-alive environment overrides', () => {
     vi.stubEnv('MCPORTER_KEEPALIVE', 'CUSTOM');
     vi.stubEnv('MCPORTER_DISABLE_KEEPALIVE', '*');
     const { resolveLifecycle } = await import('../src/lifecycle.js');
-    expect(resolveLifecycle('custom', 'ephemeral', command)).toEqual({ mode: 'keep-alive' });
+    expect(resolveLifecycle('custom', 'ephemeral', command)).toEqual({ mode: 'keep-alive', idleTimeoutMs: 14_400_000 });
+    for (const idleTimeoutMs of [0, 1500]) {
+      const lifecycle = { mode: 'keep-alive' as const, idleTimeoutMs };
+      expect(resolveLifecycle('custom', lifecycle, command)).toEqual(lifecycle);
+    }
     expect(resolveLifecycle('other', 'keep-alive', command)).toBeUndefined();
   });
 
   it('supports wildcard opt-in', async () => {
     vi.stubEnv('MCPORTER_KEEPALIVE', '*');
     const { resolveLifecycle } = await import('../src/lifecycle.js');
-    expect(resolveLifecycle('anything', undefined, command)).toEqual({ mode: 'keep-alive' });
+    expect(resolveLifecycle('anything', undefined, command)).toEqual({ mode: 'keep-alive', idleTimeoutMs: 14_400_000 });
   });
 });

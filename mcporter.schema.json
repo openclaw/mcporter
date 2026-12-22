@@ -341,9 +341,9 @@
                     "description": "Connection lifecycle mode"
                   },
                   "idleTimeoutMs": {
-                    "description": "Idle timeout in milliseconds before disconnecting",
+                    "description": "Keep-alive idle timeout in milliseconds. Defaults to 14400000 (4 hours). Set 0 to disable idle retirement.",
                     "type": "integer",
-                    "exclusiveMinimum": 0,
+                    "minimum": 0,
                     "maximum": 9007199254740991
                   }
                 },

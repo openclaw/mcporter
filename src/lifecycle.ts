@@ -1,5 +1,11 @@
 import type { CommandSpec, RawLifecycle, ServerDefinition, ServerLifecycle } from './config-schema.js';
 
+export const DEFAULT_KEEP_ALIVE_IDLE_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+
+export function keepAliveLifecycle(idleTimeoutMs = DEFAULT_KEEP_ALIVE_IDLE_TIMEOUT_MS) {
+  return { mode: 'keep-alive' as const, idleTimeoutMs };
+}
+
 const DEFAULT_KEEP_ALIVE = new Set(['chrome-devtools', 'mobile-mcp', 'playwright', 'cloudbase']);
 
 const includeOverride = parseList(process.env.MCPORTER_KEEPALIVE);
@@ -28,14 +34,14 @@ export function resolveLifecycle(
   const matches = (names: Set<string>) =>
     names.has('*') || names.has(name.toLowerCase()) || (canonicalName !== undefined && names.has(canonicalName));
 
+  const lifecycle = rawLifecycle ? coerceLifecycle(rawLifecycle) : undefined;
   if (matches(includeOverride)) {
-    return { mode: 'keep-alive' };
+    return lifecycle?.mode === 'keep-alive' ? lifecycle : keepAliveLifecycle();
   }
   if (matches(excludeOverride)) {
     return undefined;
   }
 
-  const lifecycle = rawLifecycle ? coerceLifecycle(rawLifecycle) : undefined;
   if (lifecycle) {
     return lifecycle;
   }
@@ -45,7 +51,7 @@ export function resolveLifecycle(
     return { mode: 'ephemeral' };
   }
   if (matches(DEFAULT_KEEP_ALIVE)) {
-    return { mode: 'keep-alive' };
+    return keepAliveLifecycle();
   }
   return undefined;
 }
@@ -83,9 +89,9 @@ function coerceLifecycle(raw: RawLifecycle): ServerLifecycle | undefined {
   if (mode === 'ephemeral') return { mode };
   if (mode !== 'keep-alive') return undefined;
   const idle = typeof raw === 'object' && raw.mode === 'keep-alive' ? raw.idleTimeoutMs : undefined;
-  return typeof idle === 'number' && Number.isFinite(idle) && idle >= 1
-    ? { mode, idleTimeoutMs: Math.trunc(idle) }
-    : { mode };
+  return keepAliveLifecycle(
+    typeof idle === 'number' && Number.isFinite(idle) && (idle === 0 || idle >= 1) ? Math.trunc(idle) : undefined
+  );
 }
 
 export function isKeepAliveServer(definition: ServerDefinition | undefined): boolean {

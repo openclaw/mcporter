@@ -123,6 +123,36 @@ describe('daemon broker transport capacity', () => {
     }
   });
 
+  it('shares the four-hour deadline with older clients and separates opt-outs and environments', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const broker = new DaemonBroker();
+    const fourHours = 14_400_000;
+    const call = async (id: number, idleTimeoutMs?: number) => {
+      const invoke = await session(broker, id, { ...remote, lifecycle: { mode: 'keep-alive', idleTimeoutMs } });
+      await invoke();
+    };
+    try {
+      await call(0);
+      await call(0, 0);
+      await call(1);
+      expect(broker.status().servers.map((entry) => entry.idleTimeoutMs)).toEqual([fourHours, 0, fourHours]);
+      await vi.advanceTimersByTimeAsync(fourHours - 1);
+      expect(closedIndexes()).toEqual([]);
+      await call(0, fourHours);
+      expect(runtimes).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(closedIndexes()).toEqual([2]);
+      await vi.advanceTimersByTimeAsync(fourHours - 1);
+      expect(closedIndexes()).toEqual([0, 2]);
+      await vi.advanceTimersByTimeAsync(fourHours * 2);
+      expect(closedIndexes()).toEqual([0, 2]);
+      await call(0);
+      expect(broker.status().servers[0]).toMatchObject({ connected: true, connectionGeneration: 2 });
+    } finally {
+      await broker.close();
+    }
+  });
+
   it('retains quiet live sessions below capacity and reclaims them before their idle deadline only at capacity', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const broker = new DaemonBroker();
