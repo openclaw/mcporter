@@ -11,6 +11,7 @@ import { buildToolMetadata, buildToolMetadataList } from '../src/cli/generate/to
 import type { ServerDefinition } from '../src/config.js';
 import { createRuntime, type Runtime } from '../src/runtime.js';
 import type { ServerToolInfo } from '../src/runtime.js';
+import { MCPORTER_VERSION } from '../src/version.js';
 import { createServerProxy } from '../src/server-proxy.js';
 import { wrapCallResult } from '../src/result-utils.js';
 import { budget } from './helpers/timing.js';
@@ -186,6 +187,30 @@ describe('emit-ts templates', () => {
     expect(client).toContain('return tools.__proto__(params === undefined ? {} : params);');
   });
 
+  it('keeps positional types valid for non-binding names and optional arguments before required ones', () => {
+    const keys = ['function', 'arg1', 'foo-bar', 'this', 'private', '1st', 'arguments'];
+    const tool = {
+      name: 'tool(x)',
+      inputSchema: {
+        type: 'object',
+        properties: Object.fromEntries(keys.map((key) => [key, { type: 'string' }])),
+        required: ['foo-bar'],
+      },
+    };
+    const docs = buildDocEntries('integration', [buildToolMetadata(tool)], true);
+    const types = renderTypesModule({
+      interfaceName: 'IntegrationTools',
+      docs,
+      metadata: testMetadata,
+      signatureStyle: 'positional',
+    });
+    expect(parseDiagnosticsOf(types)).toEqual([]);
+    expect(types).toContain(
+      '"tool(x)"(arg1_: string | undefined, arg1: string | undefined, arg3: string, arg4?: string, arg5?: string, arg6?: string, arg7?: string)'
+    );
+    expect(docs[0]?.doc.signature).toContain('function?: string');
+  });
+
   it('renders type declarations with CallResult returns', () => {
     const docs = buildDocEntries('integration', [buildToolMetadata(listCommentsTool)], false);
     const source = renderTypesModule({
@@ -293,6 +318,20 @@ describe('emit-ts templates', () => {
 });
 
 describe('handleEmitTs', () => {
+  it('identifies the installed generator inside a different package', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'emit-project-'));
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    try {
+      await fs.writeFile(path.join(dir, 'package.json'), '{"name":"consumer","version":"1.2.3"}');
+      const target = path.join(dir, 'tools.d.ts');
+      await handleEmitTs(createRuntimeStub(), ['integration', '--out', target]);
+      expect(await fs.readFile(target, 'utf8')).toContain(`by mcporter@${MCPORTER_VERSION}`);
+    } finally {
+      cwd.mockRestore();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('writes client and types files to disk', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'emit-ts-'));
     const runtime = createRuntimeStub();

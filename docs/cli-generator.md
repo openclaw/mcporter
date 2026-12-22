@@ -10,6 +10,7 @@ read_when:
 
 ## Notes
 
+- For Node bundles, `.js` follows the nearest `package.json` at the output path. A project with `"type": "module"` gets ES modules. Other projects get CommonJS. Use `.mjs` or `.cjs` to choose explicitly when moving a bundle between projects.
 - Generated CLIs use `commander` for argument parsing.
 - MCP tool results with `isError: true` exit with status 1 in every output format while preserving the result on stdout. Successful calls exit with status 0.
 - `--raw <json>` supplies the complete tool arguments. A schema property named `raw` receives a suffixed flag (such as `--raw-2`); use generated help for its exact spelling.
@@ -64,6 +65,8 @@ npx mcporter generate-cli --command "npx -y chrome-devtools-mcp@latest"
   `npx mcporter generate-cli linear --exclude-tools debug_tool,admin_reset`.
 
 ## Artifact Metadata & Regeneration
+
+Generated help and artifact metadata identify the installed MCPorter version, even when you run the generator in a different package.
 
 - Every generated artifact embeds its metadata (generator version, resolved server definition, invocation flags). A hidden `__mcporter_inspect` subcommand prints the payload without contacting the MCP server, so binaries remain self-describing even after being copied to another machine.
 - `mcporter inspect-cli <artifact>` shells out to that embedded command and prints a human summary (pass `--json` for raw output). The summary includes a ready-to-run `generate-cli` command you can reuse directly. A path that does not exist (or is not on `PATH` for a bare name) fails with `CLI artifact not found: <artifact>`, and a directory or a file without execute permission with `CLI artifact is not executable: <artifact>`; `generate-cli --from <artifact>` reports the same.

@@ -164,7 +164,7 @@ function quoteShellExpression(expression: string): string {
   return `"${escaped}"`;
 }
 
-function inferReturnTypeName(schema: unknown): string | undefined {
+export function inferReturnTypeName(schema: unknown): string | undefined {
   if (!schema || typeof schema !== 'object') {
     return undefined;
   }
@@ -226,6 +226,38 @@ const RESERVED_TYPE_NAMES = new Set([
   'with',
   'yield',
 ]);
+
+const RESERVED_PARAMETERS = new Set([
+  ...RESERVED_TYPE_NAMES,
+  'arguments',
+  'eval',
+  'implements',
+  'interface',
+  'let',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'static',
+]);
+
+export function formatPositionalParameters(options: GeneratedOption[]): string {
+  const names = new Set(options.map((option) => option.property));
+  const lastRequired = options.findLastIndex((option) => option.required);
+  return options
+    .map((option, index) => {
+      let name = option.property;
+      if (!IDENTIFIER_PATTERN.test(name) || RESERVED_PARAMETERS.has(name)) {
+        name = `arg${index + 1}`;
+        while (names.has(name)) name += '_';
+        names.add(name);
+      }
+      const type = formatTypeAnnotation(option, false);
+      if (!option.required && index < lastRequired) return `${name}: ${type} | undefined`;
+      return `${name}${option.required ? '' : '?'}: ${type}`;
+    })
+    .join(', ');
+}
 
 function toTypeName(title: string): string | undefined {
   if (IDENTIFIER_PATTERN.test(title) && !RESERVED_TYPE_NAMES.has(title)) {

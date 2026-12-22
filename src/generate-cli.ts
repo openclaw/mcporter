@@ -9,7 +9,8 @@ import {
 } from './cli/generate/artifacts.js';
 import { fetchTools, resolveServerDefinition } from './cli/generate/definition.js';
 import { resolveRuntimeKind } from './cli/generate/runtime.js';
-import { readPackageMetadata, writeTemplate } from './cli/generate/template.js';
+import { MCPORTER_GENERATOR } from './version.js';
+import { writeTemplate } from './cli/generate/template.js';
 import { validateToolSelection } from './cli/generate/tool-selection.js';
 import type { ToolMetadata } from './cli/generate/tools.js';
 import { buildToolMetadataList } from './cli/generate/tools.js';
@@ -63,11 +64,10 @@ export async function generateCli(
   const embeddedDefinition = stripBuildSources(definition);
   const serializedDefinition = serializeDefinition(embeddedDefinition);
   const toolMetadata: ToolMetadata[] = buildToolMetadataList(tools, { reservedOptionNames: ['raw'] });
-  const generator = await readPackageMetadata();
   const embeddedMetadata: CliArtifactMetadata = {
     schemaVersion: 1,
     generatedAt: REPRODUCIBLE_GENERATED_AT,
-    generator,
+    generator: MCPORTER_GENERATOR,
     server: {
       name,
       definition: serializedDefinition,
@@ -125,7 +125,7 @@ export async function generateCli(
     definition: embeddedDefinition,
     serverName: name,
     tools: toolMetadata,
-    generator,
+    generator: MCPORTER_GENERATOR,
     metadata: embeddedMetadata,
   });
 

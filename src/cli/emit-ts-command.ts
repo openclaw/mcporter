@@ -4,7 +4,7 @@ import type { ServerDefinition } from '../config.js';
 import type { Runtime } from '../runtime.js';
 import { type EmitMetadata, renderClientModule, renderTypesModule, type ToolDocEntry } from './emit-ts-templates.js';
 import { extractGeneratorFlags } from './generate/flag-parser.js';
-import { readPackageMetadata } from './generate/template.js';
+import { MCPORTER_GENERATOR } from '../version.js';
 import type { ToolMetadata } from './generate/tools.js';
 import { extractHttpServerTarget } from './http-utils.js';
 import { buildToolDoc } from './list-detail-helpers.js';
@@ -29,10 +29,9 @@ export async function handleEmitTs(runtime: Runtime, args: string[]): Promise<vo
     includeSchema: true,
     autoAuthorize: false,
   });
-  const generator = await readPackageMetadata();
   const metadata: EmitMetadata = {
     server: definition,
-    generatorLabel: `${generator.name}@${generator.version}`,
+    generatorLabel: `${MCPORTER_GENERATOR.name}@${MCPORTER_GENERATOR.version}`,
     generatedAt: new Date(),
   };
   const docEntries = buildDocEntries(options.server, metadataEntries, options.includeOptional);
@@ -194,6 +193,7 @@ export function buildDocEntries(
     return {
       toolName: entry.tool.name,
       inputSchema: entry.tool.inputSchema,
+      outputSchema: entry.tool.outputSchema,
       doc,
     };
   });

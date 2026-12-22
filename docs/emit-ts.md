@@ -20,7 +20,10 @@ mcporter emit-ts <server> --out linear-client.ts \
 
 - `--mode types` (default) emits a `.d.ts` interface (`LinearTools`) with
   docblocks + promisified signatures. Missing output schemas fall back to
-  `CallResult`.
+  `CallResult`. Positional labels that cannot be used as parameter names (such as
+  `function` or `page-id`) get a unique label based on their position, such as
+  `arg1`. Pass `undefined` to skip an optional argument before a required one.
+  The client and the MCP request keep the original property names.
 - `--mode client` emits both the interface (auto-derived `.d.ts`) **and** an
   executable `.ts` helper that wraps `createServerProxy`. Each method takes one
   object holding the tool's arguments and returns a `CallResult`; the factory
