@@ -1,5 +1,7 @@
 # mcporter Changelog
 
+## [0.19.2] - Unreleased
+
 ## [0.19.1] - 2026-12-22
 
 **Highlights:** Generated Node bundles now run in ES module projects, and TypeScript declarations compile even when a parameter is a reserved word. Config errors identify the file and flag invalid fields.
@@ -10,6 +12,8 @@
 - Show a usage error without a stack trace for malformed JSON call arguments and missing flag values.
 - Keep long paths and wide tables readable on narrow documentation pages.
 - Update Glob and minimatch, verify Bun downloads in CI, and refresh live protocol tests and simplify the daemon test fixture (#594, #595).
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.19.1), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.19.1.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/51141645300), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/51134819439), and [native assets](https://github.com/openclaw/mcporter/actions/runs/51140710479). npm integrity `sha512-hutGKmuEbiShIImbIlL05wmWWeDkifOBmj8vhcj8H4W9C69/rZkSyKfb7lhm3mJdDby+BHYvgN9Cx5f4GgEjYA==`.
 
 ## [0.19.0] - 2026-12-21
 

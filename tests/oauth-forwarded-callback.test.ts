@@ -33,7 +33,6 @@ it.each([
     const reservation = http.createServer();
     await listen(reservation);
     const callbackPort = (reservation.address() as AddressInfo).port;
-    await close(reservation);
 
     // The public redirect and the local listener have different authorities.
     const proxy = http.createServer((request, response) => {
@@ -47,7 +46,12 @@ it.each([
       forwarded.on('error', () => response.writeHead(502).end());
       request.pipe(forwarded);
     });
-    await listen(proxy);
+    try {
+      // Keep the proxy from claiming the callback port before the CLI binds it.
+      await listen(proxy);
+    } finally {
+      await close(reservation);
+    }
     const redirectUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}${callbackPath}`;
     const configPath = path.join(isolated.homeDir, 'mcporter.json');
     await fs.writeFile(
