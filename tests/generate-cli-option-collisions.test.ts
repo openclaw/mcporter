@@ -46,6 +46,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       timeoutMs: 5_000,
     });
     const help = await execFileAsync(process.execPath, [bundle, 'echo', '--help'], { timeout: 10_000 });
+    const helpAsValue = await execFileAsync(process.execPath, [bundle, 'echo', '--query', '--help']);
+    expect(helpAsValue.stdout).toBe(help.stdout);
+    await expect(execFileAsync(process.execPath, [bundle, 'echo', '--query-2=  '])).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('--query-2'),
+    });
     expect(help.stdout).toContain('--raw-3');
     expect(help.stdout).toContain('--raw-2');
     expect(help.stdout).toContain('--raw <json>');

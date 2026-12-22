@@ -1,6 +1,6 @@
 import fsPromises from 'node:fs/promises';
+import { HELP_FLAGS, VERSION_FLAGS } from './flag-utils.js';
 import { MCPORTER_VERSION } from '../version.js';
-import { consumeMatchingTokens } from './flag-utils.js';
 import { boldText, dimText, extraDimText, supportsAnsiColor } from './terminal.js';
 
 type HelpEntry = {
@@ -199,15 +199,11 @@ function formatHelpFooter(colorize: boolean): string {
 }
 
 export function isHelpToken(token: string): boolean {
-  return token === '--help' || token === '-h' || token === 'help';
-}
-
-export function consumeHelpTokens(args: string[]): boolean {
-  return consumeMatchingTokens(args, isHelpToken);
+  return HELP_FLAGS.includes(token) || token === 'help';
 }
 
 export function isVersionToken(token: string): boolean {
-  return token === '--version' || token === '-v' || token === '-V';
+  return VERSION_FLAGS.includes(token);
 }
 
 export async function printVersion(): Promise<void> {

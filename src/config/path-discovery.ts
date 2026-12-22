@@ -1,6 +1,7 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { CliUsageError } from '../cli/errors.js';
 import type { LoadConfigOptions } from '../config-schema.js';
 import { expandHome } from '../env.js';
 import { mcporterConfigCandidates } from '../paths.js';
@@ -10,14 +11,23 @@ export interface ResolvedConfigPath {
   explicit: boolean;
 }
 
+function explicitConfigPath(configPath?: string): string | undefined {
+  const selected = configPath ?? process.env.MCPORTER_CONFIG;
+  if (selected === undefined) return undefined;
+  const trimmed = selected.trim();
+  if (!trimmed) {
+    const source = configPath === undefined ? 'MCPORTER_CONFIG' : '--config';
+    throw new CliUsageError(`${source} requires a non-blank path. Omit it to use config discovery.`);
+  }
+  return path.resolve(expandHome(trimmed));
+}
+
 export async function listConfigLayerPaths(
   options: LoadConfigOptions = {},
   rootDir: string = process.cwd()
 ): Promise<string[]> {
-  const explicitPath = options.configPath ?? process.env.MCPORTER_CONFIG;
-  if (explicitPath) {
-    return [path.resolve(expandHome(explicitPath.trim()))];
-  }
+  const explicitPath = explicitConfigPath(options.configPath);
+  if (explicitPath) return [explicitPath];
 
   const paths: string[] = [];
   const existingHome = mcporterConfigCandidates().find(pathExists);
@@ -34,13 +44,8 @@ export async function listConfigLayerPaths(
 }
 
 export function resolveConfigPath(configPath: string | undefined, rootDir: string): ResolvedConfigPath {
-  if (configPath) {
-    return { path: path.resolve(expandHome(configPath.trim())), explicit: true };
-  }
-  const envConfig = process.env.MCPORTER_CONFIG;
-  if (envConfig && envConfig.trim().length > 0) {
-    return { path: path.resolve(expandHome(envConfig.trim())), explicit: true };
-  }
+  const explicitPath = explicitConfigPath(configPath);
+  if (explicitPath) return { path: explicitPath, explicit: true };
   const projectPath = path.resolve(rootDir, 'config', 'mcporter.json');
   if (pathExists(projectPath)) {
     return { path: projectPath, explicit: false };

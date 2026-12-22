@@ -1,3 +1,4 @@
+import { extractFlags, type FlagMap } from './flag-utils.js';
 import fsPromises from 'node:fs/promises';
 import { legacyDaemons, stopVerifiedLegacyDaemons } from '../daemon/migration.js';
 import path from 'node:path';
@@ -30,11 +31,16 @@ const reportStale = (notice: string) => console.warn(`[mcporter] ${notice}`);
 
 export async function handleDaemonCli(args: string[], options: DaemonCliOptions): Promise<void> {
   const subcommand = args.shift();
-  if (!subcommand || isHelpToken(subcommand) || hasDaemonHelp(args, subcommand)) {
-    printDaemonHelp();
+  if (!subcommand || isHelpToken(subcommand) || args.some((arg) => arg === '--help' || arg === '-h')) {
+    printDaemonHelp(subcommand);
     return;
   }
 
+  const logging = extractFlags(args, ['--log-file', '--log-servers']);
+  if (args.includes('help')) {
+    printDaemonHelp(subcommand);
+    return;
+  }
   const client = new DaemonClient({
     configPath: options.configPath,
     configExplicit: options.configExplicit,
@@ -52,7 +58,7 @@ export async function handleDaemonCli(args: string[], options: DaemonCliOptions)
     return;
   }
   if (subcommand === 'start') {
-    await handleDaemonStart(args, options, client);
+    await handleDaemonStart(args, options, client, logging);
     return;
   }
   if (subcommand === 'status') {
@@ -66,15 +72,19 @@ export async function handleDaemonCli(args: string[], options: DaemonCliOptions)
     return;
   }
   if (subcommand === 'restart') {
-    await handleDaemonRestart(args, options, client);
+    await handleDaemonRestart(args, options, client, logging);
     return;
   }
 
   throw new CliUsageError(`Unknown daemon subcommand '${subcommand}'.`);
 }
 
-function printDaemonHelp(): void {
-  console.log(`Usage: mcporter daemon <start|status|stop|restart|migrate>
+export function printDaemonHelp(subcommand?: string): void {
+  const usage =
+    subcommand && ['start', 'status', 'stop', 'restart', 'migrate'].includes(subcommand)
+      ? subcommand
+      : '<start|status|stop|restart|migrate>';
+  console.log(`Usage: mcporter daemon ${usage}
 
 Commands:
   start    Start the single-user daemon (configuration views register on demand).
@@ -93,7 +103,12 @@ Flags:
   --log-servers <csv> Only log call activity for the listed servers (implies --log).`);
 }
 
-async function handleDaemonStart(args: string[], options: DaemonCliOptions, client: DaemonClient): Promise<void> {
+async function handleDaemonStart(
+  args: string[],
+  options: DaemonCliOptions,
+  client: DaemonClient,
+  logFlags: FlagMap
+): Promise<void> {
   const foregroundFlag = consumeFlag(args, '--foreground');
   const isChildLaunch = process.env.MCPORTER_DAEMON_CHILD === '1';
   const foreground = foregroundFlag || isChildLaunch;
@@ -102,7 +117,7 @@ async function handleDaemonStart(args: string[], options: DaemonCliOptions, clie
   const socketPath = paths.socketPath;
   const metadataPath = paths.metadataPath;
   await secureDaemonDirectory();
-  const logging = await resolveDaemonLoggingOptions(args, paths.key);
+  const logging = await resolveDaemonLoggingOptions(args, paths.key, logFlags);
 
   if (foreground) {
     await runDaemonHost({
@@ -129,7 +144,7 @@ async function handleDaemonStart(args: string[], options: DaemonCliOptions, clie
     forwardedArgs.push('--log-file', logging.logPath);
   }
   if (logging.serverFilter.size > 0) {
-    forwardedArgs.push('--log-servers', Array.from(logging.serverFilter).join(','));
+    forwardedArgs.push(`--log-servers=${Array.from(logging.serverFilter).join(',')}`);
   }
 
   await launchDaemonDetached({
@@ -144,7 +159,12 @@ async function handleDaemonStart(args: string[], options: DaemonCliOptions, clie
   console.log('Single-user daemon started.');
 }
 
-async function handleDaemonRestart(args: string[], options: DaemonCliOptions, client: DaemonClient): Promise<void> {
+async function handleDaemonRestart(
+  args: string[],
+  options: DaemonCliOptions,
+  client: DaemonClient,
+  logging: FlagMap
+): Promise<void> {
   await client.stop();
   console.log('Daemon stopped (if it was running).');
 
@@ -160,7 +180,7 @@ async function handleDaemonRestart(args: string[], options: DaemonCliOptions, cl
     throw new Error('Daemon did not stop before restart could begin.');
   }
 
-  await handleDaemonStart(args, options, client);
+  await handleDaemonStart(args, options, client, logging);
 }
 
 async function handleDaemonStatus(client: DaemonClient): Promise<void> {
@@ -204,42 +224,6 @@ function consumeFlag(args: string[], flag: string): boolean {
   return true;
 }
 
-function consumeValueFlag(args: string[], flag: string, requireValue = true): string | undefined {
-  const index = args.indexOf(flag);
-  if (index === -1) {
-    return undefined;
-  }
-  if (index + 1 >= args.length) {
-    if (!requireValue) {
-      return undefined;
-    }
-    throw new CliUsageError(`Flag '${flag}' requires a value.`);
-  }
-  const value = args[index + 1];
-  args.splice(index, 2);
-  return value;
-}
-
-function consumeDaemonLoggingFlags(
-  args: string[],
-  requireValues = true
-): { logFlag: boolean; logFileValue: string | undefined; logServersValue: string | undefined } {
-  const logFlag = consumeFlag(args, '--log');
-  const logFileValue = consumeValueFlag(args, '--log-file', requireValues);
-  const logServersValue = consumeValueFlag(args, '--log-servers', requireValues);
-  return { logFlag, logFileValue, logServersValue };
-}
-
-function hasDaemonHelp(args: string[], subcommand: string): boolean {
-  if (subcommand !== 'start' && subcommand !== 'restart') {
-    return args.some(isHelpToken);
-  }
-  const remaining = [...args];
-  consumeFlag(remaining, '--foreground');
-  consumeDaemonLoggingFlags(remaining, false);
-  return remaining.some(isHelpToken);
-}
-
 async function waitFor<T>(probe: () => Promise<T | null>, timeoutMs: number, intervalMs: number): Promise<T | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -258,8 +242,14 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-async function resolveDaemonLoggingOptions(args: string[], configKey: string): Promise<DaemonLoggingOptions> {
-  const { logFlag, logFileValue, logServersValue } = consumeDaemonLoggingFlags(args);
+async function resolveDaemonLoggingOptions(
+  args: string[],
+  configKey: string,
+  flags: FlagMap
+): Promise<DaemonLoggingOptions> {
+  const logFlag = consumeFlag(args, '--log');
+  const logFileValue = flags['--log-file'];
+  const logServersValue = flags['--log-servers'];
   const envLogEnabled = process.env.MCPORTER_DAEMON_LOG === '1';
   const envLogPath = process.env.MCPORTER_DAEMON_LOG_PATH;
   const envLogServers = process.env.MCPORTER_DAEMON_LOG_SERVERS;

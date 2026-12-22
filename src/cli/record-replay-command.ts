@@ -1,3 +1,4 @@
+import { expectValue, readOption } from './flag-utils.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import {
@@ -31,11 +32,10 @@ export function parseSessionCommandArgs(mode: Mode, args: readonly string[]) {
   let server: string | undefined;
   const remaining: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (!token) continue;
-    if (token === '--server' || token.startsWith('--server=')) {
-      server = token === '--server' ? tokens[++index] : token.slice('--server='.length);
-      if (!server) throw new CliUsageError("Flag '--server' requires a server name.");
+    const { flag: token, value, width } = readOption(tokens, index);
+    if (token === '--server') {
+      server = expectValue(token, value, width);
+      index += width - 1;
     } else if (token.startsWith('-')) {
       throw new CliUsageError(`Unknown ${mode} flag '${token}'.`);
     } else {

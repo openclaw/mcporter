@@ -150,27 +150,29 @@ describe('CLI entrypoint dispatch coverage', () => {
   it('creates and always closes a runtime for emit-ts', async () => {
     const { runCli } = await cliModulePromise;
 
-    await runCli(['emit-ts', 'demo']);
+    await runCli(['emit-ts', 'demo', '--out', 'demo.ts']);
 
-    expect(mocks.handleEmitTs).toHaveBeenCalledWith(expect.any(Object), ['demo']);
+    expect(mocks.handleEmitTs).toHaveBeenCalledWith(expect.any(Object), ['demo', '--out', 'demo.ts']);
     expect(mocks.close).toHaveBeenCalledOnce();
   });
 
   it.each([
-    ['list', mocks.handleList],
-    ['call', mocks.handleCall],
-    ['auth', mocks.handleAuth],
-    ['vault', mocks.handleVault],
-    ['resource', mocks.handleResource],
-  ] as const)('routes %s through the shared runtime', async (command, handler) => {
+    ['list', mocks.handleList, []],
+    ['call', mocks.handleCall, ['demo.echo']],
+    ['auth', mocks.handleAuth, ['demo']],
+    ['vault', mocks.handleVault, ['clear', 'demo']],
+    ['resource', mocks.handleResource, ['demo']],
+  ] as const)('routes %s through the shared runtime', async (command, handler, args) => {
     const { runCli } = await cliModulePromise;
 
-    await runCli([command]);
+    await runCli([command, ...args]);
 
     if (command === 'auth') {
-      expect(handler).toHaveBeenCalledWith(expect.any(Object), [], { oauthTimeoutMs: undefined });
+      expect(handler).toHaveBeenCalledWith(expect.any(Object), args, { oauthTimeoutMs: undefined });
+    } else if (command === 'call') {
+      expect(handler).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({ selector: 'demo.echo' }));
     } else {
-      expect(handler).toHaveBeenCalledWith(expect.any(Object), []);
+      expect(handler).toHaveBeenCalledWith(expect.any(Object), args);
     }
     expect(mocks.close).toHaveBeenCalled();
   });
@@ -266,13 +268,13 @@ describe('CLI entrypoint dispatch coverage', () => {
     expect(mocks.close).toHaveBeenCalledOnce();
   });
 
-  it('lets config auth reuse the entrypoint runtime lifecycle', async () => {
+  it('lets config login reuse the entrypoint runtime lifecycle', async () => {
     mocks.handleConfigCli.mockImplementationOnce(async (context: { invokeAuth(args: string[]): Promise<void> }) => {
       await context.invokeAuth(['demo']);
     });
     const { runCli } = await cliModulePromise;
 
-    await runCli(['config', 'auth', 'demo']);
+    await runCli(['config', 'login', 'demo']);
 
     expect(mocks.handleAuth).toHaveBeenCalledWith(expect.any(Object), ['demo'], { oauthTimeoutMs: undefined });
     expect(mocks.close).toHaveBeenCalledOnce();

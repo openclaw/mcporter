@@ -1,3 +1,4 @@
+import { expectValue, readOption, takeTarget } from './flag-utils.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ServerDefinition } from '../config.js';
@@ -112,13 +113,14 @@ export function parseEmitTsArgs(args: string[]): ParsedEmitTsOptions {
   let outPath: string | undefined;
   let typesOutPath: string | undefined;
   for (let index = 0; index < args.length;) {
-    const token = args[index];
-    const value = args[index + 1];
+    const { flag: token, value: raw, width } = readOption(args, index);
+    if (token === '--') break;
     if (token === '--out' || token === '--types-out') {
-      if (!value) throw new CliUsageError(`Flag '${token}' requires a path.`);
+      const value = expectValue(token, raw, width);
       if (token === '--out') outPath = value;
       else typesOutPath = value;
     } else if (token === '--mode') {
+      const value = raw;
       if (value !== 'types' && value !== 'client') throw new CliUsageError("--mode must be 'types' or 'client'.");
       mode = value;
     } else {
@@ -126,9 +128,9 @@ export function parseEmitTsArgs(args: string[]): ParsedEmitTsOptions {
       index++;
       continue;
     }
-    args.splice(index, 2);
+    args.splice(index, width);
   }
-  const server = args.shift();
+  const server = takeTarget(args);
   if (!server) {
     throw new CliUsageError('Usage: mcporter emit-ts <server> --out <file> [--mode types|client]');
   }

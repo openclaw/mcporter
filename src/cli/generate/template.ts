@@ -56,7 +56,7 @@ export function renderTemplate({
     "import path from 'node:path';",
     "import { fileURLToPath } from 'node:url';",
     "import { Command, Option } from 'commander';",
-    "import { createGeneratedKeepAliveRuntime, createRuntime, createServerProxy, handleDaemonCli } from 'mcporter';",
+    "import { createGeneratedKeepAliveRuntime, createRuntime, createServerProxy, runGeneratedCli } from 'mcporter';",
     "import { createCallResult, parseJsonWithPrecision, parseNumberWithPrecision } from 'mcporter';",
   ].join('\n');
   const embedded = stableJsonStringify(
@@ -358,60 +358,8 @@ async function invokeWithTimeout<T>(call: Promise<T>, timeout: number): Promise<
 \t}
 }
 
-function parseGeneratedDaemonInvocation(rawArgs: string[]): { args: string[]; configPath: string; rootDir?: string } | null {
-\tconst args = [...rawArgs];
-\tlet configPath: string | undefined;
-\tlet rootDir: string | undefined;
-\twhile (args.length > 0) {
-\t\tconst token = args[0];
-\t\tif (token === '--config') {
-\t\t\targs.shift();
-\t\t\tconfigPath = args.shift();
-\t\t\tcontinue;
-\t\t}
-\t\tif (token?.startsWith('--config=')) {
-\t\t\targs.shift();
-\t\t\tconfigPath = token.slice('--config='.length);
-\t\t\tcontinue;
-\t\t}
-\t\tif (token === '--root') {
-\t\t\targs.shift();
-\t\t\trootDir = args.shift();
-\t\t\tcontinue;
-\t\t}
-\t\tif (token?.startsWith('--root=')) {
-\t\t\targs.shift();
-\t\t\trootDir = token.slice('--root='.length);
-\t\t\tcontinue;
-\t\t}
-\t\tbreak;
-\t}
-\tif (args[0] !== 'daemon') {
-\t\treturn null;
-\t}
-\treturn { args: args.slice(1), configPath: configPath ?? '', rootDir };
-}
-
-async function runCli(): Promise<void> {
-\tconst args = process.argv.slice(2);
-\tconst daemonInvocation = parseGeneratedDaemonInvocation(args);
-\tif (daemonInvocation) {
-\t\tawait handleDaemonCli([...daemonInvocation.args], {
-\t\t\tconfigPath: daemonInvocation.configPath,
-\t\t\tconfigExplicit: true,
-\t\t\trootDir: daemonInvocation.rootDir,
-\t\t});
-\t\treturn;
-\t}
-\tif (args.length === 0) {
-\t\tprogram.outputHelp();
-\t\treturn;
-\t}
-\tawait program.parseAsync(process.argv);
-}
-
 if (process.env.MCPORTER_DISABLE_AUTORUN !== '1') {
-\trunCli().catch((error) => {
+\trunGeneratedCli(program, process.argv.slice(2)).catch((error) => {
 \t\tconst message = error instanceof Error ? error.message : String(error);
 \t\tconsole.error(message);
 \t\tprocess.exit(1);
@@ -483,6 +431,12 @@ ${usageSnippet ? `\t${usageSnippet}` : ''}\t.option('--raw <json>', 'Provide raw
 ${optionLines ? `\n${optionLines}` : ''}
 ${aliasSnippet ? `\t${aliasSnippet}` : ''}\t.action(async (cmdOpts) => {
 \t\tconst globalOptions = program.opts();
+\t\tconst args: Record<string, unknown> = Object.create(null);
+\t\tif (!cmdOpts.raw) {
+\t\t\t${requiredValidation}
+\t\t\t${buildArgs}
+\t\t}
+\t\tconst payload = cmdOpts.raw ? parseJsonWithPrecision(cmdOpts.raw) : args;
 \t\tconst runtimeContext = await ensureRuntime();
 \t\tconst runtime = runtimeContext.runtime;
 \t\tconst serverName = embeddedName;
@@ -490,12 +444,6 @@ ${aliasSnippet ? `\t${aliasSnippet}` : ''}\t.action(async (cmdOpts) => {
 \t\t\tinitialSchemas: embeddedSchemas,
 \t\t});
 \t\ttry {
-\t\t\tconst args: Record<string, unknown> = Object.create(null);
-\t\t\tif (!cmdOpts.raw) {
-\t\t\t\t${requiredValidation}
-\t\t\t\t${buildArgs}
-\t\t\t}
-\t\t\tconst payload = cmdOpts.raw ? parseJsonWithPrecision(cmdOpts.raw) : args;
 \t\t\tconst call = (proxy[${JSON.stringify(tool.tool.name)}] as any)(payload);
 \t\t\tconst result = await invokeWithTimeout(call, globalOptions.timeout || ${defaultTimeout});
 \t\t\tprintResult(result, globalOptions.output ?? 'text');

@@ -27,6 +27,23 @@ describe('vault command input validation', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
+  it('keeps literal server names separate from payload switches', async () => {
+    const names: string[] = [];
+    const target = {
+      getDefinition: (name: string) => {
+        names.push(name);
+        return definition;
+      },
+    };
+    await handleVault(
+      target,
+      ['set', '--stdin', '--', '--tokens-file'],
+      stdin({ tokens: { access_token: 'fixture', token_type: 'Bearer' } })
+    );
+    await handleVault(target, ['clear', '--', '--tokens-file']);
+    expect(names).toEqual(['--tokens-file', '--tokens-file']);
+  });
+
   it.each([
     [[], 'Usage: mcporter vault <set|clear>'],
     [['set'], 'Usage: mcporter vault set <server>'],

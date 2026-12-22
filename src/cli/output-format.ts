@@ -1,3 +1,4 @@
+import { expectValue, readOption } from './flag-utils.js';
 import type { OutputFormat } from './output-utils.js';
 import { CliUsageError } from './errors.js';
 
@@ -20,11 +21,9 @@ export function consumeOutputFormat(args: string[], options: ConsumeOutputOption
     if (token === '--') {
       break;
     }
-    if (token === '--output') {
-      const value = args[index + 1];
-      if (!value) {
-        throw new CliUsageError("Flag '--output' requires a value.");
-      }
+    const { flag, value: rawValue, width } = readOption(args, index);
+    if (flag === '--output') {
+      const value = expectValue(flag, rawValue, width);
       const selected = OUTPUT_FORMATS.find((candidate) => candidate === value);
       if (!selected) {
         throw new CliUsageError(`--output format must be one of: ${OUTPUT_FORMATS.join(', ')}.`);
@@ -33,7 +32,7 @@ export function consumeOutputFormat(args: string[], options: ConsumeOutputOption
         throw new CliUsageError(`--output format '${value}' is not supported for this command.`);
       }
       format = selected;
-      args.splice(index, 2);
+      args.splice(index, width);
       continue;
     }
     const raw = options.enableRawShortcut !== false && token === '--raw';

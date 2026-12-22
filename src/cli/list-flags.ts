@@ -1,3 +1,4 @@
+import { readOption } from './flag-utils.js';
 import { extractEphemeralServerFlags } from './ephemeral-flags.js';
 import { consumeTextOrJson } from './output-format.js';
 import { consumeTimeoutFlag } from './timeouts.js';
@@ -9,7 +10,8 @@ export function extractListFlags(args: string[]) {
   let timeoutMs: number | undefined;
   const switches = new Set<string>();
   for (let index = 0; index < args.length;) {
-    const token = args[index];
+    const { flag: token } = readOption(args, index);
+    if (token === '--') break;
     switch (token) {
       case '--timeout':
         timeoutMs = consumeTimeoutFlag(args, index);

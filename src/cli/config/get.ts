@@ -1,5 +1,5 @@
 import { loadServerDefinitions } from '../../config.js';
-import { consumeMatchingTokens } from '../flag-utils.js';
+import { consumeMatchingTokens, takeTarget } from '../flag-utils.js';
 import { CliUsageError } from '../errors.js';
 import { printServerSummary, serializeDefinition } from './render.js';
 import { resolveServerDefinition } from './shared.js';
@@ -7,7 +7,7 @@ import type { ConfigCliOptions } from './types.js';
 
 export async function handleGetCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
   const json = consumeMatchingTokens(args, (token) => token === '--json');
-  const name = args.shift();
+  const name = takeTarget(args);
   if (!name) {
     throw new CliUsageError('Usage: mcporter config get <name>');
   }

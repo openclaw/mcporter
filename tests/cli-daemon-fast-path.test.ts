@@ -135,6 +135,34 @@ describe('daemon call fast path', () => {
     );
   });
 
+  it.each(['--mcp', '--server'])('reports failed tool calls on the daemon path with %s', async (flag) => {
+    const { runCli } = await import('../src/cli.js');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    mocks.daemonCallTool.mockResolvedValueOnce({ content: [{ type: 'text', text: 'Failed' }], isError: true });
+    await runCli(['call', flag, 'playwright', '--tool', 'fixture']);
+    expect(mocks.createRuntime).not.toHaveBeenCalled();
+    expect(mocks.daemonCallTool).toHaveBeenCalledOnce();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it.each(['list_tools', 'help'])('keeps %s shortcuts on the normal call path', async (tool) => {
+    mocks.createRuntime.mockRejectedValue(new Error('runtime path used'));
+    const { runCli } = await import('../src/cli.js');
+
+    await expect(runCli(['call', '--mcp', 'playwright', '--tool', tool])).rejects.toThrow('runtime path used');
+    expect(mocks.daemonCallTool).not.toHaveBeenCalled();
+  });
+
+  it('keeps HTTP selectors with a keep-alive name hint on the runtime path', async () => {
+    mocks.createRuntime.mockRejectedValue(new Error('runtime path used'));
+    const { runCli } = await import('../src/cli.js');
+
+    await expect(runCli(['call', 'https://example.invalid/mcp', 'echo', 'server=playwright'])).rejects.toThrow(
+      'runtime path used'
+    );
+    expect(mocks.DaemonClient).not.toHaveBeenCalled();
+  });
+
   it('leaves CloudBase calls on the config-aware runtime path', async () => {
     mocks.createRuntime.mockRejectedValue(new Error('runtime path used'));
     const { runCli } = await import('../src/cli.js');

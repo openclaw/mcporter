@@ -1,22 +1,17 @@
-import { resolveConfigPath } from '../config/path-discovery.js';
 import { parseLogLevel } from '../logging.js';
-import { extractFlags } from './flag-utils.js';
+import type { FlagMap } from './flag-utils.js';
 import { getActiveLogger, getActiveLogLevel, logError, setLogLevel } from './logger-context.js';
 import { parsePositiveInteger } from './timeouts.js';
 
 export interface GlobalCliContext {
-  readonly globalFlags: Record<string, string | undefined>;
-  readonly oauthTimeoutOverride?: number;
   readonly runtimeOptions: {
-    configPath?: string;
     rootDir?: string;
     logger: ReturnType<typeof getActiveLogger>;
     oauthTimeoutMs?: number;
   };
 }
 
-export function buildGlobalContext(argv: string[]): GlobalCliContext | { exit: true; code: number } {
-  const globalFlags = extractFlags(argv, ['--config', '--root', '--log-level', '--oauth-timeout']);
+export function buildGlobalContext(globalFlags: FlagMap): GlobalCliContext | { exit: true; code: number } {
   if (globalFlags['--log-level']) {
     try {
       const parsedLevel = parseLogLevel(globalFlags['--log-level'], getActiveLogLevel());
@@ -38,15 +33,11 @@ export function buildGlobalContext(argv: string[]): GlobalCliContext | { exit: t
     oauthTimeoutOverride = parsed;
   }
 
-  const rootOverride = globalFlags['--root'];
-  const configResolution = resolveConfigPath(globalFlags['--config'], rootOverride ?? process.cwd());
-
   const runtimeOptions = {
-    configPath: configResolution.explicit ? configResolution.path : undefined,
-    rootDir: rootOverride,
+    rootDir: globalFlags['--root'],
     logger: getActiveLogger(),
     oauthTimeoutMs: oauthTimeoutOverride,
   };
 
-  return { globalFlags, oauthTimeoutOverride, runtimeOptions };
+  return { runtimeOptions };
 }

@@ -27,10 +27,10 @@ describe('CLI timeout parsing', () => {
 
   it('rejects non-positive and partially numeric CLI flag values', () => {
     for (const value of ['0', '-1', '1s', '10abc', '100.5']) {
-      expect(() => consumeTimeoutFlag(['--timeout', value], 0)).toThrow(
+      expect(() => consumeTimeoutFlag([`--timeout=${value}`], 0)).toThrow(
         new CliUsageError('--timeout must be a positive integer (milliseconds).')
       );
-      expect(() => consumeTimeoutFlag(['--timeout', value], 0)).toThrow(CliUsageError);
+      expect(() => consumeTimeoutFlag([`--timeout=${value}`], 0)).toThrow(CliUsageError);
     }
   });
 

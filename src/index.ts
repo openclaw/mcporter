@@ -56,6 +56,7 @@ export {
 export type { GeneratedRuntimeContext } from './generated-daemon-runtime.js';
 export { createGeneratedKeepAliveRuntime } from './generated-daemon-runtime.js';
 export type { DaemonCliOptions } from './cli/daemon-command.js';
+export { runGeneratedCli } from './cli/generate/arguments.js';
 export { handleDaemonCli } from './cli/daemon-command.js';
 export type { ServerProxy, ServerProxyOptions, ToolCallOptions } from './server-proxy.js';
 export { createServerProxy } from './server-proxy.js';

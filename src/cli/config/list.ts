@@ -1,3 +1,4 @@
+import { readOption, takeTarget } from '../flag-utils.js';
 import { loadServerDefinitions } from '../../config.js';
 import type { ServerDefinition } from '../../config-schema.js';
 import { CliUsageError } from '../errors.js';
@@ -13,7 +14,7 @@ interface ListFlags {
 
 export async function handleListCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
   const flags = extractListFlags(args);
-  const filter = args.shift();
+  const filter = takeTarget(args);
   const servers = await loadServerDefinitions(options.loadOptions);
   const filtered = servers.filter(
     (server) => (server.source?.kind ?? 'local') === flags.source && (!filter || filterMatches(filter, server))
@@ -38,19 +39,19 @@ function extractListFlags(args: string[]): ListFlags {
   const flags: ListFlags = { format: 'text', source: 'local' };
   let index = 0;
   while (index < args.length) {
-    const token = args[index];
+    const { flag: token, value, width } = readOption(args, index);
+    if (token === '--') break;
     if (token === '--json') {
       flags.format = 'json';
       args.splice(index, 1);
       continue;
     }
     if (token === '--source') {
-      const value = args[index + 1];
       if (value !== 'local' && value !== 'import') {
         throw new CliUsageError("--source must be either 'local' or 'import'.");
       }
       flags.source = value;
-      args.splice(index, 2);
+      args.splice(index, width);
       continue;
     }
     index += 1;

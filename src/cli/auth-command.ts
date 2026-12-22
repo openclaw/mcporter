@@ -1,3 +1,4 @@
+import { consumeMatchingTokens, extractFlags, takeTarget } from './flag-utils.js';
 import { spawn } from 'node:child_process';
 import type { ServerDefinition, StdioCommand } from '../config-schema.js';
 import type { OAuthAuthorizationRequest } from '../oauth.js';
@@ -29,14 +30,11 @@ export interface AuthCommandOptions {
 export async function handleAuth(runtime: Runtime, args: string[], options: AuthCommandOptions = {}): Promise<void> {
   const noBrowser = consumeBrowserSuppression(args);
   const oauthTimeoutMs = options.oauthTimeoutMs ?? resolveOAuthTimeoutFromEnv();
-  const resetIndex = args.indexOf('--reset');
-  const shouldReset = resetIndex !== -1;
-  if (shouldReset) {
-    args.splice(resetIndex, 1);
-  }
+  const shouldReset = consumeMatchingTokens(args, (token) => token === '--reset');
+  consumeMatchingTokens(args, (token) => token === '--yes');
   const ephemeralSpec = extractEphemeralServerFlags(args);
   const format = consumeTextOrJson(args);
-  const input = args.shift();
+  const input = takeTarget(args);
   const prepared = await prepareEphemeralServerTarget({
     runtime,
     target: input,
@@ -183,22 +181,12 @@ function resolveAuthDefinition(runtime: Runtime, name: string): { definition: Se
 
 function consumeBrowserSuppression(args: string[]): boolean {
   const fromEnv = suppressBrowserLaunchFromEnv(process.env);
-  const noBrowserIndex = args.indexOf('--no-browser');
-  if (noBrowserIndex !== -1) {
-    args.splice(noBrowserIndex, 1);
+  const noBrowser = consumeMatchingTokens(args, (token) => token === '--no-browser');
+  const browser = extractFlags(args, ['--browser'])['--browser'];
+  if (browser !== undefined && browser !== 'none') {
+    throw new CliUsageError("--browser must be 'none' when provided to mcporter auth.");
   }
-  const browserIndex = args.indexOf('--browser');
-  if (browserIndex !== -1) {
-    const value = args[browserIndex + 1];
-    if (!value) {
-      throw new CliUsageError("Flag '--browser' requires a value.");
-    }
-    if (value !== 'none') {
-      throw new CliUsageError("--browser must be 'none' when provided to mcporter auth.");
-    }
-    args.splice(browserIndex, 2);
-  }
-  return fromEnv || noBrowserIndex !== -1 || browserIndex !== -1;
+  return fromEnv || noBrowser || browser !== undefined;
 }
 
 function shouldRetryAuthError(error: unknown): boolean {
