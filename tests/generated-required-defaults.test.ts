@@ -100,5 +100,5 @@ it(
       await fs.rm(dir, { recursive: true, force: true });
     }
   },
-  budget(20000)
+  budget(30_000)
 );

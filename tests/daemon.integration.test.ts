@@ -211,7 +211,7 @@ await new Promise((resolve) => {
 
   it(
     'refuses duplicate binds when foreground starts race outside the client lock',
-    async () => {
+    async ({ onTestFinished }) => {
       await ensureDistBuilt(CLI_ENTRY);
       const tempDir = await privateFixtureDirectory('mcp-bind-');
       const scriptPath = path.join(tempDir, 'bind-server.mjs');
@@ -243,26 +243,30 @@ await new Promise(() => {});
       );
 
       const children: ChildProcess[] = [];
-      try {
-        await runCli(['daemon', 'stop'], configPath).catch(() => {});
-        for (let i = 0; i < 4; i++) {
-          children.push(
-            spawn(process.execPath, [CLI_ENTRY, '--config', configPath, 'daemon', 'start', '--foreground'], {
-              env: { ...process.env, MCPORTER_DAEMON_DIR: tempDir, MCPORTER_NO_FORCE_EXIT: '1' },
-              stdio: 'ignore',
-            })
-          );
-        }
-        // Give the racing foreground starts time to settle so exactly one wins the
-        // bind; a hang-catcher, so scale for slow platforms.
-        await new Promise((resolve) => setTimeout(resolve, budget(4_000)));
-        const alive = children.filter((child) => child.exitCode === null && child.signalCode === null);
-        expect(alive).toHaveLength(1);
-      } finally {
+      onTestFinished(async () => {
         await Promise.all(children.map((child) => stopFixtureChild(child)));
         await runCli(['daemon', 'stop'], configPath).catch(() => {});
         await removePrivateFixtureDirectory(tempDir).catch(() => {});
+      });
+      await runCli(['daemon', 'stop'], configPath).catch(() => {});
+      const contenders = 4;
+      const settled = Promise.withResolvers<void>();
+      let exited = 0;
+      for (let i = 0; i < contenders; i++) {
+        const child = spawn(process.execPath, [CLI_ENTRY, '--config', configPath, 'daemon', 'start', '--foreground'], {
+          env: { ...process.env, MCPORTER_DAEMON_DIR: tempDir, MCPORTER_NO_FORCE_EXIT: '1' },
+          stdio: 'ignore',
+        });
+        children.push(child);
+        child.once('error', settled.reject);
+        child.once('exit', () => {
+          if (++exited === contenders - 1) settled.resolve();
+        });
       }
+      await settled.promise;
+      const { stdout } = await runCli(['daemon', 'status', '--json'], configPath);
+      const alive = children.filter((child) => child.exitCode === null && child.signalCode === null);
+      expect(alive.map((child) => child.pid)).toEqual([JSON.parse(stdout).pid]);
     },
     budget(40_000)
   );
