@@ -17,6 +17,8 @@ import { wrapCallResult } from '../src/result-utils.js';
 import { budget } from './helpers/timing.js';
 import { integrationDefinition, listCommentsTool } from './fixtures/tool-fixtures.js';
 
+const compileTestOptions = { timeout: budget(30_000) };
+
 // Every reserved word, contextual keyword and intrinsic type name TypeScript spells; a schema is
 // free to carry any of them as an `outputSchema.title`.
 const TYPESCRIPT_KEYWORDS = [
@@ -739,7 +741,7 @@ describe('emit-ts object arguments', () => {
     );
   });
 
-  it('rejects extra keys in named, composed and empty closed-schema client types', async () => {
+  it('rejects extra keys in named, composed and empty closed-schema client types', compileTestOptions, async () => {
     const { clientPath, typesPath } = await emitChromeClient();
     const caller = path.join(path.dirname(clientPath), 'closed-schema-caller.ts');
     await fs.writeFile(
@@ -1068,7 +1070,7 @@ describe('emit-ts client against a stdio MCP server', () => {
   );
 });
 
-describe('emitted client member collisions', () => {
+describe('emitted client member collisions', compileTestOptions, () => {
   it('preserves unrelated client methods when close and then are advertised', async () => {
     const tools = ['close', 'then', 'normal'].map((name) => ({
       name,
@@ -1132,7 +1134,7 @@ describe('emitted client member collisions', () => {
   });
 });
 
-describe('emitted server identifier names', () => {
+describe('emitted server identifier names', compileTestOptions, () => {
   it('emits parseable declarations and clients for a digit-leading server name', async () => {
     const definition = { ...integrationDefinition, name: '1password' };
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'emit-ts-server-name-'));

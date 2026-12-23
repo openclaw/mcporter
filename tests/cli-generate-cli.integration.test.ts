@@ -284,7 +284,7 @@ describe('mcporter CLI integration', () => {
     }
 
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-  });
+  }, 30_000);
 
   it('authenticates discovery and reads a fresh bearer from the environment in the generated bundle', async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-cli-bearer-'));

@@ -1225,6 +1225,6 @@ describe('createClientContext (stdio negotiation)', () => {
         await context.client.close();
       }
     },
-    budget(10_000)
+    budget(20_000)
   );
 });

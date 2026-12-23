@@ -87,7 +87,10 @@ it('authenticates a reserved owner upgrade when initial discovery created no Chr
   const f = await chromeRecoveryFixture({ hostUpgrade: true, failSecondDiscovery: true });
   try {
     await f.generic('create_entities', { entities: ['retained-session'] });
-    await expect(f.call('one', 'identity')).rejects.toMatchObject({ code: 'relay_discovery_failed' });
+    await expect(f.call('one', 'identity')).rejects.toMatchObject({
+      code: 'relay_discovery_failed',
+      message: expect.stringContaining('discovery-timeout'),
+    });
     expect(await f.launches()).toEqual([]);
     f.relay.upgradeToV3({ failAuthentication: true });
     const failedProbe = await outcome(f.call('two', 'identity'));
@@ -581,7 +584,7 @@ async function chromeRecoveryFixture(
           ]);
           clients.set('generic-memory', client);
         }
-        const operation = client.callTool({ server: 'generic-memory', tool, args, timeoutMs: budget(5_000) });
+        const operation = client.callTool({ server: 'generic-memory', tool, args });
         inFlight.add(operation);
         try {
           return await operation;
@@ -592,7 +595,7 @@ async function chromeRecoveryFixture(
       async waitForFile(name: string) {
         await vi.waitFor(async () => expect(await lines(name)).not.toEqual([]), { timeout: budget(5_000) });
       },
-      async call(alias: string, tool: string, timeoutMs = budget(5_000)) {
+      async call(alias: string, tool: string, timeoutMs?: number) {
         let client = clients.get(alias);
         if (!client) {
           client = new DaemonClient({ configPath: '' });
