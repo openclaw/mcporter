@@ -112,14 +112,35 @@ A text-only response with an empty string prints a blank line. An empty placehol
     `/mcp/<server>`, bound to `127.0.0.1` by default.
   - `--host <host>` – override the HTTP bind host when you intentionally need a
     non-local listener.
+  - `--allow-host <name[:port]>` – accept an additional HTTP host or browser
+    origin. Repeat for multiple names. Omit the scheme. A name alone matches
+    any port. Include a port to restrict that entry to one port.
   - `--servers <csv>` – expose only the listed keep-alive server names.
 
-The HTTP bridge accepts the configured host or the local address used for the
-connection, with the listening port. Loopback clients can also use `localhost`.
-For a wildcard bind, use the address of the network interface. If a client
-sends `Origin`, it must match the HTTP request's scheme, host and port. Other
-requests receive HTTP 403. These checks do not authenticate clients. Keep the
-default loopback binding unless you control access to the listener.
+### Forwarded ports and host names
+
+The bridge accepts `localhost` and IPv4 or bracketed IPv6 addresses on any
+port, plus the configured bind name on its listening port. Other names need
+an exact `--allow-host` entry. The HTTP 403 response and stderr identify a
+refused name and show the option to add if you recognize it.
+
+- **SSH tunnel or container port mapping** — A client can use `localhost:9000`,
+  `127.0.0.1:9000` or `[::1]:9000` for a bridge listening on port 8080.
+  No extra flag is needed. For Docker's named gateway, add
+  `--allow-host host.docker.internal`.
+- **LAN or Tailscale** — To serve two names, run
+  `mcporter serve --http 8080 --host 0.0.0.0 --allow-host mymac.local --allow-host mymac.tail.example:8080`.
+  A wildcard bind selects network interfaces. It does not accept arbitrary names.
+- **Reverse proxy** — For a TLS proxy at `https://tools.example` forwarding to
+  `http://127.0.0.1:8080`, use `mcporter serve --http 8080 --allow-host tools.example`.
+  If the proxy rewrites `Host` to the loopback address, `--allow-host tools.example:443`
+  suffices for the browser origin.
+
+Clients may omit `Origin`. When present, it must match the HTTP request's
+origin or name an explicitly allowed HTTP or HTTPS host and port. Default
+ports are 80 and 443 respectively. The automatic IP and `localhost` rule
+applies only to `Host`. These checks do not authenticate clients. Keep the
+loopback bind unless you control access to the listener.
 
 ## `mcporter generate-cli`
 

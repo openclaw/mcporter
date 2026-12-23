@@ -4,7 +4,7 @@ import { createKeepAliveRuntime } from '../daemon/runtime-wrapper.js';
 import { isKeepAliveServer } from '../lifecycle.js';
 import { createRuntime } from '../runtime.js';
 import { createNonInteractiveElicitationResponder } from '../runtime/elicitation.js';
-import { DEFAULT_SERVE_HTTP_HOST, selectServedServers, serveHttp, serveStdio } from '../serve.js';
+import { DEFAULT_SERVE_HTTP_HOST, normalizeAllowedHost, selectServedServers, serveHttp, serveStdio } from '../serve.js';
 import { CliUsageError } from './errors.js';
 
 interface ServeCliOptions {
@@ -17,6 +17,7 @@ interface ParsedServeArgs {
   readonly mode: 'stdio' | 'http';
   readonly port?: number;
   readonly host?: string;
+  readonly allowedHosts?: string[];
   readonly servers?: string[];
 }
 
@@ -68,6 +69,7 @@ export async function handleServeCli(args: string[], options: ServeCliOptions): 
         servers: selectedServers,
         port: parsed.port ?? 0,
         host: parsed.host,
+        allowedHosts: parsed.allowedHosts,
       });
     } catch (error) {
       await runtime.close().catch(() => {});
@@ -106,13 +108,15 @@ Flags:
   --servers <csv>  Restrict the bridge to the listed keep-alive server names.
   --stdio          Serve MCP over stdio (default).
   --http <port>    Serve MCP Streamable HTTP on /mcp and /mcp/<server>.
-  --host <host>    Host for --http (default: ${DEFAULT_SERVE_HTTP_HOST}).`);
+  --host <host>    Host for --http (default: ${DEFAULT_SERVE_HTTP_HOST}).
+  --allow-host <name[:port]>  Allow an HTTP host or origin (repeatable).`);
 }
 
 export function parseServeArgs(args: string[]): ParsedServeArgs {
   let mode: 'stdio' | 'http' = 'stdio';
   let port: number | undefined;
   let host: string | undefined;
+  const allowedHosts: string[] = [];
   let servers: string[] | undefined;
   let explicitStdio = false;
   let explicitHttp = false;
@@ -124,13 +128,14 @@ export function parseServeArgs(args: string[]): ParsedServeArgs {
       mode = 'stdio';
       continue;
     }
-    if (token === '--http' || token === '--host' || token === '--servers') {
+    if (token === '--http' || token === '--host' || token === '--allow-host' || token === '--servers') {
       const input = expectValue(token, value, width);
       if (token === '--http') {
         explicitHttp = true;
         mode = 'http';
         port = parsePort(input);
       } else if (token === '--servers') servers = parseServerList(input);
+      else if (token === '--allow-host') allowedHosts.push(normalizeAllowedHost(input));
       else host = input;
       index += width - 1;
       continue;
@@ -145,7 +150,10 @@ export function parseServeArgs(args: string[]): ParsedServeArgs {
     throw new CliUsageError("Flag '--host' can only be used with '--http'.");
   }
 
-  return { mode, port, host, servers };
+  if (allowedHosts.length && mode !== 'http') {
+    throw new CliUsageError("Flag '--allow-host' can only be used with '--http'.");
+  }
+  return { mode, port, host, allowedHosts: allowedHosts.length ? allowedHosts : undefined, servers };
 }
 
 function parsePort(value: string): number {
