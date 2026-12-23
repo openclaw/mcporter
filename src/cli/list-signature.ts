@@ -1,5 +1,5 @@
 import type { GeneratedOption } from './generate/tools.js';
-import { buildFallbackLiteral, pickExampleLiteral } from './generate/tools.js';
+import { buildFallbackLiteral, inferType, pickExampleLiteral } from './generate/tools.js';
 import { cyanText, dimText, extraDimText } from './terminal.js';
 
 export interface SignatureFormatOptions {
@@ -276,8 +276,7 @@ function inferSchemaDisplayType(descriptor: Record<string, unknown>): string {
   if (title) {
     return title;
   }
-  const rawType = typeof descriptor.type === 'string' ? descriptor.type : undefined;
-  const type = rawType === 'integer' ? 'number' : rawType;
+  const type = typeof descriptor.type === 'string' ? descriptor.type : undefined;
   if (!type && typeof descriptor.properties === 'object') {
     return 'object';
   }
@@ -290,7 +289,9 @@ function inferSchemaDisplayType(descriptor: Record<string, unknown>): string {
       return values.map((entry) => JSON.stringify(entry)).join(' | ');
     }
   }
-  return type ?? 'unknown';
+  if (type === 'array') return 'unknown[]';
+  if (type === 'null') return 'null';
+  return type ? inferType(descriptor) : 'unknown';
 }
 
 function formatTypeAnnotation(option: GeneratedOption, colorize: boolean): string {

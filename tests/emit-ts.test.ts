@@ -213,6 +213,23 @@ describe('emit-ts templates', () => {
     expect(docs[0]?.doc.signature).toContain('function?: string');
   });
 
+  it.each([
+    [{ type: 'page-id' }, 'unknown'],
+    [{ type: 'array', items: { type: 'page-id' } }, 'unknown[]'],
+    [{ type: 'array' }, 'unknown[]'],
+    [{ type: 'null' }, 'null'],
+  ] as const)('normalizes output types for %j', (outputSchema, expected) => {
+    const docs = buildDocEntries('integration', [buildToolMetadata({ name: 'read', outputSchema })], true);
+    const source = renderTypesModule({
+      interfaceName: 'IntegrationTools',
+      docs,
+      metadata: testMetadata,
+      signatureStyle: 'positional',
+    });
+    expect(parseDiagnosticsOf(source)).toEqual([]);
+    expect(source).toContain(`read(): Promise<${expected}>;`);
+  });
+
   it('renders type declarations with CallResult returns', () => {
     const docs = buildDocEntries('integration', [buildToolMetadata(listCommentsTool)], false);
     const source = renderTypesModule({
