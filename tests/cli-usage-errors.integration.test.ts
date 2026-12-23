@@ -41,22 +41,23 @@ describe('mcporter usage errors', () => {
       const config = path.join(tempDir, name + '.json');
       await fs.writeFile(
         config,
-        JSON.stringify({ imports: [], mcpServers: { fixture: { command: process.execPath, args: [fixture] } } })
+        JSON.stringify({
+          imports: [],
+          mcpServers: { fixture: { command: process.execPath, args: [fixture], protocolVersion: 'legacy' } },
+        })
       );
       const { stdout } = await runNode(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
         cwd: tempDir,
         encoding: 'utf8',
         timeout: budget(15_000),
         env: {
-          PATH: process.env.PATH,
-          SystemRoot: process.env.SystemRoot,
-          WINDIR: process.env.WINDIR,
-          TEMP: tempDir,
-          TMP: tempDir,
+          ...process.env,
           HOME: tempDir,
           USERPROFILE: tempDir,
           MCPORTER_DAEMON_DIR: tempDir,
           MCPORTER_NO_FORCE_EXIT: '1',
+          // Ad hoc --stdio calls probe the legacy fixture before falling back to initialize.
+          MCPORTER_STDIO_PROBE_TIMEOUT_MS: String(budget(1_000)),
         },
       });
       expect(JSON.parse(stdout).received).toMatchObject({ query, limit: -33.8 });
