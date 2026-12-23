@@ -26,6 +26,7 @@ Codex TOML files may start with a UTF-8 byte order mark, as can JSON imports.
   - `{ "mcpServers": { ... } }` (Cursor-style).
   - `{ "servers": { ... } }` (older VS Code previews).
 - **TOML container**: Codex uses TOML files with `[mcp_servers.<name>]` tables. Only `.codex/config.toml` is recognized.
+- **Bearer tokens**: Codex's `bearer_token_env_var` and imported `bearerTokenEnv` or `bearer_token_env` fields map to [`bearerTokenEnv`](config.md#bearer-tokens-from-the-environment). Both `config import --copy` and `config add --copy-from` save the variable name. The runtime adds the Bearer scheme to a bare token and preserves any existing Bearer prefix regardless of case.
 - **Shared fields**: We convert JSON/TOML entries into mcporter’s schema, honoring `baseUrl`, `command` (string or array), `args`, `headers`, `env`, `bearerToken`, `bearerTokenEnv`, `description`, `tokenCacheDir`, `clientName`, `oauthClientId`, `oauthClientSecretEnv`, `oauthTokenEndpointAuthMethod`, and `auth`. Extra properties are ignored.
 - **Environment placeholders**: Imported `headers` and `env` values support `${VAR}`, `${VAR:-fallback}`, and whole-value `$env:VAR`. The `${env:VAR}` form used by some clients is not expanded; mcporter reports the supported alternatives before starting a request or child process.
 

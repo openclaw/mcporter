@@ -490,6 +490,50 @@ describe('createClientContext (HTTP)', () => {
     expect(mocks.connectWithAuth).toHaveBeenCalledTimes(2);
   });
 
+  it('uses the same env bearer on HTTP and SSE fallback ahead of cached OAuth', async () => {
+    const definition = httpDefinitionWithHeaders(
+      { 'X-Trace': 'keep-me' },
+      {
+        bearerTokenEnv: 'EXAMPLE_TOKEN',
+        env: { EXAMPLE_TOKEN: 'bEaReR synthetic' },
+      }
+    );
+    mocks.readCachedAccessToken.mockResolvedValue('cached-token');
+    const seen: Array<HeadersInit | undefined> = [];
+    vi.spyOn(Client.prototype, 'connect').mockImplementation(async (transport) => {
+      seen.push((transport as { _requestInit?: RequestInit })._requestInit?.headers);
+      if (transport instanceof StreamableHTTPClientTransport) throw new Error('HTTP error 405: Method Not Allowed');
+      expect(transport).toBeInstanceOf(SSEClientTransport);
+    });
+    await createClientContext(definition, logger, clientInfo, { maxOAuthAttempts: 0, allowCachedAuth: true });
+    const expected = { 'X-Trace': 'keep-me', Authorization: 'bEaReR synthetic' };
+    expect(seen).toEqual([expected, expected]);
+    expect(mocks.readCachedAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to cached OAuth for a blank required token', async () => {
+    const definition = httpDefinitionWithHeaders({}, { bearerTokenEnv: 'EXAMPLE_TOKEN', env: { EXAMPLE_TOKEN: '  ' } });
+    mocks.readCachedAccessToken.mockResolvedValue('cached-token');
+    await expect(createClientContext(definition, logger, clientInfo, { allowCachedAuth: true })).rejects.toThrow(
+      /EXAMPLE_TOKEN/
+    );
+    expect(mocks.readCachedAccessToken).not.toHaveBeenCalled();
+    expect(mocks.createOAuthSession).not.toHaveBeenCalled();
+  });
+
+  it('removes env authorization when handing the connection to the OAuth provider', async () => {
+    const definition = httpDefinitionWithHeaders(
+      { 'X-Trace': 'keep-me' },
+      {
+        auth: 'oauth',
+        bearerTokenEnv: 'EXAMPLE_TOKEN',
+        env: { EXAMPLE_TOKEN: 'synthetic' },
+      }
+    );
+    expect(await captureHttpRequestHeaders(definition, { maxOAuthAttempts: 1 })).toEqual({ 'X-Trace': 'keep-me' });
+    expect(mocks.createOAuthSession).toHaveBeenCalledTimes(1);
+  });
+
   it('uses cached OAuth tokens for non-interactive HTTP connects even when auth is missing from config', async () => {
     const definition = stubHttpDefinition('https://example.com/secure');
     mocks.readCachedAccessToken.mockResolvedValue('cached-token');

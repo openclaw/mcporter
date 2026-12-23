@@ -8,6 +8,7 @@ export const CONFIG_STRING_OPTIONS = [
   ['--command', 'command'],
   ['--stdio', 'stdio'],
   ['--description', 'description'],
+  ['--bearer-token-env', 'bearerTokenEnv'],
   ['--token-cache-dir', 'tokenCacheDir'],
   ['--client-name', 'clientName'],
   ['--oauth-client-id', 'oauthClientId'],

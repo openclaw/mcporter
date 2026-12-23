@@ -5,6 +5,7 @@ import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
 import { expandHome } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
+import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
 import { updateServers } from './shared.js';
 import type { ConfigCliOptions } from './types.js';
@@ -214,9 +215,12 @@ function applyFlagsToEntry(entry: RawEntry, flags: AddFlags): void {
     entry.env = { ...entry.env, ...flags.env };
   }
   if (Object.keys(flags.headers).length > 0) {
+    if (Object.keys(flags.headers).some((key) => key.toLowerCase() === 'authorization')) delete entry.bearerTokenEnv;
     entry.headers = { ...entry.headers, ...flags.headers };
   }
+  if (flags.bearerTokenEnv) entry.headers = withoutAuthorization(entry.headers);
   for (const key of [
+    'bearerTokenEnv',
     'tokenCacheDir',
     'clientName',
     'oauthClientId',

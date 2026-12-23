@@ -53,6 +53,10 @@ const CONFIG_HELP_ENTRIES = {
         flag: '--header KEY=value',
         description: 'Attach HTTP headers; values support ${VAR}, ${VAR:-fallback}, or whole-value $env:VAR.',
       },
+      {
+        flag: '--bearer-token-env <name>',
+        description: 'Read an HTTP/SSE token at connection time. An existing Bearer prefix is preserved.',
+      },
       { flag: '--token-cache-dir <path>', description: 'Override where OAuth tokens are persisted.' },
       { flag: '--client-name <name>', description: 'Customize the OAuth client identifier.' },
       { flag: '--oauth-client-id <id>', description: 'Use a pre-registered OAuth client id.' },

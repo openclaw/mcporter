@@ -100,6 +100,13 @@ const RawRefreshSchema = z
   })
   .describe('Refreshable bearer token settings');
 
+const BearerTokenEnvSchema = z
+  .string()
+  .optional()
+  .describe(
+    'Name of a required, nonblank token environment variable for HTTP/SSE. Adds Bearer unless already present (case-insensitive).'
+  );
+
 export const RawEntrySchema = z
   .object({
     description: z.string().optional().describe('Human-readable description of the server'),
@@ -191,11 +198,8 @@ export const RawEntrySchema = z
       .describe('Custom OAuth command configuration for stdio servers (snake_case)'),
     bearerToken: z.string().optional().describe('Static bearer token for authentication (camelCase)'),
     bearer_token: z.string().optional().describe('Static bearer token for authentication (snake_case)'),
-    bearerTokenEnv: z.string().optional().describe('Environment variable name containing the bearer token (camelCase)'),
-    bearer_token_env: z
-      .string()
-      .optional()
-      .describe('Environment variable name containing the bearer token (snake_case)'),
+    bearerTokenEnv: BearerTokenEnvSchema,
+    bearer_token_env: BearerTokenEnvSchema,
     refresh: RawRefreshSchema.optional(),
     httpFetch: RawHttpFetchSchema.optional().describe('HTTP fetch implementation for Streamable HTTP/SSE requests'),
     http_fetch: RawHttpFetchSchema.optional().describe('HTTP fetch implementation for Streamable HTTP/SSE requests'),
@@ -301,6 +305,7 @@ export interface ServerDefinition {
   readonly description?: string;
   readonly command: CommandSpec;
   readonly env?: Record<string, string>;
+  readonly bearerTokenEnv?: string;
   readonly auth?: string;
   readonly tokenCacheDir?: string;
   /** Vault encryption policy from the top-level config key; the env var overrides it. */

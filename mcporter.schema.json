@@ -236,11 +236,11 @@
             "type": "string"
           },
           "bearerTokenEnv": {
-            "description": "Environment variable name containing the bearer token (camelCase)",
+            "description": "Name of a required, nonblank token environment variable for HTTP/SSE. Adds Bearer unless already present (case-insensitive).",
             "type": "string"
           },
           "bearer_token_env": {
-            "description": "Environment variable name containing the bearer token (snake_case)",
+            "description": "Name of a required, nonblank token environment variable for HTTP/SSE. Adds Bearer unless already present (case-insensitive).",
             "type": "string"
           },
           "refresh": {

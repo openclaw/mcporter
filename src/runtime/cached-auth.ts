@@ -2,7 +2,7 @@ import type { ServerDefinition } from '../config.js';
 import type { Logger } from '../logging.js';
 import { readCachedAccessToken } from '../oauth-persistence.js';
 import { VaultEncryptionError } from '../oauth-vault-encryption.js';
-import { materializeHeaders } from '../runtime-header-utils.js';
+import { materializeHeaders, withoutAuthorization } from '../runtime-header-utils.js';
 
 const BEARER_AUTHORIZATION = /^bearer(?:\s+|$)(.*)$/i;
 
@@ -27,19 +27,13 @@ function hasAuthorizationHeader(headers: Record<string, string> | undefined): bo
 // alone is not a credential: list does not establish OAuth, so an empty resolved
 // Authorization would otherwise be sent instead of the cached token.
 function hasUsableStaticAuthorization(definition: ServerDefinition): boolean {
-  if (definition.command.kind !== 'http' || !hasAuthorizationHeader(definition.command.headers)) return false;
-  const resolved = materializeHeaders(definition.command.headers, definition.name, definition.env);
+  if (definition.command.kind !== 'http') return false;
+  if (definition.bearerTokenEnv) return true;
+  if (!hasAuthorizationHeader(definition.command.headers)) return false;
+  const resolved = materializeHeaders(definition);
   return Object.entries(resolved ?? {}).some(
     ([key, value]) => isAuthorizationHeaderName(key) && hasUsableAuthorizationCredential(value)
   );
-}
-
-function omitAuthorizationHeaders(headers: Record<string, string>): Record<string, string> {
-  const retained: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (!isAuthorizationHeaderName(key)) retained[key] = value;
-  }
-  return retained;
 }
 
 export async function applyCachedAuthIfAvailable(
@@ -89,14 +83,13 @@ export async function applyCachedAuthIfAvailable(
         },
       };
     }
-    const existingHeaders = definition.command.headers ?? {};
     logger.debug?.(`Using cached OAuth access token for '${definition.name}' (non-interactive).`);
     return {
       ...definition,
       command: {
         ...definition.command,
         headers: {
-          ...omitAuthorizationHeaders(existingHeaders),
+          ...withoutAuthorization(definition.command.headers),
           Authorization: `Bearer ${cached}`,
         },
       },

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseToml } from '@iarna/toml';
+import { buildHeaders } from '../../config-normalize.js';
 import type { ImportKind, RawEntry } from '../../config-schema.js';
 import { RawEntrySchema } from '../../config-schema.js';
 import { pathExistsAsync } from '../path-discovery.js';
@@ -81,7 +82,11 @@ function extractFromCodexConfig(raw: Record<string, unknown>): Map<string, RawEn
     if (!value || typeof value !== 'object') {
       continue;
     }
-    const entry = convertExternalEntry(value as Record<string, unknown>);
+    const record = value as Record<string, unknown>;
+    const entry = convertExternalEntry({
+      ...record,
+      bearerTokenEnv: record.bearerTokenEnv ?? record.bearer_token_env ?? record.bearer_token_env_var,
+    });
     if (entry) {
       map.set(name, entry);
     }
@@ -102,7 +107,13 @@ function convertExternalEntry(value: Record<string, unknown>): RawEntry | null {
     result.env = env;
   }
 
-  const headers = buildExternalHeaders(value);
+  const bearerTokenEnv = asString(value.bearerTokenEnv ?? value.bearer_token_env);
+  if (bearerTokenEnv) result.bearerTokenEnv = bearerTokenEnv;
+  const headers = buildHeaders(
+    asStringRecord(value.headers),
+    asString(value.bearerToken ?? value.bearer_token),
+    bearerTokenEnv
+  );
   if (headers) {
     result.headers = headers;
   }
@@ -156,27 +167,6 @@ function convertExternalEntry(value: Record<string, unknown>): RawEntry | null {
 
   const parsed = RawEntrySchema.safeParse(result);
   return parsed.success ? parsed.data : null;
-}
-
-function buildExternalHeaders(record: Record<string, unknown>): Record<string, string> | undefined {
-  const headers: Record<string, string> = {};
-
-  const literalHeaders = asStringRecord(record.headers);
-  if (literalHeaders) {
-    Object.assign(headers, literalHeaders);
-  }
-
-  const bearerToken = asString(record.bearerToken ?? record.bearer_token);
-  if (bearerToken) {
-    headers.Authorization = `Bearer ${bearerToken}`;
-  }
-
-  const bearerTokenEnv = asString(record.bearerTokenEnv ?? record.bearer_token_env);
-  if (bearerTokenEnv) {
-    headers.Authorization = `$env:${bearerTokenEnv}`;
-  }
-
-  return Object.keys(headers).length > 0 ? headers : undefined;
 }
 
 function asRefresh(value: unknown): RawEntry['refresh'] | undefined {

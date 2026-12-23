@@ -68,7 +68,8 @@ interface ViewEpoch {
     definitions: ResolvedServerDefinition[];
     clientInfo?: { name: string; version: string };
     relayIdentityVersion?: number;
-    relayGeneration?: string;
+    supportsBearerTokenEnv?: boolean;
+    daemonGeneration?: string;
   }>;
   registration?: Promise<{ view: string; generation: string }>;
   active: number;
@@ -204,16 +205,24 @@ export class DaemonClient {
           definitions: effective.map(encodeViewDefinition),
           clientInfo: epoch.clientInfo,
           relayIdentityVersion: daemon.relayRuntimeIdentityVersion,
-          relayGeneration: daemon.generation,
+          supportsBearerTokenEnv: daemon.supportsBearerTokenEnv,
+          daemonGeneration: daemon.generation,
         };
       })().catch((error) => {
         void this.retire(epoch).catch(() => {});
         throw error;
       });
-      const { relayIdentityVersion, relayGeneration, ...registrationParams } = await epoch.registrationParams;
-      const needsRelayOwner = registrationParams.definitions.some(
-        (definition) => definition.name === params.server && isExistingChromeDefinition(definition)
-      );
+      const { relayIdentityVersion, supportsBearerTokenEnv, daemonGeneration, ...registrationParams } =
+        await epoch.registrationParams;
+      const target = registrationParams.definitions.find((definition) => definition.name === params.server);
+      const needsBearerTokenEnv = target?.command.kind === 'http' && Boolean(target.bearerTokenEnv);
+      if (needsBearerTokenEnv && !supportsBearerTokenEnv) {
+        void this.retire(epoch).catch(() => {});
+        throw new Error(
+          "The running MCPorter daemon cannot apply bearerTokenEnv correctly. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client."
+        );
+      }
+      const needsRelayOwner = target && isExistingChromeDefinition(target);
       if (needsRelayOwner && relayIdentityVersion !== CHROME_DEVTOOLS_RELAY_RUNTIME_IDENTITY_VERSION) {
         void this.retire(epoch).catch(() => {});
         throw new Error(
@@ -229,8 +238,8 @@ export class DaemonClient {
         void this.retire(epoch).catch(() => {});
         throw error;
       }
-      if (needsRelayOwner && handle.generation !== relayGeneration)
-        throw Object.assign(new Error('Daemon generation changed before Chrome registration; request not replayed.'), {
+      if ((needsRelayOwner || needsBearerTokenEnv) && handle.generation !== daemonGeneration)
+        throw Object.assign(new Error('Daemon generation changed before registration. The request was not replayed.'), {
           code: 'daemon_generation_changed',
         });
       try {

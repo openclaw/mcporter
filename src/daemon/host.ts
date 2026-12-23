@@ -4,6 +4,7 @@ import {
   ChromeDevtoolsRelayDiscoveryError,
 } from '../chrome-devtools-relay.js';
 import { UnsupportedNumericPrecisionError } from '../json-precision.js';
+import { BearerTokenEnvError } from '../runtime-header-utils.js';
 import { idleTimerDelay } from './idle-timer.js';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -60,6 +61,7 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
     logPath: options.logPath,
     ...broker.status(),
     numericPrecision: 'reject-unsupported',
+    supportsBearerTokenEnv: true,
     idleTimeoutMs: canonical.idleTimeoutMs,
     idleShutdownBlocked: !broker.canIdleShutdown(),
   });
@@ -176,6 +178,7 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
         const message = precisionError
           ? new UnsupportedNumericPrecisionError().message
           : error instanceof BrokerError ||
+              error instanceof BearerTokenEnvError ||
               error instanceof ProcessObservationError ||
               error instanceof ChromeDevtoolsRelayDiscoveryError ||
               error instanceof BrowserProtocolMinimumError ||
