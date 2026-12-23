@@ -2,7 +2,7 @@
 
 ## [0.20.1] - Unreleased
 
-- Return the text result from `mcporter serve` tool calls when fetching the server's tool list afterwards fails, instead of an error.
+- Return the text result from `mcporter serve` tool calls when fetching the server's tool list afterwards fails. Thanks @inj-src (#608).
 
 ## [0.20.0] - 2026-12-22
 
