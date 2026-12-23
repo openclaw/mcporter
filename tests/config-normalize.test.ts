@@ -464,18 +464,19 @@ describe('config normalization', () => {
       const configPath = path.join(TEMP_DIR, 'mcporter-bearer-token-env.json');
       await fs.writeFile(
         configPath,
-        JSON.stringify({ mcpServers: { test: { baseUrl: 'https://example.com/mcp', [field]: 'EXAMPLE_TOKEN' } } }),
+        JSON.stringify({
+          imports: [],
+          mcpServers: { test: { baseUrl: 'https://example.com/mcp', [field]: 'EXAMPLE_TOKEN' } },
+        }),
         'utf8'
       );
 
-      const servers = await loadServerDefinitions({ configPath });
-      const command = servers.find((entry) => entry.name === 'test')?.command;
-      const headers = command?.kind === 'http' ? command.headers : undefined;
-
-      expect(materializeHeaders(headers, 'test', { EXAMPLE_TOKEN: 'secret-token' })?.Authorization).toBe(
-        'Bearer secret-token'
+      const [server] = await loadServerDefinitions({ configPath });
+      expect(server?.bearerTokenEnv).toBe('EXAMPLE_TOKEN');
+      expect(materializeHeaders({ ...server!, env: { EXAMPLE_TOKEN: 'synthetic' } })?.Authorization).toBe(
+        'Bearer synthetic'
       );
-      expect(() => materializeHeaders(headers, 'test', {})).toThrow(/EXAMPLE_TOKEN/);
+      expect(() => materializeHeaders({ ...server!, env: {} })).toThrow(/EXAMPLE_TOKEN/);
     }
   );
 

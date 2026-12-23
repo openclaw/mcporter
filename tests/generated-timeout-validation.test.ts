@@ -50,7 +50,7 @@ describe('generated timeout validation', () => {
     'rejects invalid timeout %s in the executable artifact',
     async (value) => {
       await expect(
-        run(process.execPath, [tsx, artifact, '--timeout', value, '__mcporter_inspect'], { timeout: budget(10000) })
+        run(process.execPath, [tsx, artifact, `--timeout=${value}`, '__mcporter_inspect'], { timeout: budget(10000) })
       ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('positive integer') });
     },
     budget(10000)

@@ -11,6 +11,8 @@ import { formatHelpRows } from './help-rows.js';
 export async function handleResource(runtime: Runtime, args: string[]): Promise<void> {
   const output = consumeOutputFormat(args, { jsonShortcutFlag: '--json' });
   const disableOAuth = consumeMatchingTokens(args, (token) => token === '--no-oauth');
+  const separator = args.indexOf('--');
+  if (separator !== -1) args.splice(separator, 1);
   const server = args.shift();
   if (!server) {
     throw new CliUsageError('Missing server name. Usage: mcporter resource <server> [uri]');

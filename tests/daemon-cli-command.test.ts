@@ -109,6 +109,8 @@ describe('daemon CLI restart', () => {
     [['restart', '--log-file', 'help', '--help']],
     [['start', '--log-servers', '--help', '-h']],
     [['start', '--help', '--log-file']],
+    [['restart', '--log-file', '--help']],
+    [['start', '--log-servers', '-h']],
     [['migrate', '--stop-legacy', '--confirmed-drained', '--help']],
   ])('prints help without client or lifecycle effects for %j', async (args) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -138,7 +140,7 @@ describe('daemon CLI restart', () => {
   )('$command treats $flag $value as a logging value', async ({ command, flag, value }) => {
     statusMock.mockResolvedValue(null);
 
-    await handleDaemonCli([command, '--foreground', flag, value], {
+    await handleDaemonCli([command, '--foreground', `${flag}=${value}`], {
       configPath: '/tmp/config.json',
       configExplicit: true,
     });

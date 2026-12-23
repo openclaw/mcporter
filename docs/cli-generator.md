@@ -17,7 +17,9 @@ read_when:
 - Background Bun and npm commands run without opening console windows on Windows.
 - Default timeout for tool calls is 30 seconds, overridable via `--timeout` with a positive integer in milliseconds. Generated CLIs reject invalid timeouts and accept only `text`, `markdown`, `json`, or `raw` for `--output`.
 - `--runtime node|bun` selects the generated runtime explicitly. When omitted, generation selects Bun if available, otherwise Node.js.
+- Regenerate existing CLIs to pick up argument checks. A standalone `--help` or `-h` before `--` shows help even in a value position. Use `--query "- first item"` for ordinary text, `--query=--help` for a literal option and `--raw '{"query":""}'` to send an empty field.
 - Generated CLI embeds the resolved server definition and always targets that snapshot (no external `--config` or `--server` overrides at runtime).
+- For [`bearerTokenEnv`](config.md#bearer-tokens-from-the-environment), set the variable during tool discovery and again when running the generated CLI. The artifact stores the variable name and reads the current token at connection time. Regenerate older CLIs from the updated server configuration to pick up this behavior.
 - Schema property names become long flags: `QueryText` becomes `--query-text`, repeated separators collapse, and names made only of separators use `--option`. Collisions receive numeric suffixes in schema order, skipping both existing flags and Commander storage keys. Use the generated help to find the assigned spelling; calls retain the original JSON property names.
 - A schema flag such as `--no-cache` takes an explicit value and is not a negated Commander option. Nullable arrays keep their item types and enum choices.
 - Boolean flags and comma-separated boolean arrays accept `true` or `false`; misspellings fail before calling the tool. JSON arrays preserve values permitted by nullable or mixed item schemas.

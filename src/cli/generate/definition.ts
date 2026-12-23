@@ -17,6 +17,7 @@ import {
 import { configStructureError, rethrowConfigFileError } from '../../config/read-config.js';
 import { isRecord, parseJsonBuffer } from '../../config/imports/shared.js';
 import { resolveLifecycle } from '../../lifecycle.js';
+import { withoutAuthorization } from '../../runtime-header-utils.js';
 import type { Runtime, ServerToolInfo } from '../../runtime.js';
 import { createRuntime } from '../../runtime.js';
 import { extractHttpServerTarget } from '../http-utils.js';
@@ -174,6 +175,7 @@ export function normalizeDefinition(def: DefinitionInput): ServerDefinition {
   const env = toStringRecord(def.env);
   const auth = typeof def.auth === 'string' ? def.auth : undefined;
   const record = def as Record<string, unknown>;
+  const bearerTokenEnv = stringFromAliases(record, 'bearerTokenEnv', 'bearer_token_env');
   const tokenCacheDir = stringFromAliases(record, 'tokenCacheDir', 'token_cache_dir');
   const clientName = stringFromAliases(record, 'clientName', 'client_name');
   const protocolVersion = getProtocolVersion(record.protocolVersion ?? record.protocol_version);
@@ -207,8 +209,12 @@ export function normalizeDefinition(def: DefinitionInput): ServerDefinition {
   return {
     name,
     description,
-    command,
+    command:
+      command.kind === 'http' && bearerTokenEnv
+        ? { ...command, headers: withoutAuthorization(command.headers) }
+        : command,
     env,
+    bearerTokenEnv,
     auth,
     tokenCacheDir,
     clientName,

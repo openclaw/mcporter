@@ -1,4 +1,4 @@
-import { expectValue } from '../flag-utils.js';
+import { expectValue, isOptionToken, readOption, takeTarget } from '../flag-utils.js';
 import { looksLikeHttpUrl, splitHttpToolSelector } from '../http-utils.js';
 import { extractGeneratorFlags } from './flag-parser.js';
 import { looksLikeInlineCommand, normalizeCommandInput as normalizeGeneratedCommandInput } from './name-utils.js';
@@ -26,9 +26,9 @@ export interface GenerateFlags {
 export function parseGenerateFlags(args: string[]): GenerateFlags {
   const flags: GenerateFlags = { ...extractGeneratorFlags(args), dryRun: false };
   for (let index = 0; index < args.length;) {
-    const token = args[index];
-    const next = args[index + 1];
-    let width = 2;
+    const { flag: token, value: next, width: size } = readOption(args, index);
+    if (token === '--') break;
+    let width = size;
     switch (token) {
       case '--dry-run':
         flags.dryRun = true;
@@ -41,13 +41,14 @@ export function parseGenerateFlags(args: string[]): GenerateFlags {
         break;
       case '--bundle':
       case '--compile': {
-        const target = next && !next.startsWith('--') ? next : true;
+        const target =
+          width === 2 && (next === undefined || isOptionToken(next)) ? true : expectValue(token, next, width);
         flags[token === '--bundle' ? 'bundle' : 'compile'] = target;
         if (target === true) width = 1;
         break;
       }
       case '--bundler': {
-        const bundler = expectValue(token, next);
+        const bundler = expectValue(token, next, width);
         if (bundler !== 'rolldown' && bundler !== 'bun') {
           throw new CliUsageError("--bundler must be 'rolldown' or 'bun'.");
         }
@@ -57,7 +58,7 @@ export function parseGenerateFlags(args: string[]): GenerateFlags {
       case '--include-tools':
       case '--exclude-tools': {
         const key = token === '--include-tools' ? 'includeTools' : 'excludeTools';
-        const names = expectValue(token, next)
+        const names = expectValue(token, next, width)
           .split(',')
           .map((entry) => entry.trim())
           .filter(Boolean);
@@ -65,22 +66,22 @@ export function parseGenerateFlags(args: string[]): GenerateFlags {
         break;
       }
       case '--command':
-        flags.command = normalizeCommandInput(expectValue(token, next));
+        flags.command = normalizeCommandInput(expectValue(token, next, width));
         break;
       case '--from':
-        flags.from = expectValue(token, next);
+        flags.from = expectValue(token, next, width);
         break;
       case '--server':
-        flags.server = expectValue(token, next);
+        flags.server = expectValue(token, next, width);
         break;
       case '--name':
-        flags.name = expectValue(token, next);
+        flags.name = expectValue(token, next, width);
         break;
       case '--description':
-        flags.description = expectValue(token, next);
+        flags.description = expectValue(token, next, width);
         break;
       case '--output':
-        flags.output = expectValue(token, next);
+        flags.output = expectValue(token, next, width);
         break;
       default:
         if (token?.startsWith('--')) throw new CliUsageError(`Unknown flag '${token}' for generate-cli.`);
@@ -90,9 +91,8 @@ export function parseGenerateFlags(args: string[]): GenerateFlags {
     args.splice(index, width);
   }
   if (!flags.server && !flags.command && !flags.from) {
-    const positional = args.find(Boolean);
+    const positional = takeTarget(args);
     if (positional) {
-      args.splice(args.indexOf(positional), 1);
       if (looksLikeInlineCommand(positional)) flags.command = normalizeCommandInput(positional);
       else if (looksLikeHttpUrl(positional) || positional.includes('://')) flags.command = positional;
       else flags.server = positional;

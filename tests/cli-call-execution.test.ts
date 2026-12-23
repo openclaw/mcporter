@@ -253,11 +253,18 @@ describe('CLI call execution behavior', () => {
   it('keeps the selector tool when a bare positional follows a server.tool selector', async () => {
     const { handleCall } = await cliModulePromise;
     const { runtime, callTool } = createRuntimeStub({
-      linear: [{ name: 'list_issues' }, { name: 'create_issue' }],
+      linear: [
+        { name: 'list_issues', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
+        { name: 'create_issue' },
+      ],
     });
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     await handleCall(runtime, ['linear.list_issues', 'create_issue']);
-    expect(callTool).toHaveBeenCalledWith('linear', 'list_issues', expect.anything());
+    expect(callTool).toHaveBeenCalledWith(
+      'linear',
+      'list_issues',
+      expect.objectContaining({ args: { query: 'create_issue' } })
+    );
     logSpy.mockRestore();
   });
 

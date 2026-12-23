@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { parseCallArguments } from '../src/cli/call-arguments.js';
+import { CliUsageError } from '../src/cli/errors.js';
 
 describe('parseCallArguments', () => {
   it('applies long flag coercion in order and positional coercion after scanning all flags', () => {
@@ -68,7 +69,7 @@ describe('parseCallArguments', () => {
 
   it.each(['Infinity', '-Infinity'])('keeps non-JSON numeric token %s as literal data', (value) => {
     expect(parseCallArguments(['owned.echo', `value=${value}`]).args).toEqual({ value });
-    expect(parseCallArguments(['owned.echo', '--value', value]).args).toEqual({ value });
+    expect(parseCallArguments(['owned.echo', `--value=${value}`]).args).toEqual({ value });
     expect(parseCallArguments(['owned', 'echo', value]).positionalArgs).toEqual([value]);
   });
 
@@ -186,6 +187,20 @@ describe('parseCallArguments', () => {
     }
   });
 
+  it.each(['tool', 'server'])('rejects blank %s overrides from files but preserves payload data', (key) => {
+    const read = vi
+      .spyOn(fs, 'readFileSync')
+      .mockReturnValueOnce(Buffer.from(' \n'))
+      .mockReturnValueOnce(Buffer.alloc(0));
+    try {
+      expect(() => parseCallArguments(['demo.echo', key + '=@blank.txt'])).toThrow(CliUsageError);
+      const parsed = parseCallArguments(['--server', 'demo', '--tool', 'echo', key + '=@empty.txt']);
+      expect(parsed.args[key]).toBe('');
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('supports @path through generic long tool flags', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcporter-call-args-'));
     const payloadPath = path.join(tempDir, 'payload.txt');
@@ -198,9 +213,9 @@ describe('parseCallArguments', () => {
     }
   });
 
-  it('preserves whitespace-only generic long flag values', () => {
-    const parsed = parseCallArguments(['server.tool', '--body', '   ']);
-    expect(parsed.args.body).toBe('   ');
+  it('rejects blank long flags and accepts explicit whitespace in tool data', () => {
+    expect(() => parseCallArguments(['server.tool', '--body', '   '])).toThrow(CliUsageError);
+    expect(parseCallArguments(['server.tool', 'body=   ']).args.body).toBe('   ');
   });
 
   it.each([[['text=  padded  ']], [['text:', '  padded  ']], [['--text', '  padded  ']], [['--text=  padded  ']]])(
@@ -299,17 +314,10 @@ describe('parseCallArguments', () => {
     expect(parsed.args).not.toHaveProperty('expr:');
   });
 
-  it('warns when colon-style arguments omit a value', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const parsed = parseCallArguments(['iterm-mcp.write_to_terminal', 'command:']);
-    expect(parsed.args.command).toBe('');
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("[mcporter] Argument 'command' was provided without a value.")
-    );
-    const example = /e\.g\., '([^']+)'/.exec(String(warnSpy.mock.calls[0]?.[0]))?.[1];
-    expect(example).toBeDefined();
-    expect(parseCallArguments(['iterm-mcp.write_to_terminal', example ?? '']).args.command).toBe('echo hi');
-    warnSpy.mockRestore();
+  it('rejects missing colon values and preserves intentional empty data', () => {
+    expect(() => parseCallArguments(['demo.echo', 'command:'])).toThrow('command=<value>');
+    expect(parseCallArguments(['demo.echo', 'command=']).args.command).toBe('');
+    expect(parseCallArguments(['demo.echo', 'command: echo hi']).args.command).toBe('echo hi');
   });
 
   it.each([
@@ -373,9 +381,9 @@ describe('parseCallArguments', () => {
   });
 
   it.each([
-    ['--save-images', /--save-images requires a directory path/],
-    ['--args', /--args requires a JSON value/],
-    ['--params', /--params requires a JSON value/],
+    ['--save-images', /--save-images' requires a directory path/],
+    ['--args', /--args' requires a value/],
+    ['--params', /--params' requires a value/],
   ] as const)('throws when %s is missing a value', (flag, expectedError) => {
     expect(() => parseCallArguments([flag])).toThrow(expectedError);
   });

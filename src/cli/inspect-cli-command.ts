@@ -1,5 +1,5 @@
 import { readCliMetadata } from '../cli-metadata.js';
-import { expectValue } from './flag-utils.js';
+import { expectValue, readOption, takeTarget } from './flag-utils.js';
 import { buildGenerateCliCommand, shellQuote } from './generate/template-data.js';
 import { formatSourceSuffix } from './list-format.js';
 import { consumeTextOrJson } from './output-format.js';
@@ -66,18 +66,15 @@ export function parseInspectFlags(args: string[]): InspectFlags {
   let format = consumeTextOrJson(args);
   let index = 0;
   while (index < args.length) {
-    const token = args[index];
-    if (!token) {
-      index += 1;
-      continue;
-    }
+    const { flag: token, value: raw, width } = readOption(args, index);
+    if (token === '--') break;
     if (token === '--format') {
-      const value = expectValue(token, args[index + 1]);
+      const value = expectValue(token, raw, width);
       if (value !== 'json' && value !== 'text') {
         throw new CliUsageError("--format must be 'json' or 'text'.");
       }
       format = value;
-      args.splice(index, 2);
+      args.splice(index, width);
       continue;
     }
     if (token.startsWith('--')) {
@@ -85,7 +82,7 @@ export function parseInspectFlags(args: string[]): InspectFlags {
     }
     index += 1;
   }
-  const artifactPath = args.shift();
+  const artifactPath = takeTarget(args);
   if (!artifactPath) {
     throw new CliUsageError('Usage: mcporter inspect-cli <artifact> [--json]');
   }

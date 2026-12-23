@@ -10,7 +10,7 @@ import type { ServerDefinition } from '../config.js';
 import { analyzeConnectionError } from '../error-classifier.js';
 import type { Logger } from '../logging.js';
 import { createOAuthSession, type OAuthSession } from '../oauth.js';
-import { materializeHeaders } from '../runtime-header-utils.js';
+import { materializeHeaders, withoutAuthorization } from '../runtime-header-utils.js';
 import { isUnauthorizedError, maybeEnableOAuth } from '../runtime-oauth-support.js';
 import { closeTransportAndWait } from '../runtime-process-utils.js';
 import { isStandaloneSseRequest, nodeHttp1Fetch, sseIsolatedFetch } from './node-http-fetch.js';
@@ -61,14 +61,6 @@ function isLegacySseTransportMismatch(error: unknown): boolean {
   return issue.kind === 'http' && (issue.statusCode === 404 || issue.statusCode === 405);
 }
 
-function removeAuthorizationHeader(headers: Record<string, string> | undefined): Record<string, string> | undefined {
-  if (!headers) return undefined;
-  for (const key of Object.keys(headers)) {
-    if (key.toLowerCase() === 'authorization') delete headers[key];
-  }
-  return Object.keys(headers).length > 0 ? headers : undefined;
-}
-
 const NODE_HTTP1_FETCH_HOSTS: ReadonlySet<string> = new Set(['api.sunsama.com']);
 const STANDALONE_SSE_START_GRACE_MS = 250;
 
@@ -82,17 +74,13 @@ function resolveHttpFetchOverride(definition: ServerDefinition): typeof nodeHttp
 
 function createHttpTransportOptions(
   definition: ServerDefinition,
-  oauthSession: OAuthSession | undefined,
   shouldEstablishOAuth: boolean
 ): ResolvedHttpTransportOptions {
-  const command = definition.command;
-  if (command.kind !== 'http') throw new Error(`Server '${definition.name}' is not configured for HTTP transport.`);
-  const resolvedHeaders = materializeHeaders(command.headers, definition.name, definition.env);
-  const effectiveHeaders = shouldEstablishOAuth ? removeAuthorizationHeader(resolvedHeaders) : resolvedHeaders;
+  const resolvedHeaders = materializeHeaders(definition);
+  const effectiveHeaders = shouldEstablishOAuth ? withoutAuthorization(resolvedHeaders) : resolvedHeaders;
   const trackedFetch = trackStandaloneSseFetch(resolveHttpFetchOverride(definition));
   return {
     requestInit: effectiveHeaders ? { headers: effectiveHeaders as HeadersInit } : undefined,
-    authProvider: oauthSession?.provider,
     fetch: trackedFetch.fetch,
     standaloneSseStarted: trackedFetch.started,
   };
@@ -219,9 +207,11 @@ async function attemptHttpClientContext(
   let oauthSession: OAuthSession | undefined;
   const shouldEstablishOAuth =
     activeDefinition.auth === 'oauth' && options.maxOAuthAttempts !== 0 && options.disableOAuth !== true;
-  if (shouldEstablishOAuth)
+  const transportOptions = createHttpTransportOptions(activeDefinition, shouldEstablishOAuth);
+  if (shouldEstablishOAuth) {
     oauthSession = await createOAuthSession(activeDefinition, logger, options.oauthSessionOptions);
-  const transportOptions = createHttpTransportOptions(activeDefinition, oauthSession, shouldEstablishOAuth);
+    transportOptions.authProvider = oauthSession.provider;
+  }
   const connect = async (target: Client, createTransport: () => OAuthCapableTransport): Promise<ClientContext> => {
     const transport = await connectHttpTransport(target, createTransport(), oauthSession, logger, {
       serverName: activeDefinition.name,

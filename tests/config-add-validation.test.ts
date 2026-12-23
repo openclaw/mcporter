@@ -65,16 +65,14 @@ describe('config add validation and persistence', () => {
       'worker',
       '--stdio',
       'node',
-      '--arg',
-      '--verbose',
+      '--arg=--verbose',
       '--args',
       'first',
       '--env',
       'E=a=b',
       '--description',
       'old',
-      '--description',
-      'new',
+      '--description=- first\n- second',
       '--token-cache-dir',
       '.cache/tokens',
       '--',
@@ -87,7 +85,7 @@ describe('config add validation and persistence', () => {
       command: 'node',
       args: ['--verbose', 'first', 'server.js', '--port=3000'],
       env: { E: 'a=b' },
-      description: 'new',
+      description: '- first\n- second',
       tokenCacheDir: '.cache/tokens',
     });
   });
@@ -163,7 +161,7 @@ describe('config add validation and persistence', () => {
   });
 
   it('accepts repeated --args with a command and values beginning with dashes', async () => {
-    await run(['worker', '--command', 'node', '--args', 'server.js', '--args', '--port=3000', '--dry-run']);
+    await run(['worker', '--command', 'node', '--args', 'server.js', '--args=--port=3000', '--dry-run']);
     expect(JSON.parse(vi.mocked(console.log).mock.calls[0]?.[0])).toEqual({
       worker: { command: 'node', args: ['server.js', '--port=3000'] },
     });

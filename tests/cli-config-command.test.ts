@@ -45,6 +45,41 @@ describe('mcporter config CLI', () => {
     expect(linear?.baseUrl).toBe('https://linear.app/mcp');
   });
 
+  it('keeps token references through config add, Codex import, copy and export', async () => {
+    const options = buildOptions({ configPath, rootDir: tempDir });
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation(captureLog(logs));
+    const codex = path.join(tempDir, '.codex');
+    await fs.mkdir(codex);
+    await fs.writeFile(
+      path.join(codex, 'config.toml'),
+      '[mcp_servers.remote]\nurl = "https://example.com/mcp"\nbearer_token_env_var = "FIXTURE_TOKEN"\n'
+    );
+    await handleConfigCli(options, ['import', 'codex', '--copy']);
+    await handleConfigCli(options, ['add', 'added', 'https://example.com/mcp', '--bearer-token-env', 'FIXTURE_TOKEN']);
+    await handleConfigCli(options, ['add', 'copied', '--copy-from', 'codex:remote']);
+    await handleConfigCli(options, [
+      'add',
+      'custom',
+      '--copy-from',
+      'codex:remote',
+      '--header',
+      'authorization=$env:FULL_HEADER',
+    ]);
+    const saved = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    for (const name of ['remote', 'added', 'copied']) {
+      expect(saved.mcpServers[name]).toEqual({ baseUrl: 'https://example.com/mcp', bearerTokenEnv: 'FIXTURE_TOKEN' });
+      await handleConfigCli(options, ['get', name, '--json']);
+      const entry = JSON.parse(logs.at(-1)!);
+      expect(entry.bearerTokenEnv).toBe('FIXTURE_TOKEN');
+      expect(entry.headers).not.toHaveProperty('Authorization');
+    }
+    expect(saved.mcpServers.custom).toEqual({
+      baseUrl: 'https://example.com/mcp',
+      headers: { authorization: '$env:FULL_HEADER' },
+    });
+  });
+
   it('lists servers in JSON format', async () => {
     await handleConfigCli(buildOptions({ configPath }), ['add', 'linear', 'https://linear.app/mcp']);
     const logs: string[] = [];

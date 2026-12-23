@@ -38,6 +38,9 @@ export function printServerSummary(definition: ServerDefinition): void {
   if (definition.auth) {
     console.log(`  ${label('Auth')}: ${definition.auth}`);
   }
+  if (definition.bearerTokenEnv) {
+    console.log(`  ${label('Bearer token env')}: ${definition.bearerTokenEnv}`);
+  }
   if (definition.allowedTools !== undefined) {
     const rendered = definition.allowedTools.length > 0 ? definition.allowedTools.join(', ') : '<none>';
     console.log(`  ${label('Allowed tools')}: ${rendered}`);

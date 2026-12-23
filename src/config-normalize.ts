@@ -11,6 +11,7 @@ import type {
 } from './config-schema.js';
 import { expandHome, resolveEnvPlaceholders } from './env.js';
 import { resolveLifecycle } from './lifecycle.js';
+import { withoutAuthorization } from './runtime-header-utils.js';
 
 export function normalizeServerEntry(
   name: string,
@@ -42,7 +43,7 @@ export function normalizeServerEntry(
   const httpFetch = raw.httpFetch ?? raw.http_fetch;
   const oauthCommandRaw = raw.oauthCommand ?? raw.oauth_command;
   const oauthCommand = oauthCommandRaw ? { args: [...oauthCommandRaw.args] } : undefined;
-  const headers = buildHeaders(raw);
+  const bearerTokenEnv = raw.bearerTokenEnv ?? raw.bearer_token_env;
 
   const httpUrl = getUrl(raw);
   const stdio = getCommand(raw, baseDir, context.home);
@@ -53,7 +54,7 @@ export function normalizeServerEntry(
     command = {
       kind: 'http',
       url: new URL(httpUrl),
-      headers: ensureHttpAcceptHeader(headers),
+      headers: ensureHttpAcceptHeader(buildHeaders(raw.headers, raw.bearerToken ?? raw.bearer_token, bearerTokenEnv)),
     };
   } else if (stdio) {
     command = {
@@ -81,6 +82,7 @@ export function normalizeServerEntry(
     description,
     command,
     env,
+    bearerTokenEnv,
     auth,
     tokenCacheDir,
     clientName,
@@ -261,24 +263,14 @@ function looksLikePath(value: string): boolean {
   );
 }
 
-function buildHeaders(raw: RawEntry): Record<string, string> | undefined {
-  const headers: Record<string, string> = {};
-
-  if (raw.headers) {
-    Object.assign(headers, raw.headers);
-  }
-
-  const bearerToken = raw.bearerToken ?? raw.bearer_token;
-  if (bearerToken) {
-    headers.Authorization = `Bearer ${bearerToken}`;
-  }
-
-  const bearerTokenEnv = raw.bearerTokenEnv ?? raw.bearer_token_env;
-  if (bearerTokenEnv) {
-    headers.Authorization = `Bearer \${${bearerTokenEnv}}`;
-  }
-
-  return Object.keys(headers).length > 0 ? headers : undefined;
+export function buildHeaders(
+  configured: Record<string, string> | undefined,
+  bearerToken: string | undefined,
+  bearerTokenEnv: string | undefined
+): Record<string, string> | undefined {
+  if (bearerTokenEnv) return withoutAuthorization(configured);
+  if (bearerToken) return { ...withoutAuthorization(configured), Authorization: `Bearer ${bearerToken}` };
+  return configured;
 }
 
 function ensureHttpAcceptHeader(headers?: Record<string, string>): Record<string, string> | undefined {

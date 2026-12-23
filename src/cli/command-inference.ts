@@ -5,7 +5,11 @@ import { dimText, yellowText } from './terminal.js';
 
 type CommandResult = { kind: 'command'; command: string; args: string[] } | { kind: 'abort'; exitCode: number };
 
-const CALL_TOKEN_PATTERN = /[.(]/;
+export function inferSelectorCommand(token: string): 'list' | 'call' | undefined {
+  if (splitHttpToolSelector(token)) return 'call';
+  if (looksLikeHttpUrl(token)) return 'list';
+  return /[.(]/.test(token) ? 'call' : undefined;
+}
 
 export function inferCommandRouting(
   token: string,
@@ -18,15 +22,8 @@ export function inferCommandRouting(
   if (!token || ['list', 'call', 'auth', 'vault', 'resource', 'resources'].includes(token)) {
     return { kind: 'command', command: token, args };
   }
-  if (splitHttpToolSelector(token)) {
-    return { kind: 'command', command: 'call', args: [token, ...args] };
-  }
-  if (looksLikeHttpUrl(token)) {
-    return { kind: 'command', command: 'list', args: [token, ...args] };
-  }
-  if (CALL_TOKEN_PATTERN.test(token)) {
-    return { kind: 'command', command: 'call', args: [token, ...args] };
-  }
+  const shorthand = inferSelectorCommand(token);
+  if (shorthand) return { kind: 'command', command: shorthand, args: [token, ...args] };
   const serverNames = definitions.map((entry) => entry.name);
   if (serverNames.includes(token)) {
     return { kind: 'command', command: 'list', args: [token, ...args] };

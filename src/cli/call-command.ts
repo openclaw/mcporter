@@ -49,10 +49,10 @@ interface PreparedCallRequest extends ResolvedCallTarget {
   ephemeralTarget: PrepareEphemeralServerTargetResult;
 }
 
-export async function handleCall(runtime: Runtime, args: string[]): Promise<void> {
+export async function handleCall(runtime: Runtime, args: string[] | CallArgsParseResult): Promise<void> {
   let prepared: PreparedCallRequest | undefined;
   try {
-    prepared = await prepareCallRequest(runtime, args);
+    prepared = await prepareCallRequest(runtime, Array.isArray(args) ? parseCallArguments(args) : args);
     if (!prepared) {
       return;
     }
@@ -68,8 +68,10 @@ export async function handleCall(runtime: Runtime, args: string[]): Promise<void
   }
 }
 
-async function prepareCallRequest(runtime: Runtime, args: string[]): Promise<PreparedCallRequest | undefined> {
-  const parsed = parseCallArguments(args);
+async function prepareCallRequest(
+  runtime: Runtime,
+  parsed: CallArgsParseResult
+): Promise<PreparedCallRequest | undefined> {
   const ephemeralTarget = await normalizeParsedCallArguments(runtime, parsed);
   const { server, tool } = await resolveServerAndTool(runtime, parsed);
 

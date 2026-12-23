@@ -1,3 +1,4 @@
+import { expectValue, readOption, takeTarget } from '../flag-utils.js';
 import path from 'node:path';
 import { resolveConfigPath, type ImportKind, type RawEntry } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
@@ -14,11 +15,11 @@ interface ImportFlags {
 }
 
 export async function handleImportCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
-  const kind = args.shift();
+  const flags = extractImportFlags(args);
+  const kind = takeTarget(args);
   if (!kind) {
     throw new CliUsageError('Usage: mcporter config import <kind>');
   }
-  const flags = extractImportFlags(args);
   const rootDir = options.loadOptions.rootDir ?? process.cwd();
   const paths = flags.path ? [path.resolve(expandHome(flags.path))] : pathsForImport(kind as ImportKind, rootDir);
   const entries: Array<{ name: string; entry: RawEntry; source: string }> = [];
@@ -71,17 +72,15 @@ function extractImportFlags(args: string[]): ImportFlags {
   const flags: ImportFlags = { format: 'text' };
   let index = 0;
   while (index < args.length) {
-    const token = args[index];
+    const { flag: token, value: raw, width } = readOption(args, index);
+    if (token === '--') break;
     switch (token) {
       case '--path':
       case '--filter': {
-        const value = args[index + 1];
-        if (value === undefined || value.startsWith('--') || value === '') {
-          throw new CliUsageError(`Flag '${token}' requires a value.`);
-        }
+        const value = expectValue(token, raw, width);
         if (token === '--path') flags.path = value;
         else flags.filter = value;
-        args.splice(index, 2);
+        args.splice(index, width);
         continue;
       }
       case '--copy':

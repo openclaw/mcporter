@@ -2,6 +2,7 @@ import type { ServerDefinition } from './config-schema.js';
 
 const SHARED_DEFINITION_FIELDS = [
   'auth',
+  'bearerTokenEnv',
   'tokenCacheDir',
   'clientName',
   'protocolVersion',

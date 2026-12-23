@@ -16,7 +16,7 @@ read_when:
        "linear": {
          "description": "Linear issues",
          "baseUrl": "https://mcp.linear.app/mcp",
-         "headers": { "Authorization": "Bearer ${LINEAR_API_KEY}" },
+         "bearerTokenEnv": "LINEAR_API_KEY",
        },
      },
      "imports": ["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode"],
@@ -31,7 +31,7 @@ JSON and JSONC config files, including editor imports, accept a leading UTF-8 BO
 
 ## Config Resolution Order
 
-An explicit path selects a single MCPorter config layer. That layer can still import editor servers. Set `"imports": []` in the selected file to limit discovery to its own entries.
+An explicit path selects a single MCPorter config layer. A blank `--config`, `configPath` or `MCPORTER_CONFIG` stops resolution. Omit the override to use normal discovery. That layer can still import editor servers. Set `"imports": []` in the selected file to limit discovery to its own entries.
 
 1. `--config <file>` or the programmatic `configPath` takes precedence. Quoted home-relative paths such as `--config '~/.mcporter/mcporter.json'` expand consistently for reads and writes.
 2. Otherwise, `MCPORTER_CONFIG` can select a file. With either explicit setting, a read failure, invalid JSON or an entry that does not match the config schema names the path and the reason in one line. A config file passed directly to `generate-cli` also reports JSON and schema errors with its path. For programmatic callers, the original parser or schema error is available as `error.cause`. A discovered layer with invalid JSON is skipped with a warning; one that does not match the schema stops with the same one-line error. `mcporter config add` can still create a missing file.
@@ -90,6 +90,7 @@ Omit `imports` to use Cursor, Claude Code, Claude Desktop, Codex, Windsurf, Open
   - `--transport http|sse|stdio`
   - `--url` or `--command`/`--stdio`
   - `--env`, `--header`, `--token-cache-dir`, `--description`, `--client-name`, `--oauth-redirect-url`
+  - `--bearer-token-env NAME` to read an HTTP/SSE bearer token from the environment when connecting.
   - `--oauth-client-id`, `--oauth-client-secret-env`, `--oauth-token-endpoint-auth-method` for pre-registered OAuth clients.
   - `--oauth-callback-listen host:port` when the redirect URL is forwarded to a different local address.
   - `--oauth-requested-scope "scope1 scope2"` to choose the exact scopes requested during OAuth authorization.
@@ -217,6 +218,7 @@ Server definition fields (subset of what `RawEntrySchema` accepts):
 | `cwd`                                           | Working directory for stdio servers. A leading `~` is expanded to `$HOME`; relative paths resolve against the config file directory. Defaults to the config file directory when omitted.                                                                                                                                                                        |
 | `env`                                           | Key/value pairs applied when launching stdio commands. Supports `${VAR}` interpolation and `${VAR:-fallback}` defaults. Existing process env values win over fallbacks.                                                                                                                                                                                         |
 | `headers`                                       | Request headers for HTTP/SSE transports. Values can reference `$env:VAR` or `${VAR}` placeholders, which must be set at runtime or mcporter aborts with a helpful error.                                                                                                                                                                                        |
+| `bearerTokenEnv` / `bearer_token_env`           | Name of the environment variable holding an HTTP/SSE [bearer token](#bearer-tokens-from-the-environment).                                                                                                                                                                                                                                                       |
 | `auth`                                          | Recognizes `oauth` and `refreshable_bearer`. `oauth` runs the browser/client OAuth flow for HTTP transports; `refreshable_bearer` refreshes cached bearer tokens non-interactively before connecting.                                                                                                                                                           |
 | `tokenCacheDir`                                 | Directory for OAuth tokens and schema caches; still honored, but mcporter now keeps a centralized vault in `~/.mcporter/credentials.json` or `$XDG_DATA_HOME/mcporter/credentials.json` when set (legacy per-server caches are auto-migrated). Supports `~` expansion.                                                                                          |
 | `clientName`                                    | Optional identifier some servers use for telemetry/audience segmentation.                                                                                                                                                                                                                                                                                       |
@@ -237,6 +239,12 @@ Server definition fields (subset of what `RawEntrySchema` accepts):
 
 mcporter normalizes headers to include `Accept: application/json, text/event-stream` automatically, matching the runtime’s streaming expectations.
 String-valued config fields support `${VAR}` and `${VAR:-fallback}` placeholders. Secret-bearing `headers`, `env`, and bearer-token placeholders are preserved in `config get`/`config list` output and resolved only when the transport runs; `*Env` fields name environment variables and are not expanded.
+
+### Bearer tokens from the environment
+
+Use `mcporter config add example https://example.com/mcp --bearer-token-env EXAMPLE_TOKEN` to save the variable name. Set `EXAMPLE_TOKEN` to the bare token. MCPorter sends `Authorization: Bearer <token>` over HTTP and SSE. If the value already starts with `Bearer ` in any letter case, MCPorter sends it unchanged. An unset or blank value stops the connection and names the variable, even when a cached OAuth token exists.
+
+For another scheme or a complete header value, use `"headers": { "Authorization": "$env:EXAMPLE_AUTH" }` on its own. Explicit header templates keep their existing substitution rules. Older imports copied as `$env:VAR` remain literal headers. To use a bare token with those entries, replace the header with `"bearerTokenEnv": "VAR"` or copy the original import again.
 
 ### Keep-alive idle timeout
 

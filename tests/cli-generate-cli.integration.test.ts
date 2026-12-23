@@ -123,6 +123,7 @@ function parseGeneratedDaemonJson(result: { stdout: string }): { instanceId: str
 
 describe('mcporter CLI integration', () => {
   let baseUrl: URL;
+  let expectedAuthorization: string;
   let shutdown: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
@@ -180,7 +181,11 @@ describe('mcporter CLI integration', () => {
       })
     );
 
-    app.post('/mcp', async (req, res) => {
+    app.post(['/mcp', '/protected'], async (req, res) => {
+      if (req.path === '/protected' && req.headers.authorization !== expectedAuthorization) {
+        res.status(401).end();
+        return;
+      }
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on('close', () => {
         transport.close().catch(() => {});
@@ -279,6 +284,37 @@ describe('mcporter CLI integration', () => {
     }
 
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it('authenticates discovery and reads a fresh bearer from the environment in the generated bundle', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-cli-bearer-'));
+    try {
+      const bundle = path.join(tempDir, 'protected.cjs');
+      expectedAuthorization = 'Bearer synthetic-discovery';
+      const server = JSON.stringify({
+        name: 'protected',
+        command: new URL('/protected', baseUrl),
+        bearer_token_env: 'FIXTURE_TOKEN',
+      });
+      const discovery = await runGeneratedCli(
+        CLI_ENTRY,
+        ['generate-cli', '--server', server, '--bundle', bundle, '--runtime', 'node'],
+        { ...process.env, FIXTURE_TOKEN: 'synthetic-discovery' }
+      );
+      expect(discovery.stdout + discovery.stderr).not.toContain('synthetic-discovery');
+      expect((await fs.readFile(bundle, 'utf8')).includes('synthetic-discovery')).toBe(false);
+      const metadata = await runGeneratedCli(bundle, ['__mcporter_inspect'], process.env);
+      expect(JSON.parse(metadata.stdout).server.definition.bearerTokenEnv).toBe('FIXTURE_TOKEN');
+      expectedAuthorization = 'bEaReR synthetic-rotated';
+      const call = await runGeneratedCli(bundle, ['ping', '--output', 'json'], {
+        ...process.env,
+        FIXTURE_TOKEN: 'bEaReR synthetic-rotated',
+      });
+      expect(call.stdout).toContain('"ok"');
+      expect(call.stdout + call.stderr).not.toContain('synthetic-rotated');
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
   });
 
   it('routes generated keep-alive stdio CLIs through the daemon', async () => {

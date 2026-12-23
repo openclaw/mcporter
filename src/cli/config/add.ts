@@ -1,32 +1,18 @@
+import { expectValue, isOptionToken, readOption } from '../flag-utils.js';
 import path from 'node:path';
 import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
 import { expandHome } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
+import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
 import { updateServers } from './shared.js';
 import type { ConfigCliOptions } from './types.js';
+import { CONFIG_STRING_OPTIONS } from '../command-options.js';
 
-const stringOptions = [
-  ['--url', 'url'],
-  ['--command', 'command'],
-  ['--stdio', 'stdio'],
-  ['--description', 'description'],
-  ['--token-cache-dir', 'tokenCacheDir'],
-  ['--client-name', 'clientName'],
-  ['--oauth-client-id', 'oauthClientId'],
-  ['--oauth-client-secret-env', 'oauthClientSecretEnv'],
-  ['--oauth-token-endpoint-auth-method', 'oauthTokenEndpointAuthMethod'],
-  ['--oauth-redirect-url', 'oauthRedirectUrl'],
-  ['--oauth-callback-listen', 'oauthCallbackListen'],
-  ['--auth', 'auth'],
-  ['--copy-from', 'copyFrom'],
-  ['--persist', 'persistPath'],
-] as const;
-
-type StringFlag = (typeof stringOptions)[number][1];
-const stringFlags = new Map<string, StringFlag>(stringOptions);
+type StringFlag = (typeof CONFIG_STRING_OPTIONS)[number][1];
+const stringFlags = new Map<string, StringFlag>(CONFIG_STRING_OPTIONS);
 type AddFlags = Partial<Record<StringFlag, string>> & {
   args: string[];
   env: Record<string, string>;
@@ -38,15 +24,12 @@ type AddFlags = Partial<Record<StringFlag, string>> & {
 };
 
 export async function handleAddCommand(options: ConfigCliOptions, args: string[]): Promise<void> {
+  const flags = extractAddFlags(args);
   const name = args.shift();
   if (!name) {
     throw new CliUsageError('Usage: mcporter config add <name> [target]');
   }
-  let positionalTarget: string | undefined;
-  if (args[0] && !args[0].startsWith('--')) {
-    positionalTarget = args.shift();
-  }
-  const flags = extractAddFlags(args);
+  const positionalTarget = args.shift();
 
   const targetPath = resolveWriteTarget(flags, options.loadOptions);
 
@@ -107,7 +90,7 @@ function extractAddFlags(args: string[]): AddFlags {
   const flags: AddFlags = { args: [], env: {}, headers: {} };
   let index = 0;
   while (index < args.length) {
-    const token = args[index];
+    const { flag: token, value, width } = readOption(args, index);
     if (token === '--') {
       flags.args.push(...args.splice(index).slice(1));
       break;
@@ -117,31 +100,35 @@ function extractAddFlags(args: string[]): AddFlags {
       args.splice(index, 1);
       continue;
     }
-    if (token === undefined) break;
+    if (!isOptionToken(token)) {
+      index++;
+      continue;
+    }
+    const input = expectValue(token, value, width);
     const key = stringFlags.get(token);
     if (key) {
-      flags[key] = requireValue(args, index, token);
+      flags[key] = input;
     } else {
       switch (token) {
         case '--transport':
-          flags.transport = parseTransport(requireValue(args, index, token));
+          flags.transport = parseTransport(input);
           break;
         case '--arg':
         case '--args':
-          flags.args.push(requireValue(args, index, token));
+          flags.args.push(input);
           break;
         case '--env':
         case '--header':
-          parseKeyValue(requireValue(args, index, token), token === '--env' ? flags.env : flags.headers, token);
+          parseKeyValue(input, token === '--env' ? flags.env : flags.headers, token);
           break;
         case '--oauth-requested-scope': {
-          const parsed = OAuthRequestedScopeSchema.safeParse(requireValue(args, index, token));
+          const parsed = OAuthRequestedScopeSchema.safeParse(input);
           if (!parsed.success) throw new CliUsageError(`${token}: ${parsed.error.issues[0]?.message}`);
           flags.oauthRequestedScope = parsed.data;
           break;
         }
         case '--scope': {
-          const scope = requireValue(args, index, token);
+          const scope = input;
           if (scope !== 'home' && scope !== 'project') {
             throw new CliUsageError('--scope must be either "home" or "project".');
           }
@@ -149,11 +136,10 @@ function extractAddFlags(args: string[]): AddFlags {
           break;
         }
         default:
-          index++;
-          continue;
+          throw new CliUsageError(`Unknown config add option '${token}'.`);
       }
     }
-    args.splice(index, 2);
+    args.splice(index, width);
   }
   return flags;
 }
@@ -171,14 +157,6 @@ function parseKeyValue(input: string, target: Record<string, string>, flagName: 
     throw new CliUsageError(`${flagName} requires KEY=value.`);
   }
   target[input.slice(0, separator)] = input.slice(separator + 1);
-}
-
-function requireValue(args: string[], index: number, flagName: string): string {
-  const value = args[index + 1];
-  if (!value) {
-    throw new CliUsageError(`Flag '${flagName}' requires a value.`);
-  }
-  return value;
 }
 
 async function resolveBaseEntry(copyFrom: string | undefined, options: LoadConfigOptions): Promise<RawEntry | null> {
@@ -237,9 +215,12 @@ function applyFlagsToEntry(entry: RawEntry, flags: AddFlags): void {
     entry.env = { ...entry.env, ...flags.env };
   }
   if (Object.keys(flags.headers).length > 0) {
+    if (Object.keys(flags.headers).some((key) => key.toLowerCase() === 'authorization')) delete entry.bearerTokenEnv;
     entry.headers = { ...entry.headers, ...flags.headers };
   }
+  if (flags.bearerTokenEnv) entry.headers = withoutAuthorization(entry.headers);
   for (const key of [
+    'bearerTokenEnv',
     'tokenCacheDir',
     'clientName',
     'oauthClientId',
