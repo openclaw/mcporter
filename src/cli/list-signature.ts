@@ -1,3 +1,4 @@
+import { shellQuote } from './generate/template-data.js';
 import type { GeneratedOption } from './generate/tools.js';
 import { buildFallbackLiteral, inferType, pickExampleLiteral } from './generate/tools.js';
 import { cyanText, dimText, extraDimText } from './terminal.js';
@@ -78,7 +79,7 @@ export function formatCallExpressionExample(
   serverName: string,
   toolName: string,
   options: GeneratedOption[],
-  extra?: { callSelector?: string; wrapExpression?: boolean }
+  extra?: { callSelector?: string; maxLength?: number }
 ): string {
   const assignments = options
     .map((option) => ({ option, literal: pickExampleLiteral(option) }))
@@ -88,47 +89,17 @@ export function formatCallExpressionExample(
       return `${option.property}: ${value}`;
     });
 
-  const args = assignments.join(', ');
   const selector = extra?.callSelector ?? serverName;
-  const expression = `${selector}.${toolName}(${args})`;
-  const rendered = extra?.wrapExpression ? quoteShellExpression(expression) : expression;
-  return `mcporter call ${rendered}`;
-}
+  const render = (args: string[]) => `mcporter call ${shellQuote(`${selector}.${toolName}(${args.join(', ')})`)}`;
+  const example = render(assignments);
+  if (!assignments.length || extra?.maxLength === undefined || example.length <= extra.maxLength) return example;
 
-export function formatExampleBlock(
-  examples: string[],
-  options?: { maxExamples?: number; maxLength?: number }
-): string[] {
-  const maxExamples = options?.maxExamples ?? 1;
-  const maxLength = options?.maxLength ?? 80;
-  return Array.from(new Set(examples))
-    .filter(Boolean)
-    .slice(0, maxExamples)
-    .map((example) => truncateExample(example, maxLength));
-}
-
-function truncateExample(example: string, maxLength: number): string {
-  if (example.length <= maxLength) {
-    return example;
+  const visible: string[] = [];
+  for (const assignment of assignments) {
+    if (render([...visible, assignment, '...']).length > extra.maxLength) break;
+    visible.push(assignment);
   }
-  const openIndex = example.indexOf('(');
-  const closeIndex = example.lastIndexOf(')');
-  if (openIndex === -1 || closeIndex === -1 || closeIndex <= openIndex) {
-    return `${example.slice(0, Math.max(0, maxLength - 1))}…`;
-  }
-  const prefix = example.slice(0, openIndex + 1);
-  const suffix = example.slice(closeIndex);
-  const available = maxLength - prefix.length - suffix.length - 5;
-  if (available <= 0) {
-    return `${prefix}...${suffix}`;
-  }
-  const args = example.slice(openIndex + 1, closeIndex).trim();
-  const shortened = args
-    .slice(0, available)
-    .trimEnd()
-    .replace(/[\s,]+$/, '');
-  const ellipsis = shortened.length > 0 ? `${shortened}, ...` : '...';
-  return `${prefix}${ellipsis}${suffix}`;
+  return render([...visible, '...']);
 }
 
 function formatInlineParameter(option: GeneratedOption, colorize: boolean): string {
@@ -154,14 +125,6 @@ export function formatParameterObjectType(options: GeneratedOption[]): string | 
 function formatPropertyKey(property: string): string {
   if (property === '__proto__') return '["__proto__"]';
   return IDENTIFIER_PATTERN.test(property) ? property : JSON.stringify(property);
-}
-
-function quoteShellExpression(expression: string): string {
-  if (!expression.includes("'")) {
-    return `'${expression}'`;
-  }
-  const escaped = expression.replace(/(["\\$`])/g, '\\$1');
-  return `"${escaped}"`;
 }
 
 export function inferReturnTypeName(schema: unknown): string | undefined {

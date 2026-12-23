@@ -55,6 +55,20 @@ describe('computeRelativeStdioCwd', () => {
 });
 
 describe('renderTemplate', () => {
+  it('quotes flag names with punctuation in quick start examples', () => {
+    const inputSchema = { type: 'object', properties: { 'page#': { type: 'number' } }, required: ['page#'] };
+    const source = renderTemplate({
+      runtimeKind: 'node',
+      timeoutMs: 30_000,
+      definition: stdioDef(),
+      serverName: 'demo',
+      generator: { name: 'mcporter', version: 'test' },
+      metadata: metadataFor('demo'),
+      tools: buildToolMetadataList([{ name: 'read', inputSchema }]),
+    });
+    expect(source).toContain("demo read '--page#' value");
+  });
+
   it('embeds schema keys as JSON data instead of object-literal prototype setters', () => {
     const schema = { type: 'object', properties: { ['__proto__']: { type: 'string', default: 'value' } } };
     const source = renderTemplate({

@@ -1,4 +1,4 @@
-export function renderEmbeddedHelpSource(): string {
+export function renderEmbeddedHelpSource(serverCommand: string): string {
   return `function configureGeneratedCommandHelp(command: Command): void {
 \tcommand.configureHelp({
 \t\tcommandUsage(target) {
@@ -89,24 +89,10 @@ function formatQuickStart(): string {
 }
 
 function quickStartExamples(): Array<[string, string]> {
-  const examples: Array<[string, string]> = [];
-  const commandMap = new Map<string, string>();
-  program.commands.forEach((cmd) => {
-    const name = cmd.name();
-    if (name !== '__mcporter_inspect') {
-      commandMap.set(name, name);
-    }
-  });
-  const embedded = Array.isArray(generatorTools) ? generatorTools : [];
-  for (const entry of embedded.slice(0, 3)) {
-    const commandName = commandMap.get(entry.name) ?? entry.name;
-    const flags = entry.flags ? ' ' + entry.flags.replace(/<[^>]+>/g, '<value>') : '';
-    examples.push([embeddedName + ' ' + commandName + flags, 'invoke ' + commandName]);
+  if (!generatorTools.length) {
+    return [[${JSON.stringify(`${serverCommand} tool --key value`)}, 'invoke a tool with flags']];
   }
-  if (!examples.length) {
-    examples.push([embeddedName + ' <tool> --key value', 'invoke a tool with flags']);
-  }
-  return examples;
+  return generatorTools.slice(0, 3).map((entry) => [entry.example, 'invoke ' + entry.name]);
 }
 `;
 }

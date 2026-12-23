@@ -6,7 +6,6 @@ import { buildToolDoc, selectDisplayOptions } from '../src/cli/list-detail-helpe
 import { buildDocComment, wrapCommentText } from '../src/cli/list-doc-comments.js';
 import {
   formatCallExpressionExample,
-  formatExampleBlock,
   formatFlagUsage,
   formatFunctionSignature,
   formatOptionalSummary,
@@ -158,7 +157,7 @@ describe('formatFunctionSignature', () => {
     const example = formatCallExpressionExample('docs', 'search_docs', options);
 
     expect(signature).toBe('function search_docs(sources: ("web" | "news")[]);');
-    expect(example).toBe('mcporter call docs.search_docs(sources: ["web"])');
+    expect(example).toBe(`mcporter call 'docs.search_docs(sources: ["web"])'`);
   });
 
   it('normalizes integer item output schemas to number arrays', () => {
@@ -189,7 +188,7 @@ describe('formatCallExpressionExample', () => {
     });
     const example = formatCallExpressionExample('docs', 'search', options);
     expect(example).toBeDefined();
-    const expression = example?.slice('mcporter call '.length) ?? '';
+    const expression = example.slice("mcporter call '".length, -1);
     expect(parseCallArguments([expression]).args).toEqual({ query: value });
   });
 
@@ -199,15 +198,15 @@ describe('formatCallExpressionExample', () => {
       baseOption({ property: 'teamId', required: true }),
       baseOption({ property: 'parentId', required: false }),
     ]);
-    expect(example).toBe('mcporter call linear.create_issue(title: "Bug", teamId: "example-id")');
+    expect(example).toBe(`mcporter call 'linear.create_issue(title: "Bug", teamId: "example-id")'`);
   });
 
-  it('wraps expressions when requested', () => {
+  it('quotes URL selectors', () => {
     const example = formatCallExpressionExample(
       'adhoc-sentry',
       'use_sentry',
       [baseOption({ property: 'request', required: true })],
-      { callSelector: 'https://mcp.sentry.dev/mcp?agent=1', wrapExpression: true }
+      { callSelector: 'https://mcp.sentry.dev/mcp?agent=1' }
     );
     expect(example).toBe('mcporter call \'https://mcp.sentry.dev/mcp?agent=1.use_sentry(request: "value")\'');
   });
@@ -226,24 +225,27 @@ describe('formatCallExpressionExample', () => {
     ]);
 
     expect(example).toBe(
-      'mcporter call fixture.array_probe(scores: [1, 2], flags: [true, false], records: [{"key":"value"}], names: ["value1", "value2"])'
+      `mcporter call 'fixture.array_probe(scores: [1, 2], flags: [true, false], records: [{"key":"value"}], names: ["value1", "value2"])'`
     );
   });
-});
 
-describe('formatExampleBlock', () => {
-  it('dedupes and truncates long call hints', () => {
-    const lines = formatExampleBlock(
-      [
-        'mcporter call linear.create_issue(title: "Bug", teamId: "ENG", description: "Long description goes here")',
-        'mcporter call linear.create_issue(title: "Bug", teamId: "ENG", description: "Long description goes here")',
-        'mcporter call linear.create_issue(title: "Bug", teamId: "ENG")',
-      ],
-      { maxExamples: 2, maxLength: 60 }
+  it('keeps empty argument lists for long selectors', () => {
+    expect(formatCallExpressionExample('library', 'read', [], { maxLength: 10 })).toBe(
+      "mcporter call 'library.read()'"
     );
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain('...');
-    expect(lines[1]).toContain('create_issue(');
+  });
+
+  it('quotes the complete call after shortening at an argument boundary', () => {
+    const example = formatCallExpressionExample(
+      'docs',
+      'search',
+      [
+        baseOption({ property: 'author', exampleValue: "O'Brien" }),
+        baseOption({ property: 'title', exampleValue: 'A long title for the book' }),
+      ],
+      { maxLength: 62 }
+    );
+    expect(example).toBe(String.raw`mcporter call 'docs.search(author: "O'\''Brien", ...)'`);
   });
 });
 
@@ -285,7 +287,7 @@ describe('buildToolDoc', () => {
     expect(doc.tsSignature).toBe('function create_comment(issueId: string, body: string, parentId?: string): Comment;');
     expect(stripAnsi(doc.flagUsage)).toBe('--issue-id <issue-id> --body <body> [--parent-id <parent-id>]');
     expect(doc.optionalSummary).toBeUndefined();
-    expect(doc.examples[0]).toContain('mcporter call linear.create_comment');
+    expect(doc.examples[0]).toContain("mcporter call 'linear.create_comment");
     expect(doc.optionDocs.map((entry) => entry.flagLabel)).toEqual([
       '--issue-id <issue-id>',
       '--body <body>',
