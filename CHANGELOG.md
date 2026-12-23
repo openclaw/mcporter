@@ -1,6 +1,10 @@
 # mcporter Changelog
 
-## [0.19.3] - Unreleased
+## [0.20.0] - 2026-12-22
+
+**Highlights:** Since 0.1.0, MCPorter sent bare `bearerTokenEnv` values without the `Bearer` scheme, causing HTTP 401 errors. MCPorter now adds the scheme and sends values that already start with `Bearer ` unchanged, so existing workarounds keep working.
+
+**Upgrading:** If an older daemon is running an affected keep-alive server, let active calls finish, run `mcporter daemon stop`, then retry with the updated client. Regenerate older CLIs from the server configuration to pick up the fix. Thanks to @inj-src for reporting the bug, reproducing it, and writing the fix.
 
 - Send bare `bearerTokenEnv` tokens with the Bearer scheme over HTTP and SSE, preserve existing prefixes, and support Codex's `bearer_token_env_var` and `config add --bearer-token-env`. Restart older daemons for affected keep-alive servers and regenerate bundled CLIs. Thanks @inj-src (#599).
 
