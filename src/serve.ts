@@ -217,16 +217,20 @@ export function createBridgeServer(options: ServeOptions): McpServer {
     if (!target) {
       throw new McpError(ErrorCode.InvalidParams, `Unknown bridged tool '${request.params.name}'.`);
     }
-    const result = await options.runtime.callTool(target.server, target.tool, {
+    const result = (await options.runtime.callTool(target.server, target.tool, {
       args: request.params.arguments,
-    });
+    })) as CallToolResult;
     let outputSchema = advertisedOutputSchemas.get(request.params.name);
     if (!outputSchema) {
-      const definition = (await listRuntimeTools(target.server)).find((tool) => tool.name === target.tool);
+      const tools = await listRuntimeTools(target.server).catch((error: unknown) => {
+        if (result.structuredContent !== undefined) throw error;
+        return [];
+      });
+      const definition = tools.find((tool) => tool.name === target.tool);
       outputSchema = normalizeOutputSchema(definition?.outputSchema);
       if (outputSchema) advertisedOutputSchemas.set(request.params.name, outputSchema);
     }
-    return server.server.projectCallToolResult(result as CallToolResult, outputSchema);
+    return server.server.projectCallToolResult(result, outputSchema);
   });
 
   return server;

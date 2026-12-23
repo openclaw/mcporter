@@ -488,6 +488,30 @@ describe('mcporter serve bridge', () => {
     }
   });
 
+  it('returns a text result when listing the schemas after the call fails', async () => {
+    const content = [{ type: 'text', text: 'pong' }];
+    const runtime = {
+      listTools: vi.fn().mockRejectedValue(new Error('list failed')),
+      callTool: vi
+        .fn()
+        .mockResolvedValueOnce({ content })
+        .mockResolvedValueOnce({ content, structuredContent: { count: 1 } }),
+    };
+    const bridge = createBridgeServer({ runtime, definitions, servers: ['alpha'] });
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([bridge.connect(serverTransport), client.connect(clientTransport)]);
+
+      await expect(client.callTool({ name: 'alpha__ping', arguments: {} })).resolves.toEqual({ content });
+      await expect(client.callTool({ name: 'alpha__ping', arguments: {} })).rejects.toThrow('list failed');
+      expect(runtime.listTools).toHaveBeenCalledTimes(2);
+    } finally {
+      await client.close();
+      await bridge.close();
+    }
+  });
+
   it('exposes a single server unprefixed in bare mode', async () => {
     const runtime = {
       listTools: vi

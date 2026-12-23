@@ -2,6 +2,8 @@
 
 ## [0.20.1] - Unreleased
 
+- Return the text result from `mcporter serve` tool calls when fetching the server's tool list afterwards fails, instead of an error.
+
 ## [0.20.0] - 2026-12-22
 
 **Highlights:** Since 0.1.0, MCPorter sent bare `bearerTokenEnv` values without the `Bearer` scheme, causing HTTP 401 errors. MCPorter now adds the scheme and sends values that already start with `Bearer ` unchanged, so existing workarounds keep working.
