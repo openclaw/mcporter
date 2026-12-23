@@ -1,3 +1,4 @@
+import { terminalJson, terminalLiteral } from '../terminal-text.js';
 import { shellQuote } from './generate/template-data.js';
 import type { GeneratedOption } from './generate/tools.js';
 import { buildFallbackLiteral, inferType, pickExampleLiteral } from './generate/tools.js';
@@ -86,7 +87,7 @@ export function formatCallExpressionExample(
     .filter(({ option, literal }) => option.required || literal !== undefined)
     .map(({ option, literal }) => {
       const value = literal ?? buildFallbackLiteral(option);
-      return `${option.property}: ${value}`;
+      return `${option.property}: ${terminalLiteral(value)}`;
     });
 
   const selector = extra?.callSelector ?? serverName;
@@ -249,7 +250,7 @@ function inferSchemaDisplayType(descriptor: Record<string, unknown>): string {
   if (!type && Array.isArray(descriptor.enum)) {
     const values = (descriptor.enum as unknown[]).filter((entry): entry is string => typeof entry === 'string');
     if (values.length > 0) {
-      return values.map((entry) => JSON.stringify(entry)).join(' | ');
+      return values.map(terminalJson).join(' | ');
     }
   }
   if (type === 'array') return 'unknown[]';
@@ -260,7 +261,7 @@ function inferSchemaDisplayType(descriptor: Record<string, unknown>): string {
 function formatTypeAnnotation(option: GeneratedOption, colorize: boolean): string {
   let baseType: string;
   if (option.enumValues && option.enumValues.length > 0) {
-    const union = option.enumValues.map((value) => JSON.stringify(value)).join(' | ');
+    const union = option.enumValues.map(terminalJson).join(' | ');
     baseType = option.type === 'array' ? `${option.enumValues.length > 1 ? `(${union})` : union}[]` : union;
   } else {
     baseType = option.type === 'array' ? `${scalarType(option.arrayItemType)}[]` : scalarType(option.type);

@@ -1,4 +1,5 @@
 import { Option } from 'commander';
+import { plainTerminalText } from '../../terminal-text.js';
 import type { ServerToolInfo } from '../../runtime.js';
 
 export interface ToolMetadata {
@@ -66,7 +67,9 @@ export function buildToolMetadataList(
       if (previous === entry.tool.name) continue;
       if (options.onCollision !== 'skip') {
         throw new Error(
-          `Generated proxy method collision '${entry.methodName}' for tools '${previous}' and '${entry.tool.name}'.`
+          plainTerminalText(
+            `Generated proxy method collision '${entry.methodName}' for tools '${previous}' and '${entry.tool.name}'.`
+          )
         );
       }
       continue;
@@ -407,7 +410,8 @@ export function toProxyMethodName(toolName: string): string {
 }
 
 export function toCliOption(property: string): string {
-  const normalized = property
+  const normalized = plainTerminalText(property)
+    .replace(/\s+/g, '-')
     .replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
     .replace(/_/g, '-')
     // Empty segments make Commander reject the flag when deriving its storage key.

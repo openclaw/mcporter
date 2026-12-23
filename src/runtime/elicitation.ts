@@ -1,4 +1,5 @@
 import readline from 'node:readline';
+import { plainTerminalText } from '../terminal-text.js';
 import type {
   Client,
   ElicitRequest,
@@ -229,64 +230,7 @@ function formatDefault(value: PrimitiveValue): string {
 }
 
 export function sanitizeTerminalText(value: string): string {
-  const withoutEscapes = stripAnsiSequences(value);
-  let withoutControls = '';
-  for (const character of withoutEscapes) {
-    const codePoint = character.codePointAt(0) ?? 0;
-    if (character === '\r' || character === '\n' || character === '\t') {
-      withoutControls += ' ';
-    } else if (codePoint > 0x1f && (codePoint < 0x7f || codePoint > 0x9f)) {
-      withoutControls += character;
-    }
-  }
-  return withoutControls.replace(/ +/g, ' ').trim();
-}
-
-function stripAnsiSequences(value: string): string {
-  let output = '';
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code === 0x9b) {
-      index = consumeControlSequence(value, index + 1);
-      continue;
-    }
-    if (code !== 0x1b) {
-      output += value[index];
-      continue;
-    }
-
-    const introducer = value.charAt(index + 1);
-    if (introducer === '[') {
-      index = consumeControlSequence(value, index + 2);
-    } else if (introducer === ']' || introducer === 'P' || introducer === '^' || introducer === '_') {
-      index = consumeStringSequence(value, index + 2, introducer === ']');
-    } else if (introducer) {
-      index += 1;
-    }
-  }
-  return output;
-}
-
-function consumeControlSequence(value: string, start: number): number {
-  for (let index = start; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code >= 0x40 && code <= 0x7e) {
-      return index;
-    }
-  }
-  return value.length;
-}
-
-function consumeStringSequence(value: string, start: number, allowBell: boolean): number {
-  for (let index = start; index < value.length; index += 1) {
-    if (allowBell && value.charCodeAt(index) === 0x07) {
-      return index;
-    }
-    if (value.charCodeAt(index) === 0x1b && value.charAt(index + 1) === '\\') {
-      return index + 1;
-    }
-  }
-  return value.length;
+  return plainTerminalText(value).replace(/ +/g, ' ').trim();
 }
 
 function writeLine(output: NodeJS.WritableStream, message: string): void {

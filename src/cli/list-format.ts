@@ -2,6 +2,7 @@ import type { ServerDefinition, ServerSource } from '../config.js';
 import type { ConnectionIssue } from '../error-classifier.js';
 import { analyzeConnectionError } from '../error-classifier.js';
 import type { ConnectionInfo, ServerToolInfo } from '../runtime.js';
+import { plainTerminalText } from '../terminal-text.js';
 import { formatPathForDisplay } from './path-utils.js';
 import { dimText, extraDimText, redText, yellowText } from './terminal.js';
 
@@ -23,10 +24,10 @@ export type ListSummaryResult =
     };
 
 export function renderServerListRow(result: ListSummaryResult, verbose: boolean): string {
-  const description = result.server.description ? dimText(` — ${result.server.description}`) : '';
+  const description = result.server.description ? dimText(` — ${plainTerminalText(result.server.description)}`) : '';
   const durationLabel = dimText(`${(result.durationMs / 1000).toFixed(1)}s`);
   const sourceSuffix = formatSourceSuffix(result.server.sources ?? result.server.source, false, { verbose });
-  const prefix = `- ${result.server.name}${description}`;
+  const prefix = `- ${plainTerminalText(result.server.name)}${description}`;
 
   if (result.status === 'ok') {
     const count = result.tools.length;
@@ -39,7 +40,7 @@ export function renderServerListRow(result: ListSummaryResult, verbose: boolean)
 
 function formatProtocolSuffix(info: ConnectionInfo | undefined, verbose: boolean | undefined): string {
   if (!verbose || !info?.protocolVersion) return '';
-  return `, ${info.protocolVersion}${info.era ? ` ${info.era}` : ''}`;
+  return plainTerminalText(`, ${info.protocolVersion}${info.era ? ` ${info.era}` : ''}`);
 }
 
 export function formatSourceSuffix(
@@ -57,7 +58,7 @@ export function formatSourceSuffix(
     if (primary.kind !== 'import') {
       return '';
     }
-    const formatted = formatPathForDisplay(primary.path);
+    const formatted = plainTerminalText(formatPathForDisplay(primary.path));
     const tinted = extraDimText(inline ? formatted : `[source: ${formatted}]`);
     return inline ? tinted : ` ${tinted}`;
   }
@@ -76,7 +77,7 @@ export function formatSourceSuffix(
 
 function buildSourceLabel(source: ServerSource, role: string): string {
   const label = source.importKind ? `${role}, ${source.importKind}` : role;
-  return `${formatPathForDisplay(source.path)} (${label})`;
+  return plainTerminalText(`${formatPathForDisplay(source.path)} (${label})`);
 }
 
 export function classifyListError(
@@ -92,7 +93,8 @@ export function classifyListError(
 } {
   const issue = analyzeConnectionError(error);
   if (issue.kind === 'auth') {
-    const note = yellowText(`auth required — run '${authCommand}'`);
+    const hint = plainTerminalText(authCommand) === authCommand ? ` — run '${authCommand}'` : '';
+    const note = yellowText(`auth required${hint}`);
     return { colored: note, summary: 'auth required', category: 'auth', authCommand, issue };
   }
   if (issue.kind === 'offline') {
@@ -102,10 +104,10 @@ export function classifyListError(
   if (issue.kind === 'http') {
     const statusText = issue.statusCode ? `HTTP ${issue.statusCode}` : 'HTTP error';
     const detail = issue.rawMessage && issue.rawMessage !== String(issue.statusCode) ? ` — ${issue.rawMessage}` : '';
-    const note = redText(`${statusText}${detail}`);
+    const note = redText(plainTerminalText(`${statusText}${detail}`));
     return { colored: note, summary: statusText.toLowerCase(), category: 'http', issue };
   }
   const rawMessage = issue.rawMessage || 'unknown error';
-  const note = redText(rawMessage);
+  const note = redText(plainTerminalText(rawMessage));
   return { colored: note, summary: rawMessage, category: 'error', issue };
 }

@@ -1,8 +1,9 @@
 import type { ServerDefinition } from '../config.js';
+import { plainTerminalText, terminalJson } from '../terminal-text.js';
 import type { ToolMetadata } from './generate/tools.js';
 import type { SerializedConnectionIssue } from './json-output.js';
 import { formatErrorMessage, serializeConnectionIssue } from './json-output.js';
-import { buildToolDoc } from './list-detail-helpers.js';
+import { buildTerminalToolDoc } from './list-detail-helpers.js';
 import type { ListSummaryResult, StatusCategory } from './list-format.js';
 import { classifyListError } from './list-format.js';
 import { boldText, extraDimText } from './terminal.js';
@@ -38,13 +39,15 @@ export function printSingleServerHeader(
   sourcePath: string | undefined,
   options?: { printSummaryNow?: boolean; instructions?: string }
 ): string {
-  const prefix = boldText(definition.name);
+  const prefix = boldText(plainTerminalText(definition.name));
   if (definition.description) {
-    console.log(`${prefix} - ${extraDimText(definition.description)}`);
+    console.log(`${prefix} - ${extraDimText(plainTerminalText(definition.description))}`);
   } else {
     console.log(prefix);
   }
-  const instructions = options?.instructions?.replace(/\s+/g, ' ').trim();
+  const instructions = plainTerminalText(options?.instructions ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (instructions) {
     const clipped = instructions.length > 500 ? `${instructions.slice(0, 499)}…` : instructions;
     console.log(`  ${extraDimText(`Instructions: ${clipped}`)}`);
@@ -57,7 +60,7 @@ export function printSingleServerHeader(
     summaryParts.push(extraDimText(`${durationMs}ms`));
   }
   if (transportSummary) {
-    summaryParts.push(extraDimText(transportSummary));
+    summaryParts.push(extraDimText(plainTerminalText(transportSummary)));
   }
   if (sourcePath) {
     summaryParts.push(sourcePath);
@@ -73,7 +76,7 @@ export function printToolDetail(
   metadata: ToolMetadata,
   { brief, schema, requiredOnly }: { brief: boolean; schema: boolean; requiredOnly: boolean }
 ) {
-  const doc = buildToolDoc({
+  const doc = buildTerminalToolDoc({
     serverName: definition.name,
     toolName: metadata.tool.name,
     description: metadata.tool.description,
@@ -93,7 +96,7 @@ export function printToolDetail(
     console.log(`  ${doc.optionalSummary}`);
   }
   if (!brief && schema && metadata.tool.inputSchema) {
-    console.log(indent(JSON.stringify(metadata.tool.inputSchema, null, 2), '      '));
+    console.log(indent(terminalJson(metadata.tool.inputSchema), '      '));
   }
   console.log('');
   return {

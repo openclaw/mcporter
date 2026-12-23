@@ -190,6 +190,21 @@ describe('generate helpers', () => {
     }
   });
 
+  it('uses plain help labels and keeps the original name for calls', () => {
+    const tool = buildToolMetadata({
+      name: 're\u0007ad',
+      description: 'Read\u0007 page',
+      inputSchema: { type: 'object', properties: { 'page\tId': { type: 'string', description: 'Page\u0007 ID' } } },
+    });
+    const { block, doc } = renderToolCommand(tool, 30_000, 'demo');
+    expect(doc.signature).toContain('function read(');
+    expect(doc.optionDocs[0]?.description).toContain('Page ID');
+    expect(doc.optionDocs[0]?.flagLabel).toContain('--page-id');
+    expect(block).toContain('.description("Read page")');
+    expect(block).toContain(`proxy[${JSON.stringify(tool.tool.name)}]`);
+    expect(block).toContain(`args[${JSON.stringify('page\tId')}]`);
+  });
+
   it('picks example literals and fallbacks consistently', () => {
     const cyclic: unknown[] = [];
     cyclic.push(cyclic);

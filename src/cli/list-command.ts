@@ -2,6 +2,7 @@ import ora from 'ora';
 import type { ServerDefinition } from '../config.js';
 import type { Runtime } from '../runtime.js';
 import { setStdioLogMode } from '../sdk-stdio-logging.js';
+import { plainTerminalText, terminalJson } from '../terminal-text.js';
 import { MCPORTER_VERSION } from '../version.js';
 import { renderAdhocServerHelpLines } from './adhoc-help.js';
 import { persistPreparedEphemeralServer, prepareEphemeralServerTarget } from './ephemeral-target.js';
@@ -102,9 +103,7 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
         return;
       }
       if (flags.format === 'json') {
-        console.log(
-          JSON.stringify({ mode: 'list', counts: summarizeStatusCounts([entry]), servers: [entry] }, null, 2)
-        );
+        console.log(terminalJson({ mode: 'list', counts: summarizeStatusCounts([entry]), servers: [entry] }));
         return;
       }
       console.log(renderServerListRow(result, flags.verbose));
@@ -166,7 +165,7 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
           })),
         };
         if (!flags.quiet) {
-          console.log(JSON.stringify(payload, null, 2));
+          console.log(terminalJson(payload));
         }
         return;
       }
@@ -182,9 +181,8 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
         }
       );
       if (connectionInfo?.protocolVersion) {
-        console.log(
-          `  ${extraDimText(`Protocol: ${connectionInfo.protocolVersion}${connectionInfo.era ? ` (${connectionInfo.era})` : ''}`)}`
-        );
+        const era = connectionInfo.era ? ` (${connectionInfo.era})` : '';
+        console.log(`  ${extraDimText(plainTerminalText(`Protocol: ${connectionInfo.protocolVersion}${era}`))}`);
       }
       if (metadataEntries.length === 0) {
         console.log('  Tools: <none>');
@@ -237,7 +235,7 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
           error: advice.summary,
         };
         if (!flags.quiet) {
-          console.log(JSON.stringify(payload, null, 2));
+          console.log(terminalJson(payload));
         }
         process.exitCode = 1;
         return;
@@ -246,8 +244,8 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       const message = error instanceof Error ? error.message : 'Failed to load tool list.';
       const timedOut = message === 'Timeout' || /\btimed out\b/i.test(message);
       console.warn(`  Tools: ${timedOut ? `<timed out after ${timeoutMs}ms>` : '<unavailable>'}`);
-      console.warn(`  Reason: ${message}`);
-      if (advice.category === 'auth' && advice.authCommand) {
+      console.warn(`  Reason: ${plainTerminalText(message)}`);
+      if (advice.authCommand && plainTerminalText(advice.authCommand) === advice.authCommand) {
         console.warn(`  Next: run '${advice.authCommand}' to finish authentication.`);
       }
     }
@@ -307,7 +305,7 @@ async function listAllServers(runtime: Runtime, flags: ReturnType<typeof extract
   if (flags.quiet) return;
   const counts = summarizeStatusCounts(entries);
   if (flags.format === 'json') {
-    console.log(JSON.stringify({ mode: 'list', counts, servers: entries }, null, 2));
+    console.log(terminalJson({ mode: 'list', counts, servers: entries }));
     return;
   }
   spinner?.stop();
@@ -512,7 +510,7 @@ function printMissingToolText(
   sourcePath: string | undefined
 ): void {
   printSingleServerHeader(definition, 0, durationMs, transportSummary, sourcePath);
-  console.warn(`  Tool '${tool}' not found on '${definition.name}'.`);
+  console.warn(plainTerminalText(`  Tool '${tool}' not found on '${definition.name}'.`));
 }
 
 function printMissingToolJson(
@@ -523,21 +521,17 @@ function printMissingToolJson(
   flags: { verbose: boolean; includeSources: boolean }
 ): void {
   console.log(
-    JSON.stringify(
-      {
-        mode: 'server',
-        name: definition.name,
-        status: 'error',
-        durationMs,
-        description: definition.description,
-        transport: transportSummary,
-        source: definition.source,
-        sources: flags.verbose || flags.includeSources ? definition.sources : undefined,
-        tools: [],
-        error: `Tool '${tool}' not found on '${definition.name}'.`,
-      },
-      null,
-      2
-    )
+    terminalJson({
+      mode: 'server',
+      name: definition.name,
+      status: 'error',
+      durationMs,
+      description: definition.description,
+      transport: transportSummary,
+      source: definition.source,
+      sources: flags.verbose || flags.includeSources ? definition.sources : undefined,
+      tools: [],
+      error: `Tool '${tool}' not found on '${definition.name}'.`,
+    })
   );
 }
