@@ -1,6 +1,8 @@
 import http from 'node:http';
+import { isIPv4 } from 'node:net';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { domainToASCII } from 'node:url';
 import {
   createMcpHandler,
   McpServer,
@@ -60,6 +62,7 @@ export async function serveStdio(options: ServeStdioOptions): Promise<void> {
 }
 
 export async function serveHttp(options: ServeHttpOptions): Promise<http.Server> {
+  const host = options.host ?? DEFAULT_SERVE_HTTP_HOST;
   const handlers = new Map<string, ReturnType<typeof createMcpHandler>>();
   let closing = false;
   const handlerFor = (key: string, bridgeOptions: ServeOptions) => {
@@ -75,7 +78,11 @@ export async function serveHttp(options: ServeHttpOptions): Promise<http.Server>
       response.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' }).end('Server is shutting down');
       return;
     }
-    const url = new URL(request.url ?? '/', `http://${DEFAULT_SERVE_HTTP_HOST}`);
+    const url = bridgeRequestUrl(request, host);
+    if (!url) {
+      response.writeHead(403).end('Forbidden');
+      return;
+    }
     let bridgeOptions: ServeOptions;
     let handlerKey: string;
     if (url.pathname === '/mcp') {
@@ -101,7 +108,7 @@ export async function serveHttp(options: ServeHttpOptions): Promise<http.Server>
       return;
     }
     const handler = handlerFor(handlerKey, bridgeOptions);
-    void handleNodeRequest(handler, request, response).catch((error: unknown) => {
+    void handleNodeRequest(handler, request, response, url).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       if (!response.headersSent) {
         response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
@@ -137,13 +144,42 @@ export async function serveHttp(options: ServeHttpOptions): Promise<http.Server>
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);
-    httpServer.listen(options.port, options.host ?? DEFAULT_SERVE_HTTP_HOST, () => {
+    httpServer.listen(options.port, host, () => {
       httpServer.off('error', reject);
       resolve();
     });
   });
 
   return httpServer;
+}
+
+function bridgeRequestUrl(request: http.IncomingMessage, bindHost: string): URL | undefined {
+  const { localAddress, localPort } = request.socket;
+  const host = request.headers.host?.toLowerCase();
+  if (!host || !localAddress || !localPort) return undefined;
+  if (!/^(?:\[[a-f\d:.]+\]|[a-z\d_.-]+)(?::\d+)?$/.test(host)) return undefined;
+  const base = URL.parse(`http://${host}`);
+  if (!base || Number(base.port || 80) !== localPort) return undefined;
+  const seen = new Set<string>();
+  for (let i = 0; i < request.rawHeaders.length; i += 2) {
+    const name = request.rawHeaders[i]?.toLowerCase();
+    if (name !== 'host' && name !== 'origin') continue;
+    if (seen.has(name)) return undefined;
+    seen.add(name);
+  }
+  const address = localAddress.replace(/^::ffff:(?=\d+\.)/i, '');
+  const names = new Set<string>();
+  for (const name of [bindHost.toLowerCase(), localAddress, address]) {
+    const hostname = name.includes(':') ? `[${name}]` : name;
+    names.add(domainToASCII(hostname));
+    if (isIPv4(name)) names.add(domainToASCII(`[::ffff:${name}]`));
+  }
+  if (address === '::1' || address.startsWith('127.')) names.add('localhost');
+  if (!names.has(base.hostname)) return undefined;
+  const origin = request.headers.origin;
+  if (origin !== undefined && origin.toLowerCase() !== base.origin) return undefined;
+  const url = URL.parse(request.url ?? '/', base);
+  return url?.origin === base.origin && !url.username && !url.password ? url : undefined;
 }
 
 export function createBridgeServer(options: ServeOptions): McpServer {
@@ -239,9 +275,10 @@ export function createBridgeServer(options: ServeOptions): McpServer {
 async function handleNodeRequest(
   handler: ReturnType<typeof createMcpHandler>,
   request: http.IncomingMessage,
-  response: http.ServerResponse
+  response: http.ServerResponse,
+  url: URL
 ): Promise<void> {
-  const webRequest = toWebRequest(request);
+  const webRequest = toWebRequest(request, url);
   const webResponse = await handler.fetch(webRequest);
   response.statusCode = webResponse.status;
   if (webResponse.statusText) response.statusMessage = webResponse.statusText;
@@ -268,9 +305,7 @@ export async function pipeHttpResponseBody(body: Readable, response: http.Server
   }
 }
 
-function toWebRequest(request: http.IncomingMessage): Request {
-  const host = request.headers.host ?? DEFAULT_SERVE_HTTP_HOST;
-  const url = new URL(request.url ?? '/', `http://${host}`);
+function toWebRequest(request: http.IncomingMessage, url: URL): Request {
   const headers = new Headers();
   for (const [name, value] of Object.entries(request.headers)) {
     if (Array.isArray(value)) {
