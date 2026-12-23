@@ -2,6 +2,7 @@
 
 ## [0.20.1] - Unreleased
 
+- Use `unknown` for unrecognized schema types in `emit-ts` and `list` return values.
 - Return the text result from `mcporter serve` tool calls when fetching the server's tool list afterwards fails. Thanks @inj-src (#608).
 
 ## [0.20.0] - 2026-12-22

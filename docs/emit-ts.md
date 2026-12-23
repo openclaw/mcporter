@@ -32,7 +32,8 @@ mcporter emit-ts <server> --out linear-client.ts \
   parameter is shown even when optional.
 - In types-only mode, output schema titles are normalized to TypeScript identifiers (`Search Results`
   becomes `SearchResults`, and `class` becomes `Class`). Titles that cannot form
-  an identifier fall back to the schema's structural display type. Named return
+  an identifier fall back to the schema's structural display type. Unrecognized
+  schema types use `unknown`, including inside arrays. Named return
   types still need their corresponding declarations in the consuming project. Client wrappers return `CallResult` for every output schema.
 
 Outputs overwrite existing files automatically so you can regenerate artifacts
