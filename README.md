@@ -40,7 +40,26 @@ npx mcporter call https://mcp.context7.com/mcp.resolve-library-id \
   query="React hooks docs" libraryName=react
 ```
 
-The first command prints the server's TypeScript-style tool signatures. The second returns matching Context7 library IDs without requiring local configuration or credentials. See the [five-minute quickstart](docs/quickstart.md) for resources, generated CLIs, and typed clients.
+The first command prints the server's tools as TypeScript signatures:
+
+```text
+mcp-context7-com-mcp
+  function resolve-library-id(query: string, libraryName: string);
+  function query-docs(libraryId: string, query: string, language?: string, version?: string);
+  2 tools · 536ms · HTTP https://mcp.context7.com/mcp
+```
+
+The second calls one of them. No config file, no API key:
+
+```text
+- Title: React
+- Context7-compatible library ID: /reactjs/react.dev
+- Description: React.dev is the official documentation website for React, …
+- Code Snippets: 5023
+- Source Reputation: High
+```
+
+Both outputs are shortened. See the [five-minute quickstart](docs/quickstart.md) for resources, generated CLIs, and typed clients.
 
 ## Core workflows
 

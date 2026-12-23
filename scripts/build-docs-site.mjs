@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { css, faviconSvg, js, preThemeScript, themeToggleHtml } from './docs-site-assets.mjs';
+import { css, faviconSvg, js, preThemeScript, suitcaseSvg, themeToggleHtml } from './docs-site-assets.mjs';
 import { plainTextFromHeadingHtml } from './docs-html-utils.mjs';
 
 const root = process.cwd();
@@ -21,15 +21,28 @@ const brewInstall = 'npx mcporter list';
 
 const sections = [
   ['Start', ['index.md', 'install.md', 'quickstart.md', 'config.md']],
-  ['CLI', ['cli-reference.md', 'call-syntax.md', 'call-heuristic.md', 'shortcuts.md', 'logging.md']],
-  ['Generators', ['cli-generator.md', 'emit-ts.md', 'tool-calling.md']],
-  ['Connecting servers', ['adhoc.md', 'import.md', 'local.md', 'mcp.md']],
-  ['Agents', ['agent-skills.md']],
+  ['Use the CLI', ['call-syntax.md', 'call-heuristic.md', 'shortcuts.md', 'cli-reference.md']],
+  ['Connect servers', ['import.md', 'adhoc.md', 'protocols.md', 'daemon.md']],
   [
-    'Operations',
-    ['RELEASE.md', 'manual-testing.md', 'livetests.md', 'hang-debug.md', 'windows.md', 'tmux.md', 'known-issues.md'],
+    'Build with it',
+    ['mcp.md', 'tool-calling.md', 'emit-ts.md', 'cli-generator.md', 'agent-skills.md', 'record-replay.md'],
   ],
-  ['Reference', ['migration.md']],
+  [
+    'Server examples',
+    [
+      'keenable-search.md',
+      'parallel-search.md',
+      'sofya-search.md',
+      'sem.md',
+      'mobilebox.md',
+      'deed-page.md',
+      'floo.md',
+      'fxmacrodata.md',
+      'health-vietnam.md',
+    ],
+  ],
+  ['Troubleshoot', ['known-issues.md', 'logging.md', 'hang-debug.md', 'tmux.md', 'windows.md', 'migration.md']],
+  ['Contribute', ['local.md', 'manual-testing.md', 'livetests.md', 'RELEASE.md']],
 ];
 
 // Skip these from page generation (internal notes etc.). Pages excluded here are
@@ -501,23 +514,35 @@ function homeHero(page) {
   const quickstartRel = pageMap.get('quickstart.md')?.outRel
     ? hrefToOutRel(pageMap.get('quickstart.md').outRel, page.outRel)
     : 'quickstart.html';
-  const features = ['TypeScript runtime', 'CLI', 'Generated CLIs', 'Typed clients', 'OAuth', 'stdio + HTTP + SSE'];
   return `<header class="home-hero">
-        <p class="eyebrow">Model Context Protocol · Toolkit</p>
-        <h1>${escapeHtml(productTagline)}</h1>
-        <p class="lede">${escapeHtml(description)}</p>
-        <div class="home-cta">
-          <a class="btn btn-primary" href="${quickstartRel}">Quickstart</a>
-          <a class="btn btn-ghost" href="${repoBase}" rel="noopener">GitHub</a>
+        <div class="home-copy">
+          <h1>${escapeHtml(productTagline)}</h1>
+          <p class="lede">${escapeHtml(description)}</p>
+          <div class="home-cta">
+            <a class="btn btn-primary" href="${quickstartRel}">Quickstart</a>
+            <a class="btn btn-ghost" href="${installRel}">Install</a>
+            <a class="btn btn-ghost" href="${repoBase}" rel="noopener">GitHub</a>
+          </div>
           <div class="home-install" aria-label="Try with npx">
             <span class="prompt" aria-hidden="true">$</span>
             <code>${escapeHtml(brewInstall)}</code>
           </div>
         </div>
-        <div class="home-services" aria-label="Capabilities">
-          ${features.map((s) => `<span>${escapeHtml(s)}</span>`).join('')}
-        </div>
-        <p class="muted"><a href="${installRel}">Install options →</a></p>
+        <figure class="home-run">
+          <figcaption><span>A public server, no setup</span><span>shortened</span></figcaption>
+          <pre tabindex="0" aria-label="Example mcporter run"><b>$ npx mcporter list https://mcp.context7.com/mcp --brief</b>
+mcp-context7-com-mcp
+  function resolve-library-id(query: string, libraryName: string);
+  function query-docs(libraryId: string, query: string, …);
+  <i>2 tools · 536ms · HTTP https://mcp.context7.com/mcp</i>
+
+<b>$ npx mcporter call https://mcp.context7.com/mcp.resolve-library-id \\
+    libraryName=react query="React hooks docs"</b>
+- Title: React
+- Context7-compatible library ID: /reactjs/react.dev
+- Code Snippets: 5023
+- Source Reputation: High</pre>
+        </figure>
       </header>`;
 }
 
@@ -588,8 +613,8 @@ function layout({ page, html, toc, prev, next, sectionName }) {
     <aside class="sidebar">
       <div class="sidebar-head">
         <a class="brand" href="${hrefToOutRel('index.html', page.outRel)}" aria-label="${productName} docs home">
-          <span class="mark" aria-hidden="true"></span>
-          <span><strong>${escapeHtml(productName)}</strong><small>MCP toolkit docs</small></span>
+          <span class="mark">${suitcaseSvg()}</span>
+          <span><strong>${escapeHtml(productName)}</strong><small>MCP, made portable</small></span>
         </a>
         ${themeToggleHtml()}
       </div>

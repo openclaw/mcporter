@@ -1,7 +1,13 @@
 export function plainTextFromHeadingHtml(headingHtml) {
   const anchorEnd = headingHtml.startsWith('<a class="anchor"') ? headingHtml.indexOf('</a>') : -1;
   const content = anchorEnd === -1 ? headingHtml : headingHtml.slice(anchorEnd + '</a>'.length);
-  return stripHtmlTags(content).trim();
+  return decodeEntities(stripHtmlTags(content)).trim();
+}
+
+const entities = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&amp;': '&' };
+
+function decodeEntities(value) {
+  return value.replaceAll(/&(?:lt|gt|quot|#39|amp);/g, (entity) => entities[entity]);
 }
 
 function stripHtmlTags(value) {

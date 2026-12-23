@@ -1,10 +1,11 @@
 ---
+title: 'TypeScript runtime'
 summary: 'High-level overview of mcporter’s runtime, entry points, and reusable helpers.'
 read_when:
   - 'Onboarding to this repository or explaining mcporter to others'
 ---
 
-# mcporter Overview
+# TypeScript runtime
 
 mcporter is a CLI and TypeScript runtime for the Model Context Protocol (MCP). It wraps the upstream TypeScript SDK with:
 

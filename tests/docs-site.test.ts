@@ -56,3 +56,22 @@ it.each([
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('shows headings literally in the page outline', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mcporter-docs-'));
+  try {
+    mkdirSync(join(root, 'docs'));
+    for (const page of ['index', 'quickstart', 'install']) {
+      writeFileSync(join(root, 'docs', `${page}.md`), `# ${page}\n`);
+    }
+    writeFileSync(join(root, 'docs', 'config.md'), '# Config\n\n## Get & set `<name>`\n\nText.\n\n## Next\n\nText.\n');
+    const script = fileURLToPath(new URL('../scripts/build-docs-site.mjs', import.meta.url));
+    execFileSync(process.execPath, [script], { cwd: root });
+
+    const html = readFileSync(join(root, 'dist', 'docs-site', 'config.html'), 'utf8');
+    expect(html).toContain('">Get &amp; set &lt;name&gt;</a>');
+    expect(html).not.toContain('&amp;lt;');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
