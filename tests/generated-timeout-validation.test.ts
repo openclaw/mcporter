@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -9,14 +8,13 @@ import { generateCli } from '../src/generate-cli.js';
 import { budget } from './helpers/timing.js';
 
 const run = promisify(execFile);
-const tsx = createRequire(import.meta.url).resolve('tsx/cli');
 
 describe('generated timeout validation', () => {
   it.each(['yaml', 'JSON', 'bogus'])(
     'rejects unsupported output format %s',
     async (value) => {
       await expect(
-        run(process.execPath, [tsx, artifact, '--output', value, '__mcporter_inspect'], { timeout: budget(10000) })
+        run(process.execPath, [artifact, '--output', value, '__mcporter_inspect'], { timeout: budget(10000) })
       ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('Allowed choices') });
     },
     budget(10000)
@@ -50,7 +48,7 @@ describe('generated timeout validation', () => {
     'rejects invalid timeout %s in the executable artifact',
     async (value) => {
       await expect(
-        run(process.execPath, [tsx, artifact, `--timeout=${value}`, '__mcporter_inspect'], { timeout: budget(10000) })
+        run(process.execPath, [artifact, `--timeout=${value}`, '__mcporter_inspect'], { timeout: budget(10000) })
       ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('positive integer') });
     },
     budget(10000)
@@ -59,7 +57,7 @@ describe('generated timeout validation', () => {
   it(
     'accepts a positive integer timeout',
     async () => {
-      const { stdout } = await run(process.execPath, [tsx, artifact, '--timeout', '1000', '__mcporter_inspect'], {
+      const { stdout } = await run(process.execPath, [artifact, '--timeout', '1000', '__mcporter_inspect'], {
         timeout: budget(10000),
       });
       expect(JSON.parse(stdout)).toBeTypeOf('object');

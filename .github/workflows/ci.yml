@@ -87,10 +87,17 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.node == '24.24.0'
         run: pnpm docs:site
 
-      # WMI process queries share one machine-wide provider across test files.
-      # Serialize Windows files; each regression retains its full internal process concurrency.
-      - run: pnpm test ${{ runner.os == 'Windows' && '--maxWorkers=1' || '' }}
-        if: matrix.os != 'ubuntu-latest' || matrix.node == '26.15.1'
+      # Keep WMI queries serial across files without holding nested pnpm and cmd
+      # processes open for the lifetime of the Windows suite.
+      - run: pnpm build && node scripts/test-runner.js --maxWorkers=1
+        if: runner.os == 'Windows'
+        env:
+          MCPORTER_TEST_REPORTER: quiet
+          FIRECRAWL_API_KEY: test
+          LINEAR_API_KEY: test
+
+      - run: pnpm test
+        if: runner.os == 'macOS' || (runner.os == 'Linux' && matrix.node == '26.15.1')
         env:
           FIRECRAWL_API_KEY: test
           LINEAR_API_KEY: test

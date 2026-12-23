@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +13,6 @@ import { RecordTransport, type RecordedMessage } from '../src/runtime/record-tra
 import { ReplayTransport } from '../src/runtime/replay-transport.js';
 import { budget } from './helpers/timing.js';
 
-const TSX_CLI = createRequire(import.meta.url).resolve('tsx/cli');
 const MODERN_FIXTURE = fileURLToPath(new URL('./servers/modern/server.ts', import.meta.url));
 
 class StubTransport implements Transport {
@@ -572,7 +570,7 @@ describe('record/replay transports', () => {
         command: {
           kind: 'stdio',
           command: process.execPath,
-          args: [TSX_CLI, MODERN_FIXTURE, '--stdio'],
+          args: [MODERN_FIXTURE, '--stdio'],
           cwd: process.cwd(),
         },
         source: { kind: 'local', path: MODERN_FIXTURE },

@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -8,7 +7,6 @@ import { expect, it } from 'vitest';
 import { generateCli } from '../src/generate-cli.js';
 import { budget } from './helpers/timing.js';
 const run = promisify(execFile);
-const tsx = createRequire(import.meta.url).resolve('tsx/cli');
 
 it(
   'rejects malformed boolean flags before a generated CLI can call the tool',
@@ -39,7 +37,7 @@ it(
         ['--flags', '[true,"false"]'],
       ]) {
         await expect(
-          run(process.execPath, [tsx, artifact, 'apply', ...flag], { timeout: budget(10000) })
+          run(process.execPath, [artifact, 'apply', ...flag], { timeout: budget(10000) })
         ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('Expected a boolean') });
         await expect(fs.readFile(log, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
       }
@@ -51,7 +49,7 @@ it(
         [['--nullable-flags', '[true,null]'], { nullableFlags: [true, null] }],
         [['--mixed-flags', '[true,"label"]'], { mixedFlags: [true, 'label'] }],
       ] as const) {
-        const { stdout } = await run(process.execPath, [tsx, artifact, 'apply', ...flag, '--output', 'json'], {
+        const { stdout } = await run(process.execPath, [artifact, 'apply', ...flag, '--output', 'json'], {
           timeout: budget(10000),
         });
         expect(JSON.parse(stdout)).toEqual(expected);
