@@ -1,11 +1,15 @@
 # mcporter Changelog
 
+## [0.19.3] - Unreleased
+
 ## [0.19.2] - 2026-12-22
 
 **Highlights:** Since 0.4.0, `mcporter --config "" config remove NAME` could delete a server from the default configuration. With `--config --help`, it could delete the server from a file named `--help` instead of showing help. This patch prevents both unintended writes (#600).
 
 - Prevent `config remove` from deleting a server from the default config when `--config` is blank. Reject missing and blank values before discovery, preserve negative numbers and dash-leading text, and show help before any action, including in newly generated CLIs.
 - Update scripts to omit `--config` when no path is set and unset `MCPORTER_CONFIG` instead of passing an empty string. Regenerate previously generated CLIs with 0.19.2 to pick up the argument and help fixes.
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.19.2), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.19.2.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/51222545914), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/51218866180), and [native assets](https://github.com/openclaw/mcporter/actions/runs/51222065020). npm integrity `sha512-8f2uJcprsiFNqK2LSDW1aG420CHJIKDBMXHoy0iFhVr+zaf7qA+YcWZYGgH5y26EUwMAZKyaCwuQ/RO5J5FUCA==`.
 
 ## [0.19.1] - 2026-12-22
 
