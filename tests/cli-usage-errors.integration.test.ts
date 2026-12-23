@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ensureDistBuilt } from './helpers/dist.js';
 import { budget } from './helpers/timing.js';
 
 const CLI_ENTRY = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+const runNode = promisify(execFile);
 
 describe('mcporter usage errors', () => {
   let tempDir: string;
@@ -39,17 +41,26 @@ describe('mcporter usage errors', () => {
       const config = path.join(tempDir, name + '.json');
       await fs.writeFile(
         config,
-        JSON.stringify({ imports: [], mcpServers: { fixture: { command: process.execPath, args: [fixture] } } })
+        JSON.stringify({
+          imports: [],
+          mcpServers: { fixture: { command: process.execPath, args: [fixture], protocolVersion: 'legacy' } },
+        })
       );
-      const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
+      const { stdout } = await runNode(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
         cwd: tempDir,
         encoding: 'utf8',
         timeout: budget(15_000),
-        env: { HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+        env: {
+          ...process.env,
+          HOME: tempDir,
+          USERPROFILE: tempDir,
+          MCPORTER_DAEMON_DIR: tempDir,
+          MCPORTER_NO_FORCE_EXIT: '1',
+          // Ad hoc --stdio calls probe the legacy fixture before falling back to initialize.
+          MCPORTER_STDIO_PROBE_TIMEOUT_MS: String(budget(1_000)),
+        },
       });
-      expect(result.error).toBeUndefined();
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout).received).toMatchObject({ query, limit: -33.8 });
+      expect(JSON.parse(stdout).received).toMatchObject({ query, limit: -33.8 });
     },
     budget(20_000)
   );
