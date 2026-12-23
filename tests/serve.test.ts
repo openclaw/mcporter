@@ -402,6 +402,37 @@ describe('mcporter serve bridge', () => {
     }
   });
 
+  it('matches HTTP hosts and origins to the listening address before routing', async () => {
+    const runtime = { listTools: vi.fn(), callTool: vi.fn() };
+    const server = await serveHttp({ runtime, definitions, port: 0 });
+    try {
+      const address = server.address();
+      if (!address || typeof address !== 'object') throw new Error('Expected a TCP listener.');
+      const port = address.port;
+      const host = `localhost:${port}`;
+      const read = (path: string, headers: http.OutgoingHttpHeaders) =>
+        new Promise<number | undefined>((resolve, reject) => {
+          http
+            .get({ hostname: '127.0.0.1', port, path, headers }, (res) => {
+              res.resume();
+              resolve(res.statusCode);
+            })
+            .on('error', reject);
+        });
+      expect(await read('/catalog', { host })).toBe(404);
+      expect(await read('/catalog', { host, origin: `http://${host}` })).toBe(404);
+      expect(await read('/catalog', { host: `[0:0:0:0:0:ffff:127.0.0.1]:${port}` })).toBe(404);
+      expect(await read('/mcp', { host: `catalog.test:${port}` })).toBe(403);
+      expect(await read('/mcp/alpha', { host, origin: `http://catalog.test:${port}` })).toBe(403);
+      expect(await read('/mcp', { host: 'localhost:1' })).toBe(403);
+      expect(await read('/mcp', { host, origin: 'http://localhost:1' })).toBe(403);
+      expect(await read('/mcp', { host, origin: 'null' })).toBe(403);
+      expect(await read('/mcp', { host, Origin: [`http://${host}`, `http://${host}`] })).toBe(403);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('returns 404 for paths outside the MCP endpoint', async () => {
     const runtime = {
       listTools: vi.fn(),

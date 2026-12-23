@@ -2,6 +2,7 @@
 
 ## [0.20.1] - Unreleased
 
+- Match HTTP bridge requests to the listener's host and port and check the origin when present.
 - Use `unknown` for unrecognized schema types in `emit-ts` and `list` return values.
 - Return the text result from `mcporter serve` tool calls when fetching the server's tool list afterwards fails. Thanks @inj-src (#608).
 

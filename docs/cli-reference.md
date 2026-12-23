@@ -110,6 +110,13 @@ A text-only response with an empty string prints a blank line. An empty placehol
     non-local listener.
   - `--servers <csv>` – expose only the listed keep-alive server names.
 
+The HTTP bridge accepts the configured host or the local address used for the
+connection, with the listening port. Loopback clients can also use `localhost`.
+For a wildcard bind, use the address of the network interface. If a client
+sends `Origin`, it must match the HTTP request's scheme, host and port. Other
+requests receive HTTP 403. These checks do not authenticate clients. Keep the
+default loopback binding unless you control access to the listener.
+
 ## `mcporter generate-cli`
 
 - Produces a standalone CLI for a single MCP server (optionally bundling or
