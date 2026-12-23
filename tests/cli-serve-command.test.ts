@@ -29,6 +29,27 @@ describe('serve command arguments', () => {
     });
   });
 
+  it('collects allowed hosts in both flag forms', () => {
+    expect(
+      parseServeArgs(['--allow-host', 'MyMac.local', '--http=8080', '--allow-host=[::1]:9000']).allowedHosts
+    ).toEqual(['mymac.local', '[::1]:9000']);
+    expect(parseServeArgs(['--http=8080', '--allow-host=büro.test:8443']).allowedHosts).toEqual([
+      'xn--bro-hoa.test:8443',
+    ]);
+    expect(parseServeArgs(['--http=8080', '--allow-host=paral·lel.test']).allowedHosts).toEqual([
+      'xn--parallel-koa.test',
+    ]);
+    expect(() => parseServeArgs(['--allow-host', 'mymac.local'])).toThrow("can only be used with '--http'");
+    expect(() => parseServeArgs(['--http', '8080', '--allow-host'])).toThrow('--allow-host');
+  });
+
+  it.each(['https://demo.test', 'demo.test/path', 'demo.test:', 'demo.test:65536', '*.test', '::1'])(
+    'requires a host and optional port for %s',
+    (host) => {
+      expect(() => parseServeArgs(['--http', '8080', '--allow-host', host])).toThrow('--allow-host');
+    }
+  );
+
   it('rejects invalid ports', () => {
     expect(() => parseServeArgs(['--http', 'nope'])).toThrow("Invalid HTTP port 'nope'");
     expect(() => parseServeArgs(['--http='])).toThrow("Flag '--http' requires a port.");

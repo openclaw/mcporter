@@ -110,6 +110,11 @@ This is an explicit exception to OS-user singleton scope for generic transports.
 
 ## Serve and generated entrypoints
 
+For HTTP tunnels, container port mappings, LAN names and reverse proxies, see
+[Forwarded ports and host names](cli-reference.md#forwarded-ports-and-host-names).
+The `serveHttp` option `allowedHosts` takes the same entries as repeated
+`--allow-host` flags. These settings belong to the listener.
+
 `mcporter serve --stdio` and `mcporter serve --http <port>` register the caller's view. `--servers` selects visible aliases, and per-view filters constrain tool advertisements and calls. A generated keep-alive runtime registers its definitions through the same broker. Generated bundles include the broker management entrypoint and can cold-start the same user daemon. They register embedded definitions in memory without writing generated configuration files. Raw programmatic existing-Chrome transport calls fail explicitly; use a daemon-backed runtime.
 
 If a tool finishes and the subsequent schema lookup fails, the bridge still returns a result that has no `structuredContent`. For structured results, the bridge propagates the lookup error so it never guesses how to validate the output. The tool may already have run. Check its effects before retrying.

@@ -111,14 +111,18 @@ describe('serve command runtime wiring', () => {
     };
     serveHttpMock.mockResolvedValue(httpServer);
 
-    await handleServeCli(['--http', '3000', '--host', '0.0.0.0'], {
-      configPath: '/tmp/config.json',
-      configExplicit: true,
-    });
+    await handleServeCli(
+      ['--http', '3000', '--host', '0.0.0.0', '--allow-host', 'mymac.local', '--allow-host=office.test:9000'],
+      {
+        configPath: '/tmp/config.json',
+        configExplicit: true,
+      }
+    );
 
     expect(serveHttpMock).toHaveBeenCalledWith(
       expect.objectContaining({
         host: '0.0.0.0',
+        allowedHosts: ['mymac.local', 'office.test:9000'],
         port: 3000,
         servers: ['alpha'],
       })

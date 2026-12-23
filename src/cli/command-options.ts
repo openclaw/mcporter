@@ -140,7 +140,7 @@ export const COMMAND_OPTIONS: Record<string, CommandOptions> = {
   'daemon status': { switches: ['--json'] },
   'daemon stop': {},
   'daemon migrate': { switches: ['--stop-legacy', '--confirmed-drained'] },
-  serve: { values: ['--http', '--host', '--servers'], switches: ['--stdio'] },
+  serve: { values: ['--http', '--host', '--allow-host', '--servers'], switches: ['--stdio'] },
 };
 
 export function registeredFlags(command: string): string[] {

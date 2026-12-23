@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { text } from 'node:stream/consumers';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -402,33 +403,83 @@ describe('mcporter serve bridge', () => {
     }
   });
 
-  it('matches HTTP hosts and origins to the listening address before routing', async () => {
+  it('accepts forwarded addresses and matches additional HTTP hosts and origins before routing', async () => {
     const runtime = { listTools: vi.fn(), callTool: vi.fn() };
-    const server = await serveHttp({ runtime, definitions, port: 0 });
+    const server = await serveHttp({
+      runtime,
+      definitions,
+      port: 0,
+      host: '0.0.0.0',
+      allowedHosts: [
+        'MyMac.local',
+        'büro.test:8443',
+        'machine.tail.test:8080',
+        'host.docker.internal',
+        'portal.test:443',
+        'web.test:80',
+        '[::1]:3000',
+      ],
+    });
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const address = server.address();
       if (!address || typeof address !== 'object') throw new Error('Expected a TCP listener.');
       const port = address.port;
       const host = `localhost:${port}`;
       const read = (path: string, headers: http.OutgoingHttpHeaders) =>
-        new Promise<number | undefined>((resolve, reject) => {
-          http
-            .get({ hostname: '127.0.0.1', port, path, headers }, (res) => {
-              res.resume();
-              resolve(res.statusCode);
-            })
-            .on('error', reject);
-        });
-      expect(await read('/catalog', { host })).toBe(404);
-      expect(await read('/catalog', { host, origin: `http://${host}` })).toBe(404);
-      expect(await read('/catalog', { host: `[0:0:0:0:0:ffff:127.0.0.1]:${port}` })).toBe(404);
-      expect(await read('/mcp', { host: `catalog.test:${port}` })).toBe(403);
-      expect(await read('/mcp/alpha', { host, origin: `http://catalog.test:${port}` })).toBe(403);
-      expect(await read('/mcp', { host: 'localhost:1' })).toBe(403);
-      expect(await read('/mcp', { host, origin: 'http://localhost:1' })).toBe(403);
-      expect(await read('/mcp', { host, origin: 'null' })).toBe(403);
-      expect(await read('/mcp', { host, Origin: [`http://${host}`, `http://${host}`] })).toBe(403);
+        new Promise<http.IncomingMessage>((resolve, reject) => {
+          http.get({ hostname: '127.0.0.1', port, path, headers }, resolve).on('error', reject);
+        }).then(async (res) => ({ status: res.statusCode, body: await text(res) }));
+      for (const authority of [
+        host,
+        'LOCALHOST:9000',
+        '127.0.0.1:9000',
+        '192.0.2.1',
+        '[::1]:9000',
+        '[2001:db8::1]:9000',
+        '[0:0:0:0:0:ffff:127.0.0.1]:8080',
+        'mymac.local:8080',
+        'mymac.local:9000',
+        'xn--bro-hoa.test:8443',
+        'machine.tail.test:8080',
+        'host.docker.internal:8080',
+        'web.test',
+      ]) {
+        expect((await read('/catalog', { host: authority })).status, authority).toBe(404);
+        const origin = new URL(`http://${authority}`).origin;
+        expect((await read('/catalog', { host: authority, origin })).status, origin).toBe(404);
+      }
+      for (const origin of [
+        'https://portal.test',
+        'http://web.test',
+        'https://mymac.local:8443',
+        'http://[::1]:3000',
+      ]) {
+        expect((await read('/catalog', { host, origin })).status, origin).toBe(404);
+      }
+      expect(stderr).not.toHaveBeenCalled();
+      for (const refused of ['catalog.test:9000', 'machine.tail.test:9000', 'web.test:8080']) {
+        const response = await read('/mcp', { host: refused, origin: 'https://portal.test' });
+        expect(response.status).toBe(403);
+        const message = response.body;
+        expect(message).toContain(`--allow-host ${refused}`);
+        expect(stderr).toHaveBeenCalledWith(message);
+      }
+      for (const origin of [
+        'http://localhost:1',
+        'http://192.0.2.7',
+        'http://[::1]:3001',
+        'https://portal.test:444',
+        'http://portal.test',
+        'https://web.test',
+        'null',
+      ]) {
+        expect((await read('/mcp/alpha', { host, origin })).status, origin).toBe(403);
+      }
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining('--allow-host portal.test:444'));
+      expect((await read('/mcp', { host, Origin: [`http://${host}`, `http://${host}`] })).status).toBe(403);
     } finally {
+      stderr.mockRestore();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

@@ -14,6 +14,7 @@ import {
   type Tool,
 } from '@modelcontextprotocol/server';
 import { serveStdio as serveMcpStdio } from '@modelcontextprotocol/server/stdio';
+import { CliUsageError } from './cli/errors.js';
 import type { ServerDefinition } from './config.js';
 import { isKeepAliveServer } from './lifecycle.js';
 import type { Runtime } from './runtime.js';
@@ -31,6 +32,7 @@ export interface ServeStdioOptions extends ServeOptions {}
 export interface ServeHttpOptions extends ServeOptions {
   readonly port: number;
   readonly host?: string;
+  readonly allowedHosts?: readonly string[];
 }
 
 interface ServedServer {
@@ -63,6 +65,8 @@ export async function serveStdio(options: ServeStdioOptions): Promise<void> {
 
 export async function serveHttp(options: ServeHttpOptions): Promise<http.Server> {
   const host = options.host ?? DEFAULT_SERVE_HTTP_HOST;
+  const bindName = domainToASCII(host);
+  const allowedHosts = new Set(options.allowedHosts?.map(normalizeAllowedHost));
   const handlers = new Map<string, ReturnType<typeof createMcpHandler>>();
   let closing = false;
   const handlerFor = (key: string, bridgeOptions: ServeOptions) => {
@@ -78,9 +82,10 @@ export async function serveHttp(options: ServeHttpOptions): Promise<http.Server>
       response.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' }).end('Server is shutting down');
       return;
     }
-    const url = bridgeRequestUrl(request, host);
-    if (!url) {
-      response.writeHead(403).end('Forbidden');
+    const url = bridgeRequestUrl(request, bindName, allowedHosts);
+    if (!(url instanceof URL)) {
+      if (url) console.error(url);
+      response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end(url ?? 'Forbidden');
       return;
     }
     let bridgeOptions: ServeOptions;
@@ -153,13 +158,32 @@ export async function serveHttp(options: ServeHttpOptions): Promise<http.Server>
   return httpServer;
 }
 
-function bridgeRequestUrl(request: http.IncomingMessage, bindHost: string): URL | undefined {
-  const { localAddress, localPort } = request.socket;
-  const host = request.headers.host?.toLowerCase();
-  if (!host || !localAddress || !localPort) return undefined;
-  if (!/^(?:\[[a-f\d:.]+\]|[a-z\d_.-]+)(?::\d+)?$/.test(host)) return undefined;
-  const base = URL.parse(`http://${host}`);
-  if (!base || Number(base.port || 80) !== localPort) return undefined;
+function parseAuthority(value: string, scheme = 'http'): URL | undefined {
+  const match = /^(\[[a-f\d:.]+\]|[a-z\d_][a-z\d_.-]*)(?::\d+)?$/i.exec(value);
+  if (!match?.[1]) return undefined;
+  const url = URL.parse(`${scheme}://${value}`);
+  if (!url || (isIPv4(url.hostname) && !isIPv4(match[1]))) return undefined;
+  return url;
+}
+
+function authorityWithPort(url: URL): string {
+  return `${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`;
+}
+
+export function normalizeAllowedHost(value: string): string {
+  const named = /^([^:/?#@\\%\s]+)(:\d+)?$/u.exec(value);
+  const url = parseAuthority(named?.[1] ? domainToASCII(named[1]) + (named[2] ?? '') : value);
+  if (!url) {
+    throw new CliUsageError("Flag '--allow-host' requires a host name with an optional port, without a scheme.");
+  }
+  return /:\d+$/.test(value) ? authorityWithPort(url) : url.hostname;
+}
+
+function bridgeRequestUrl(
+  request: http.IncomingMessage,
+  bindName: string,
+  allowedHosts: ReadonlySet<string>
+): URL | string | undefined {
   const seen = new Set<string>();
   for (let i = 0; i < request.rawHeaders.length; i += 2) {
     const name = request.rawHeaders[i]?.toLowerCase();
@@ -167,17 +191,24 @@ function bridgeRequestUrl(request: http.IncomingMessage, bindHost: string): URL 
     if (seen.has(name)) return undefined;
     seen.add(name);
   }
-  const address = localAddress.replace(/^::ffff:(?=\d+\.)/i, '');
-  const names = new Set<string>();
-  for (const name of [bindHost.toLowerCase(), localAddress, address]) {
-    const hostname = name.includes(':') ? `[${name}]` : name;
-    names.add(domainToASCII(hostname));
-    if (isIPv4(name)) names.add(domainToASCII(`[::ffff:${name}]`));
+  const allowed = (url: URL) => allowedHosts.has(url.hostname) || allowedHosts.has(authorityWithPort(url));
+  const host = request.headers.host;
+  const base = host && parseAuthority(host);
+  if (!base) return undefined;
+  const name = base.hostname;
+  const direct = name === 'localhost' || isIPv4(name) || name.startsWith('[');
+  const bound = name === bindName && Number(base.port || 80) === request.socket.localPort;
+  if (!direct && !bound && !allowed(base)) {
+    return `Refused Host '${host}'. To allow it, use --allow-host ${host}`;
   }
-  if (address === '::1' || address.startsWith('127.')) names.add('localhost');
-  if (!names.has(base.hostname)) return undefined;
-  const origin = request.headers.origin;
-  if (origin !== undefined && origin.toLowerCase() !== base.origin) return undefined;
+  if (request.headers.origin !== undefined) {
+    const match = /^(https?):\/\/(.+)$/i.exec(request.headers.origin);
+    const origin = match?.[2] && parseAuthority(match[2], match[1]);
+    if (!origin) return undefined;
+    if (origin.origin !== base.origin && !allowed(origin)) {
+      return `Refused Origin '${origin.origin}'. To allow it, use --allow-host ${authorityWithPort(origin)}`;
+    }
+  }
   const url = URL.parse(request.url ?? '/', base);
   return url?.origin === base.origin && !url.username && !url.password ? url : undefined;
 }

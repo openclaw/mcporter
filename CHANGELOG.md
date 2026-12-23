@@ -4,7 +4,7 @@
 
 - Render plain tool metadata in `list` and generated help while keeping original names in JSON and tool calls.
 - Quote call examples for POSIX shells and shorten long examples between arguments.
-- Match HTTP bridge requests to the listener's host and port and check the origin when present.
+- Use `localhost` or IP addresses on forwarded ports with `serve --http`. Repeat `--allow-host name[:port]` for LAN names, container gateways and proxy origins. HTTP 403 responses and stderr now show which name to allow.
 - Use `unknown` for unrecognized schema types in `emit-ts` and `list` return values.
 - Return the text result from `mcporter serve` tool calls when fetching the server's tool list afterwards fails. Thanks @inj-src (#608).
 
