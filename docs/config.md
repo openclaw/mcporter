@@ -246,6 +246,8 @@ Use `mcporter config add example https://example.com/mcp --bearer-token-env EXAM
 
 For another scheme or a complete header value, use `"headers": { "Authorization": "$env:EXAMPLE_AUTH" }` on its own. Explicit header templates keep their existing substitution rules. Older imports copied as `$env:VAR` remain literal headers. To use a bare token with those entries, replace the header with `"bearerTokenEnv": "VAR"` or copy the original import again.
 
+For keep-alive HTTP servers, an older running daemon cannot apply this setting. If the client reports that the daemon needs updating, let active calls finish, run `mcporter daemon stop`, then retry with the updated client. Other servers can continue using the existing daemon.
+
 ### Keep-alive idle timeout
 
 Generic keep-alive servers stop after **four idle hours** (14,400,000 ms) by default. This includes `"lifecycle": "keep-alive"`, `{ "mode": "keep-alive" }` and built-in keep-alive defaults. The timer starts after all queued and active calls finish. The next call starts a fresh session, so server-side state can be lost.

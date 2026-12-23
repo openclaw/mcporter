@@ -2,7 +2,7 @@
 
 ## [0.19.3] - Unreleased
 
-- Send bare `bearerTokenEnv` tokens with the Bearer scheme over HTTP and SSE, preserve existing prefixes, and support Codex's `bearer_token_env_var` and `config add --bearer-token-env`. Thanks @inj-src (#599).
+- Send bare `bearerTokenEnv` tokens with the Bearer scheme over HTTP and SSE, preserve existing prefixes, and support Codex's `bearer_token_env_var` and `config add --bearer-token-env`. Restart older daemons for affected keep-alive servers and regenerate bundled CLIs. Thanks @inj-src (#599).
 
 ## [0.19.2] - 2026-12-22
 

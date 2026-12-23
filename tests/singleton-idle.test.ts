@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { singletonFixture, fixtureResult } from './helpers/singleton.js';
 import { runDaemonHost } from '../src/daemon/host.js';
 import { resolveDaemonPaths } from '../src/daemon/client.js';
+import * as rpc from '../src/daemon/socket-rpc.js';
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -42,6 +43,11 @@ it('expires generic idle transports only after queued calls finish, and reconnec
 
 it('separates generic idle policies and retains unknown outcomes without replay or idle retirement', async () => {
   const f = await singletonFixture();
+  // Slow worker startup can exhaust the socket budget before the 20 ms tool deadline even starts.
+  const send = rpc.requestDaemon;
+  const socket = vi
+    .spyOn(rpc, 'requestDaemon')
+    .mockImplementation((socketPath, request, idleMs) => send(socketPath, request, Math.max(idleMs, 5_000)));
   let pending: Promise<unknown> = Promise.resolve();
   try {
     const retained = fixtureResult(await f.client().callTool({ server: 'fixture', tool: 'identity' }));
@@ -63,6 +69,7 @@ it('separates generic idle policies and retains unknown outcomes without replay 
     expect((await fs.readFile(path.join(f.root, 'effects'), 'utf8')).trim().split('\n')).toEqual(['once']);
   } finally {
     await pending;
+    socket.mockRestore();
     await f.close();
   }
 });

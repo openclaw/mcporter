@@ -2,6 +2,16 @@ import { validateHeaderValue } from 'node:http';
 import type { ServerDefinition } from './config-schema.js';
 import { resolveEnvPlaceholders } from './env.js';
 
+export class BearerTokenEnvError extends Error {
+  constructor(variable: string, server: string, reason: 'missing' | 'invalid') {
+    super(
+      reason === 'missing'
+        ? `Environment variable '${variable}' is required for Authorization on server '${server}'.`
+        : `Environment variable '${variable}' contains invalid HTTP header characters for server '${server}'.`
+    );
+  }
+}
+
 export function withoutAuthorization(headers?: Record<string, string>): Record<string, string> | undefined {
   if (!headers) return undefined;
   const retained = Object.entries(headers).filter(([key]) => key.toLowerCase() !== 'authorization');
@@ -25,14 +35,12 @@ export function materializeHeaders(definition: ServerDefinition): Record<string,
   if (bearerTokenEnv) {
     const token = env[bearerTokenEnv];
     if (typeof token !== 'string' || !token.trim()) {
-      throw new Error(`Environment variable '${bearerTokenEnv}' is required for Authorization on server '${name}'.`);
+      throw new BearerTokenEnvError(bearerTokenEnv, name, 'missing');
     }
     try {
       validateHeaderValue('Authorization', token);
     } catch {
-      throw new Error(
-        `Environment variable '${bearerTokenEnv}' contains invalid HTTP header characters for server '${name}'.`
-      );
+      throw new BearerTokenEnvError(bearerTokenEnv, name, 'invalid');
     }
     resolved.Authorization = /^Bearer /i.test(token) ? token : `Bearer ${token}`;
   }

@@ -7,6 +7,7 @@ import { secureDaemonDirectory } from '../src/daemon/paths.js';
 import { authenticateServer, daemonKey, SocketFrames } from '../src/daemon/socket-rpc.js';
 import type { DaemonRequest } from '../src/daemon/protocol.js';
 import { singletonFixture } from './helpers/singleton.js';
+import { startOAuthFixture } from './helpers/oauth-fixture.js';
 import * as rpc from '../src/daemon/socket-rpc.js';
 it('refuses to send tool arguments to a pre-upgrade daemon without precision support', async () => {
   const f = await singletonFixture();
@@ -28,6 +29,68 @@ it('refuses to send tool arguments to a pre-upgrade daemon without precision sup
     await f.close();
   }
 });
+it('requires bearer support only for the selected HTTP target and rechecks it after a daemon upgrade', async () => {
+  const f = await singletonFixture();
+  const remote = await startOAuthFixture({ acceptAuthenticatedMcp: true });
+  const client = f.client();
+  client.setDefinitions([
+    f.definition,
+    {
+      ...f.definition,
+      name: 'remote',
+      command: { kind: 'http', url: new URL(remote.serverUrl) },
+      bearerTokenEnv: 'FIXTURE_TOKEN',
+      env: { FIXTURE_TOKEN: 'synthetic-access-token' },
+    },
+  ]);
+  const send = rpc.requestDaemon;
+  let upgraded = false;
+  const spy = vi.spyOn(rpc, 'requestDaemon').mockImplementation(async (...args) => {
+    const response = await send(...args);
+    if (!upgraded && args[1].method === 'status' && response.ok && typeof response.result === 'object')
+      return { ...response, result: { ...response.result, supportsBearerTokenEnv: undefined } };
+    return response;
+  });
+  try {
+    await client.closeServer({ server: 'fixture' });
+    await expect(client.listTools({ server: 'remote' })).rejects.toThrow(/bearerTokenEnv.*mcporter daemon stop/);
+    expect(spy.mock.calls.some(([, request]) => request.method === 'listTools')).toBe(false);
+    upgraded = true;
+    await expect(client.listTools({ server: 'remote', disableOAuth: true })).resolves.toEqual([]);
+  } finally {
+    spy.mockRestore();
+    await client.release();
+    await f.close();
+    await remote.close();
+  }
+});
+
+it('reports required bearer variable names through the daemon without exposing invalid values', async () => {
+  const f = await singletonFixture();
+  const client = f.client();
+  vi.stubEnv('MCPORTER_FIXTURE_TOKEN', undefined);
+  try {
+    for (const token of [undefined, '  ', 'synthetic\r\ninvalid']) {
+      client.setDefinitions([
+        {
+          name: 'remote',
+          command: { kind: 'http', url: new URL('http://127.0.0.1:1/mcp') },
+          lifecycle: { mode: 'keep-alive' },
+          bearerTokenEnv: 'MCPORTER_FIXTURE_TOKEN',
+          env: token === undefined ? {} : { MCPORTER_FIXTURE_TOKEN: token },
+        },
+      ]);
+      const call = client.listTools({ server: 'remote', disableOAuth: true, allowCachedAuth: true });
+      await expect(call).rejects.toThrow(/MCPORTER_FIXTURE_TOKEN.*remote/);
+      await expect(call).rejects.not.toThrow(/synthetic/);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await client.release();
+    await f.close();
+  }
+});
+
 it('reports a live compatible host and restores missing metadata through mutual authentication', async () => {
   const f = await singletonFixture();
   try {
