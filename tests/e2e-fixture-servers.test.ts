@@ -1,7 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
-import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +26,6 @@ const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLI_ENTRY = path.join(REPO_ROOT, 'dist', 'cli.js');
 const LEGACY_SERVER = path.join(REPO_ROOT, 'tests', 'servers', 'legacy', 'server.ts');
 const MODERN_SERVER = path.join(REPO_ROOT, 'tests', 'servers', 'modern', 'server.ts');
-const TSX_CLI = createRequire(import.meta.url).resolve('tsx/cli');
 const transports = ['stdio', 'http'] as const;
 const fixtureKinds = ['legacy', 'modern'] as const;
 
@@ -362,6 +360,23 @@ it(
 );
 
 describe('fixture child lifecycle', () => {
+  it('tracks the HTTP server itself so stopping the child also stops the listener', async () => {
+    const tempDir = await makeShortTempDir('fixture-owner');
+    const serverPath = path.join(tempDir, 'owner.ts');
+    let fixture: RunningFixture | undefined;
+    try {
+      await fs.writeFile(
+        serverPath,
+        "console.error('pid=' + process.pid + ' listening on http://127.0.0.1:1234/mcp'); setTimeout(() => {}, 2000);"
+      );
+      fixture = await startHttpFixture('modern', serverPath);
+      expect(fixture.stderr()).toContain(`pid=${fixture.child.pid} `);
+    } finally {
+      await stopChild(fixture?.child);
+      await removeShortTempDir(tempDir);
+    }
+  });
+
   it('kills a fixture child when readiness times out', async () => {
     const tempDir = await makeShortTempDir('fixture-timeout');
     const serverPath = path.join(tempDir, 'never-ready.ts');
@@ -409,7 +424,7 @@ function configFor(fixture: FixtureKind, transport: TransportKind): RawServerCon
   return {
     description: `${fixture} committed fixture over stdio`,
     command: process.execPath,
-    args: [TSX_CLI, fixture === 'legacy' ? LEGACY_SERVER : MODERN_SERVER, '--stdio'],
+    args: [fixture === 'legacy' ? LEGACY_SERVER : MODERN_SERVER, '--stdio'],
     ...(fixture === 'legacy' ? { protocolVersion: 'legacy' } : {}),
   };
 }
@@ -432,7 +447,7 @@ function runtimeDefinition(fixture: FixtureKind, transport: TransportKind): Serv
     command: {
       kind: 'stdio',
       command: process.execPath,
-      args: [TSX_CLI, fixture === 'legacy' ? LEGACY_SERVER : MODERN_SERVER, '--stdio'],
+      args: [fixture === 'legacy' ? LEGACY_SERVER : MODERN_SERVER, '--stdio'],
       cwd: REPO_ROOT,
     },
   };
@@ -484,7 +499,7 @@ async function startHttpFixture(
   readyTimeoutMs = budget(10_000)
 ): Promise<RunningFixture> {
   const child = trackChild(
-    spawn(process.execPath, [TSX_CLI, serverPath, '--http', '0'], {
+    spawn(process.execPath, [serverPath, '--http', '0'], {
       cwd: REPO_ROOT,
       env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],

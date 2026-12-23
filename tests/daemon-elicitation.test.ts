@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -20,7 +19,6 @@ vi.mock('../src/daemon/process-retirement.js', async (importOriginal) => ({
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const MODERN_SERVER = path.join(REPO_ROOT, 'tests', 'servers', 'modern', 'server.ts');
-const TSX_CLI = createRequire(import.meta.url).resolve('tsx/cli');
 
 describe('daemon elicitation', () => {
   it(
@@ -34,7 +32,7 @@ describe('daemon elicitation', () => {
           mcpServers: {
             modern: {
               command: process.execPath,
-              args: [TSX_CLI, MODERN_SERVER, '--stdio'],
+              args: [MODERN_SERVER, '--stdio'],
               lifecycle: 'keep-alive',
               protocolVersion: '2026-07-28',
             },

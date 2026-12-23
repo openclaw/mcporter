@@ -27,7 +27,7 @@ it(
     try {
       await fs.writeFile(
         config,
-        JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [tsxCli, server] } } })
+        JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [server] } } })
       );
       const { stdout } = await execFileAsync(
         process.execPath,
