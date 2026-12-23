@@ -66,7 +66,7 @@ describe('CLI list formatting', () => {
     expect(lines.some((line) => line.includes('format?: "json" | "markdown"'))).toBe(true);
     expect(lines.some((line) => line.includes('dueBefore?: string'))).toBe(true);
     expect(lines.some((line) => line.includes('Examples:'))).toBe(true);
-    expect(lines.some((line) => line.includes('mcporter call calculator.add(a: 1'))).toBe(true);
+    expect(lines.some((line) => line.includes("mcporter call 'calculator.add(a: 1"))).toBe(true);
     expect(
       lines.some((line) => line.includes('Optional parameters hidden; run with --all-parameters to view all fields'))
     ).toBe(false);
@@ -405,11 +405,11 @@ describe('CLI list formatting', () => {
     await handleList(runtime, ['linear']);
 
     const lines = logSpy.mock.calls.map((call) => stripAnsi(call.join(' ')));
-    const exampleLines = lines.filter((line) => line.includes('mcporter call linear.'));
+    const exampleLines = lines.filter((line) => line.includes("mcporter call 'linear."));
     expect(exampleLines).toHaveLength(1);
     const exampleLine = exampleLines[0] as string;
     expect(exampleLine.length).toBeLessThanOrEqual(90);
-    expect(exampleLine).toMatch(/, ...\)$/);
+    expect(exampleLine).toMatch(/, \.\.\.\)'$/);
 
     logSpy.mockRestore();
   });
@@ -560,7 +560,7 @@ describe('CLI list formatting', () => {
         function create_comment(issueId: string, parentId?: string, body: string): Comment;
 
         Examples:
-          mcporter call linear.list_documents(query: "value", limit: 1, orderBy: "cr, ...)
+          mcporter call 'linear.list_documents(query: "value", limit: 1, ...)'
 
         Optional parameters hidden; run with --all-parameters to view all fields.
 

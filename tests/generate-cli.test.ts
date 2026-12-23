@@ -333,8 +333,8 @@ describeGenerateCli('generateCli', () => {
     const { stdout } = await execFileAsync('pnpm', ['exec', 'tsx', renderedPath, '--help'], execOptions());
 
     expect(stdout).toContain('Quick start');
-    expect(stdout).toContain('qs-demo add');
-    expect(stdout).toContain('qs-demo list-comments');
+    expect(stdout).toContain('qs-demo add --a value --b value');
+    expect(stdout).toContain('qs-demo list-comments --issue-id value');
     expect(stdout).not.toContain('<tool> key=value');
   }, 30_000);
 

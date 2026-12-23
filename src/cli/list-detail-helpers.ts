@@ -3,7 +3,6 @@ import { buildDocComment } from './list-doc-comments.js';
 import type { FlagUsageExtra } from './list-signature.js';
 import {
   formatCallExpressionExample,
-  formatExampleBlock,
   formatFlagLabel,
   formatFlagUsage,
   formatFunctionSignature,
@@ -28,7 +27,6 @@ export interface ToolDocInput {
   flagExtras?: FlagUsageExtra[];
   defaultReturnType?: string;
   callSelector?: string;
-  wrapExampleExpression?: boolean;
 }
 
 export interface ToolDocModel {
@@ -102,16 +100,15 @@ export function buildToolDoc(input: ToolDocInput): ToolDocModel {
   }));
   const callExample = formatCallExpressionExample(serverName, toolName, displayOptions, {
     callSelector: input.callSelector,
-    wrapExpression: input.wrapExampleExpression,
+    maxLength: exampleMaxLength ?? 80,
   });
-  const examples = formatExampleBlock([callExample], { maxLength: exampleMaxLength });
   return {
     docLines,
     signature,
     tsSignature,
     flagUsage,
     optionalSummary,
-    examples,
+    examples: [callExample],
     displayOptions,
     hiddenOptions,
     optionDocs,

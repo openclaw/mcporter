@@ -51,6 +51,7 @@ Key details:
 - **Literals supported**: strings, numbers, booleans, `null`, arrays, and nested objects. For strings containing spaces or commas, wrap the entire call in single quotes to keep the shell happy.
 - **Error feedback**: invalid keys, unsupported expressions, or parser failures bubble up with actionable messages (`Unsupported argument expression: Identifier`, `Unable to parse call expression: …`).
 - **Server selection**: You can embed the server in the expression (`linear.create_comment(...)`) or pass it separately (`--server linear create_comment(...)`).
+- `list` and generated help quote each call expression for POSIX shells. A trailing `...` marks omitted arguments. Fill them in before running the example.
 
 ## HTTP Selectors & Ad-hoc URLs
 

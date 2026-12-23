@@ -73,7 +73,6 @@ export function printToolDetail(
   metadata: ToolMetadata,
   { brief, schema, requiredOnly }: { brief: boolean; schema: boolean; requiredOnly: boolean }
 ) {
-  const exampleOptions = brief ? undefined : buildExampleOptions(definition);
   const doc = buildToolDoc({
     serverName: definition.name,
     toolName: metadata.tool.name,
@@ -82,8 +81,7 @@ export function printToolDetail(
     options: metadata.options,
     requiredOnly,
     colorize: true,
-    callSelector: exampleOptions?.selector,
-    wrapExampleExpression: exampleOptions?.wrapExpression,
+    callSelector: exampleSelector(definition),
   });
   if (!brief && doc.docLines) {
     for (const line of doc.docLines) {
@@ -104,15 +102,12 @@ export function printToolDetail(
   };
 }
 
-function buildExampleOptions(
-  definition: ServerDefinition
-): { selector?: string; wrapExpression?: boolean } | undefined {
+function exampleSelector(definition: ServerDefinition): string | undefined {
   if (definition.source?.kind !== 'local' || definition.source.path !== '<adhoc>') {
     return undefined;
   }
   if (definition.command.kind === 'http') {
-    const url = definition.command.url instanceof URL ? definition.command.url.href : String(definition.command.url);
-    return { selector: url, wrapExpression: true };
+    return String(definition.command.url);
   }
   return undefined;
 }

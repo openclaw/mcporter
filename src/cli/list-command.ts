@@ -7,7 +7,6 @@ import { renderAdhocServerHelpLines } from './adhoc-help.js';
 import { persistPreparedEphemeralServer, prepareEphemeralServerTarget } from './ephemeral-target.js';
 import { splitHttpToolSelector } from './http-utils.js';
 import { chooseClosestIdentifier, renderIdentifierResolutionMessages } from './identifier-helpers.js';
-import { formatExampleBlock } from './list-signature.js';
 import type { ListSummaryResult, StatusCategory } from './list-format.js';
 import { classifyListError, formatSourceSuffix, renderServerListRow } from './list-format.js';
 import { CliUsageError } from './errors.js';
@@ -193,19 +192,16 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
         console.log('');
         return;
       }
-      const examples: string[] = [];
+      let example: string | undefined;
       let optionalOmitted = false;
       for (const entry of metadataEntries) {
         const detail = printToolDetail(definition, entry, flags);
-        examples.push(...detail.examples);
+        example ??= detail.examples[0];
         optionalOmitted ||= detail.optionalOmitted;
       }
-      const uniqueExamples = formatExampleBlock(examples);
-      if (uniqueExamples.length > 0) {
+      if (example) {
         console.log(`  ${dimText('Examples:')}`);
-        for (const example of uniqueExamples) {
-          console.log(`    ${example}`);
-        }
+        console.log(`    ${example}`);
         console.log('');
       }
       if (flags.requiredOnly && optionalOmitted) {

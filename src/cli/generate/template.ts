@@ -6,6 +6,7 @@ import type { ServerDefinition } from '../../config.js';
 import { MCPORTER_VERSION } from '../../version.js';
 import { buildToolDoc, type ToolOptionDoc } from '../list-detail-helpers.js';
 import { markExecutable } from './fs-helpers.js';
+import { shellQuote } from './template-data.js';
 import { renderEmbeddedHelpSource } from './template-help.js';
 import type { GeneratedOption, ToolMetadata } from './tools.js';
 import { buildEmbeddedSchemaMap, toCliOptionKey } from './tools.js';
@@ -69,6 +70,13 @@ export function renderTemplate({
   assertUniqueGeneratedCommandNames(renderedTools);
   const toolHelp = renderedTools.map((entry) => ({
     name: entry.commandName,
+    example: [
+      shellQuote(serverName),
+      shellQuote(entry.commandName),
+      ...entry.doc.displayOptions.flatMap((option) =>
+        option.required ? [shellQuote(`--${option.cliName}`), 'value'] : []
+      ),
+    ].join(' '),
     description: entry.tool.tool.description ?? '',
     usage: entry.doc.flagUsage ? `${entry.commandName} ${entry.doc.flagUsage}` : undefined,
     flags: entry.doc.flagUsage ?? '',
@@ -142,7 +150,7 @@ const tint = {
 	},
 };
 
-${renderEmbeddedHelpSource()}
+${renderEmbeddedHelpSource(shellQuote(serverName))}
 
 function printResult(result: unknown, format: string) {
 \tconst wrapped = createCallResult(result);
