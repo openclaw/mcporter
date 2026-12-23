@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ensureDistBuilt } from './helpers/dist.js';
 import { budget } from './helpers/timing.js';
 
 const CLI_ENTRY = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+const runNode = promisify(execFile);
 
 describe('mcporter usage errors', () => {
   let tempDir: string;
@@ -41,15 +43,23 @@ describe('mcporter usage errors', () => {
         config,
         JSON.stringify({ imports: [], mcpServers: { fixture: { command: process.execPath, args: [fixture] } } })
       );
-      const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
+      const { stdout } = await runNode(process.execPath, [CLI_ENTRY, '--config', config, 'call', ...args], {
         cwd: tempDir,
         encoding: 'utf8',
         timeout: budget(15_000),
-        env: { HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          WINDIR: process.env.WINDIR,
+          TEMP: tempDir,
+          TMP: tempDir,
+          HOME: tempDir,
+          USERPROFILE: tempDir,
+          MCPORTER_DAEMON_DIR: tempDir,
+          MCPORTER_NO_FORCE_EXIT: '1',
+        },
       });
-      expect(result.error).toBeUndefined();
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout).received).toMatchObject({ query, limit: -33.8 });
+      expect(JSON.parse(stdout).received).toMatchObject({ query, limit: -33.8 });
     },
     budget(20_000)
   );
