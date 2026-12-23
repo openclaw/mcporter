@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildToolMetadata } from '../src/cli/generate/tools.js';
-import type { ListSummaryResult } from '../src/cli/list-format.js';
+import { classifyListError, type ListSummaryResult } from '../src/cli/list-format.js';
 import {
   buildAuthCommandHint,
   buildJsonListEntry,
@@ -13,6 +13,14 @@ import type { ServerToolInfo } from '../src/runtime.js';
 
 describe('list output helpers', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('retains multiline command hints only in structured output', () => {
+    const command = "mcporter auth --stdio demo 'first\nsecond'";
+    const advice = classifyListError(new Error('HTTP error 401: auth required'), 'demo', command);
+    expect(advice.authCommand).toBe(command);
+    expect(advice.colored).toContain('auth required');
+    expect(advice.colored).not.toContain('mcporter auth');
+  });
 
   const definition: ServerDefinition = {
     name: 'demo',

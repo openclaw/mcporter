@@ -4,6 +4,47 @@ import { stripAnsi } from './fixtures/ansi.js';
 import { buildLinearDocumentsTool, cliModulePromise, linearDefinition } from './fixtures/cli-list-fixtures.js';
 
 describe('CLI list formatting', () => {
+  it('prints plain metadata and preserves original fields in JSON', async () => {
+    const { handleList } = await cliModulePromise;
+    const tool = {
+      name: 're\u0007ad',
+      description: 'Read\u0007 a page',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          'pa\u0007ge': { type: 'string', description: 'Page\u0007 number', default: 'one\u0085' },
+          label: { type: 'string', enum: ['a|b'] },
+        },
+      },
+    };
+    const runtime = {
+      getDefinition: () => ({ ...linearDefinition, description: 'Book\u0007 collection' }),
+      getInstructions: async () => 'Choose\u0007 a page',
+      listTools: async () => [tool],
+    } as unknown as Parameters<typeof handleList>[0];
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await handleList(runtime, ['linear', '--schema']);
+      const text = log.mock.calls.flat().map(stripAnsi).join('\n');
+      expect(text).toContain('Book collection');
+      expect(text).toContain('Choose a page');
+      expect(text).toContain('Read a page');
+      expect(text).toContain('function read(page?: string, label?: "a|b")');
+      expect(text).not.toContain('mcporter call');
+      expect(text).not.toContain('\u0007');
+      expect(text).not.toContain('\u0085');
+
+      log.mockClear();
+      await handleList(runtime, ['linear', '--json']);
+      const json = log.mock.calls.flat().join('');
+      expect(json).not.toContain('\u0085');
+      expect(JSON.parse(json).tools[0]).toMatchObject(tool);
+      expect(JSON.parse(json).tools[0].options[1].placeholder).toBe('<label:a|b>');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('prints detailed usage for single server listings', async () => {
     const { handleList } = await cliModulePromise;
     const listToolsSpy = vi.fn((_name: string, options?: { includeSchema?: boolean }) =>

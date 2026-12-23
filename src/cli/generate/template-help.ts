@@ -26,14 +26,17 @@ function configureToolCommandHelps(): void {
 }
 
 function renderStandaloneHelp(): string {
-\tconst colorfulTitle = tint.bold(embeddedName) + ' ' + tint.dim('— ' + embeddedDescription);
-\tconst plainTitle = embeddedName + ' — ' + embeddedDescription;
+\tconst colorfulTitle = tint.bold(program.name()) + ' ' + tint.dim('— ' + embeddedDescription);
+\tconst plainTitle = program.name() + ' — ' + embeddedDescription;
 \tconst title = supportsAnsiColor ? colorfulTitle : plainTitle;
-\tconst lines = [title, '', 'Usage: ' + embeddedName + ' <command> [options]', ''];
+\tconst lines = [title, '', 'Usage: ' + program.name() + ' <command> [options]', ''];
 \tif (generatorTools) {
 \t\tlines.push(formatEmbeddedTools());
 \t}
-\tlines.push('', formatGlobalFlags(), '', formatQuickStart());
+\tlines.push('', formatGlobalFlags());
+\tif (program.name() === embeddedName && (!generatorTools.length || generatorTools.some((entry) => entry.example))) {
+\t\tlines.push('', formatQuickStart());
+\t}
 \tif (generatorInfo) {
 \t\tlines.push('', tint.extraDim(generatorInfo));
 \t}
@@ -92,7 +95,7 @@ function quickStartExamples(): Array<[string, string]> {
   if (!generatorTools.length) {
     return [[${JSON.stringify(`${serverCommand} tool --key value`)}, 'invoke a tool with flags']];
   }
-  return generatorTools.slice(0, 3).map((entry) => [entry.example, 'invoke ' + entry.name]);
+  return generatorTools.filter((entry) => entry.example).slice(0, 3).map((entry) => [entry.example, 'invoke ' + entry.name]);
 }
 `;
 }

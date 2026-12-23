@@ -2,6 +2,7 @@
 
 ## [0.20.1] - Unreleased
 
+- Render plain tool metadata in `list` and generated help while keeping original names in JSON and tool calls.
 - Quote call examples for POSIX shells and shorten long examples between arguments.
 - Match HTTP bridge requests to the listener's host and port and check the origin when present.
 - Use `unknown` for unrecognized schema types in `emit-ts` and `list` return values.

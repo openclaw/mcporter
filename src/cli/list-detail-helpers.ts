@@ -1,4 +1,5 @@
-import type { GeneratedOption } from './generate/tools.js';
+import { plainTerminalText, terminalChoice } from '../terminal-text.js';
+import { buildPlaceholder, type GeneratedOption } from './generate/tools.js';
 import { buildDocComment } from './list-doc-comments.js';
 import type { FlagUsageExtra } from './list-signature.js';
 import {
@@ -66,6 +67,34 @@ export function selectDisplayOptions(options: GeneratedOption[], requiredOnly: b
   return { displayOptions, hiddenOptions };
 }
 
+function plainDescription(value?: string): string | undefined {
+  return value?.split(/\r?\n/).map(plainTerminalText).join('\n');
+}
+
+export function buildTerminalToolDoc(input: ToolDocInput): ToolDocModel {
+  const display = {
+    ...input,
+    serverName: plainTerminalText(input.serverName),
+    toolName: plainTerminalText(input.toolName),
+    description: plainDescription(input.description),
+    options: input.options.map((option) => ({
+      ...option,
+      property: plainTerminalText(option.property),
+      description: plainDescription(option.description),
+      placeholder: option.enumValues?.length
+        ? buildPlaceholder(option.cliName, option.type, option.enumValues.map(terminalChoice))
+        : plainTerminalText(option.placeholder),
+      formatHint: option.formatHint && plainTerminalText(option.formatHint),
+    })),
+  };
+  const doc = buildToolDoc(display);
+  const exactNames =
+    input.toolName === display.toolName &&
+    input.serverName === display.serverName &&
+    input.options.every(({ property }, i) => property === display.options[i]?.property);
+  return exactNames ? doc : { ...doc, examples: [] };
+}
+
 export function buildToolDoc(input: ToolDocInput): ToolDocModel {
   const {
     serverName,
@@ -120,23 +149,24 @@ function formatOptionDescription(option: GeneratedOption, colorize: boolean): st
   let description = option.description ? option.description : `Set ${option.property}.`;
   const detailParts: string[] = [];
   if (option.enumValues && option.enumValues.length > 0) {
-    detailParts.push(`choices: ${option.enumValues.join(', ')}`);
+    detailParts.push(`choices: ${option.enumValues.map(terminalChoice).join(', ')}`);
   }
   if (option.defaultValue !== undefined) {
     detailParts.push(`default: ${formatHelpValue(option.defaultValue)}`);
   }
   if (option.exampleValue) {
-    detailParts.push(`example: ${option.exampleValue}`);
+    detailParts.push(`example: ${terminalChoice(option.exampleValue)}`);
   }
   if (detailParts.length > 0) {
     description += ` (${detailParts.join('; ')})`;
   }
-  return tint(description);
+  return tint(plainTerminalText(description));
 }
 
 function formatHelpValue(value: unknown): string {
+  if (typeof value === 'string') return terminalChoice(value);
   if (Array.isArray(value)) {
-    return value.map((entry) => String(entry)).join(', ');
+    return value.map((entry) => terminalChoice(String(entry))).join(', ');
   }
   if (value instanceof Date) {
     return value.toISOString();

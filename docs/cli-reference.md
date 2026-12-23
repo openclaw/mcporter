@@ -19,6 +19,10 @@ Use `--` to pass literal arguments to `call`, the stdio command in `config add`,
 
 List accepts one target. Extra targets and unknown options fail with a usage error before discovery; exact configured server names beginning with hyphens remain valid.
 
+Text listings show plain server and tool metadata. If a name changes for
+display, the listing omits its call example. Use `--json` for the exact names,
+descriptions and schema fields.
+
 - Without arguments, lists every configured server (with live discovery + brief
   status).
 - With a server name, prints TypeScript-style signatures for each tool, doc

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCallArguments } from '../src/cli/call-arguments.js';
 import type { GeneratedOption } from '../src/cli/generate/tools.js';
 import { extractOptions } from '../src/cli/generate/tools.js';
-import { buildToolDoc, selectDisplayOptions } from '../src/cli/list-detail-helpers.js';
+import { buildTerminalToolDoc, buildToolDoc, selectDisplayOptions } from '../src/cli/list-detail-helpers.js';
 import { buildDocComment, wrapCommentText } from '../src/cli/list-doc-comments.js';
 import {
   formatCallExpressionExample,
@@ -250,6 +250,26 @@ describe('formatCallExpressionExample', () => {
 });
 
 describe('buildToolDoc', () => {
+  it('preserves whitespace in the value of a quoted choice', () => {
+    const value = 'first\tsecond\u0085third\u200e';
+    const doc = buildTerminalToolDoc({
+      serverName: 'docs',
+      toolName: 'search',
+      options: extractOptions({
+        name: 'search',
+        inputSchema: { type: 'object', properties: { field: { type: 'string', enum: [value, 'first second third'] } } },
+      }),
+      requiredOnly: true,
+      colorize: false,
+    });
+    const choice = String.raw`"first\tsecond\u0085third\u200e"`;
+    expect(doc.flagUsage).toContain(`${choice}|first second third`);
+    expect(doc.optionDocs[0]?.description).toContain(`choices: ${choice}, first second third`);
+    const expression = doc.examples[0]?.slice("mcporter call '".length, -1) ?? '';
+    expect(expression).not.toContain('\u0085');
+    expect(parseCallArguments([expression]).args).toEqual({ field: value });
+  });
+
   it('produces reusable doc blocks and summaries', () => {
     const options = [
       baseOption({
