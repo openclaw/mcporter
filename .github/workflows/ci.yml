@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.run_id }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -22,7 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { os: ubuntu-latest, node: '24.24.0', label: ubuntu-latest }
+          - { os: xcode-27, node: '24.24.0', label: xcode-27 }
+          # Server 2025 repeatedly failed to start test workers with STATUS_DLL_INIT_FAILED.
           - { os: windows-2022, node: '24.24.0', label: windows-2022 }
+          - { os: ubuntu-latest, node: '26.15.1', label: 'ubuntu-latest, Node 26' }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,8 +89,7 @@ jobs:
 
       # Keep WMI queries serial across files without holding nested pnpm and cmd
       # processes open for the lifetime of the Windows suite.
-      - run: ./scripts/windows-process-sample.ps1
-        shell: pwsh
+      - run: pnpm build && node scripts/test-runner.js --maxWorkers=1
         if: runner.os == 'Windows'
         env:
           MCPORTER_TEST_REPORTER: quiet
