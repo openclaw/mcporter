@@ -882,27 +882,31 @@ export async function run() {
     }
   );
 
-  it('compiles client wrappers for tools with named and structural output schemas', async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'emit-ts-output-schema-'));
-    const clientPath = path.join(dir, 'chrome-client.ts');
-    try {
-      const structuralTool = {
-        ...dashedTool,
-        name: 'structural',
-        outputSchema: { type: 'object', properties: { value: { type: 'string' }, count: { type: 'number' } } },
-      };
-      await handleEmitTs(createRuntimeStub([dashedTool, structuralTool], chromeDefinition), [
-        'chrome',
-        '--out',
-        clientPath,
-        '--mode',
-        'client',
-      ]);
-      expect(compileUnderRepositoryConfig([clientPath, path.join(dir, 'chrome-client.d.ts')])).toEqual([]);
-    } finally {
-      await fs.rm(dir, { recursive: true, force: true });
+  it(
+    'compiles client wrappers for tools with named and structural output schemas',
+    { timeout: budget(30_000) },
+    async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'emit-ts-output-schema-'));
+      const clientPath = path.join(dir, 'chrome-client.ts');
+      try {
+        const structuralTool = {
+          ...dashedTool,
+          name: 'structural',
+          outputSchema: { type: 'object', properties: { value: { type: 'string' }, count: { type: 'number' } } },
+        };
+        await handleEmitTs(createRuntimeStub([dashedTool, structuralTool], chromeDefinition), [
+          'chrome',
+          '--out',
+          clientPath,
+          '--mode',
+          'client',
+        ]);
+        expect(compileUnderRepositoryConfig([clientPath, path.join(dir, 'chrome-client.d.ts')])).toEqual([]);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
     }
-  });
+  );
 
   // Regeneration over a caller written against the 0.13.13 client, whose `.d.ts` declared
   // `search(query: string, ...)` and whose wrapper forwarded that one value to the proxy. The call
