@@ -425,4 +425,74 @@ describe('config add validation and persistence', () => {
       if (prevToken !== undefined) process.env.MCP_TOKEN_ENDPOINT_TEST = prevToken;
     }
   });
+
+  it('preserves fallbacks for env-templated URL/command overrides and defers templated auth to runtime', async () => {
+    const prevUrl = process.env.MCP_VAR_URL_TEST;
+    const prevCmd = process.env.MCP_VAR_CMD_TEST;
+    const prevAuth = process.env.MCP_VAR_AUTH_TEST;
+    process.env.MCP_VAR_URL_TEST = 'https://setup-shell.example.com/mcp';
+    delete process.env.MCP_VAR_CMD_TEST;
+    process.env.MCP_VAR_AUTH_TEST = 'refreshable_bearer';
+    try {
+      const cursorConfigPath = path.join(tempDir, '.cursor', 'mcp.json');
+      await fs.mkdir(path.dirname(cursorConfigPath), { recursive: true });
+      await fs.writeFile(
+        cursorConfigPath,
+        JSON.stringify({
+          mcpServers: {
+            local: { command: 'node', args: ['server.js'] },
+            remote: { url: 'https://old.example.com/mcp' },
+          },
+        })
+      );
+
+      const configPath = path.join(tempDir, 'config', 'mcporter.json');
+      loadOptions = { rootDir: tempDir, configPath };
+
+      await run(['url-braced', '--copy-from', 'cursor:local', '--url', '${MCP_VAR_URL_TEST}']);
+      await run(['url-direct', '--copy-from', 'cursor:local', '--url', '$env:MCP_VAR_URL_TEST']);
+      await run(['cmd-conditional', '--copy-from', 'cursor:remote', '--command', '${MCP_VAR_CMD_TEST:-}']);
+      await run(['auth-templated', '--command', 'node', '--arg', 'server.js', '--auth', '${MCP_VAR_AUTH_TEST:-}']);
+
+      const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers;
+      expect(saved['url-braced']).toEqual({
+        baseUrl: '${MCP_VAR_URL_TEST}',
+        command: 'node',
+        args: ['server.js'],
+      });
+      expect(saved['url-direct']).toEqual({
+        baseUrl: '$env:MCP_VAR_URL_TEST',
+        command: 'node',
+        args: ['server.js'],
+      });
+      expect(saved['cmd-conditional']).toEqual({
+        baseUrl: 'https://old.example.com/mcp',
+        command: '${MCP_VAR_CMD_TEST:-}',
+      });
+      expect(saved['auth-templated']).toEqual({
+        command: 'node',
+        args: ['server.js'],
+        auth: '${MCP_VAR_AUTH_TEST:-}',
+      });
+
+      process.env.MCP_VAR_URL_TEST = '';
+      delete process.env.MCP_VAR_AUTH_TEST;
+      const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+      const byName = new Map(loaded.map((def) => [def.name, def]));
+      expect(byName.get('url-braced')?.command.kind).toBe('stdio');
+      expect(byName.get('url-direct')?.command.kind).toBe('stdio');
+      expect(byName.get('cmd-conditional')?.command).toMatchObject({
+        kind: 'http',
+        url: new URL('https://old.example.com/mcp'),
+      });
+      expect(byName.get('auth-templated')?.command.kind).toBe('stdio');
+    } finally {
+      if (prevUrl !== undefined) process.env.MCP_VAR_URL_TEST = prevUrl;
+      else delete process.env.MCP_VAR_URL_TEST;
+      if (prevCmd !== undefined) process.env.MCP_VAR_CMD_TEST = prevCmd;
+      else delete process.env.MCP_VAR_CMD_TEST;
+      if (prevAuth !== undefined) process.env.MCP_VAR_AUTH_TEST = prevAuth;
+      else delete process.env.MCP_VAR_AUTH_TEST;
+    }
+  });
 });

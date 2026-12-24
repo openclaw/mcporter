@@ -222,7 +222,9 @@ function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefine
     return;
   }
   const copiedFromHttp = hasResolvedHttpUrl(entry);
-  delete entry.baseUrl;
+  if (!canResolveToEmpty(target.value)) {
+    delete entry.baseUrl;
+  }
   if (copiedFromHttp) {
     delete entry.args;
   }
@@ -300,18 +302,17 @@ function canResolveToEmpty(value: string): boolean {
   if (!value.includes('$')) {
     return false;
   }
-  if (!resolveOptionalPlaceholder(value)) {
+  if (value.startsWith('$env:')) {
     return true;
   }
-  try {
-    return !resolveEnvPlaceholders(value, {});
-  } catch {
-    return false;
-  }
+  const worstCase = value.replace(/\\?\$\{[A-Za-z_][A-Za-z0-9_]*(?::-(.*?))?\}/g, (_match, fallback?: string) =>
+    fallback ? fallback : ''
+  );
+  return worstCase.length === 0;
 }
 
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {
-  const auth = normalizeAuth(resolveOptionalPlaceholder(entry.auth));
+  const auth = normalizeAuth(entry.auth);
   if (auth !== 'refreshable_bearer') {
     return;
   }
