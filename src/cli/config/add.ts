@@ -3,7 +3,8 @@ import path from 'node:path';
 import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
-import { expandHome } from '../../env.js';
+import { normalizeAuth, normalizeRefresh } from '../../config-normalize.js';
+import { expandHome, resolveEnvPlaceholders } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -58,13 +59,8 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
     throw new CliUsageError('Server definitions require either a --url/target or a stdio command.');
   }
 
-  if (!hasHttpTarget && hasCommandTarget && entry.auth === 'refreshable_bearer') {
-    const hasAccessTokenEnv = Boolean(entry.refresh?.accessTokenEnv ?? entry.refresh?.access_token_env);
-    if (!hasAccessTokenEnv) {
-      throw new CliUsageError(
-        "Auth mode 'refreshable_bearer' for stdio servers requires refresh.accessTokenEnv. Configure refresh.accessTokenEnv on the source entry or pass --auth to override it."
-      );
-    }
+  if (!hasHttpTarget && hasCommandTarget) {
+    validateStdioRefreshableBearerAuth(entry);
   }
 
   if (flags.dryRun) {
@@ -223,7 +219,7 @@ function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefine
     entry.baseUrl = target.value;
     return;
   }
-  const copiedFromHttp = Boolean(entry.baseUrl);
+  const copiedFromHttp = hasResolvedHttpUrl(entry);
   delete entry.baseUrl;
   if (copiedFromHttp) {
     delete entry.args;
@@ -273,6 +269,46 @@ function validateTransportChoice(entry: RawEntry, transport: AddFlags['transport
   }
   if ((transport === 'http' || transport === 'sse') && !isHttp) {
     throw new CliUsageError(`Transport '${transport}' requires a URL target.`);
+  }
+}
+
+function resolveOptionalPlaceholder(value: string | undefined): string | undefined {
+  if (!value || !value.includes('$')) {
+    return value;
+  }
+  try {
+    return resolveEnvPlaceholders(value);
+  } catch {
+    return value;
+  }
+}
+
+function hasResolvedHttpUrl(entry: RawEntry): boolean {
+  const rawUrl = entry.baseUrl ?? entry.base_url ?? entry.url ?? entry.serverUrl ?? entry.server_url;
+  if (!rawUrl) {
+    return false;
+  }
+  return Boolean(resolveOptionalPlaceholder(rawUrl));
+}
+
+function validateStdioRefreshableBearerAuth(entry: RawEntry): void {
+  const auth = normalizeAuth(resolveOptionalPlaceholder(entry.auth));
+  if (auth !== 'refreshable_bearer') {
+    return;
+  }
+  const refresh = normalizeRefresh(
+    entry.refresh
+      ? {
+          ...entry.refresh,
+          tokenEndpoint: resolveOptionalPlaceholder(entry.refresh.tokenEndpoint),
+          token_endpoint: resolveOptionalPlaceholder(entry.refresh.token_endpoint),
+        }
+      : undefined
+  );
+  if (!refresh?.accessTokenEnv) {
+    throw new CliUsageError(
+      "Auth mode 'refreshable_bearer' for stdio servers requires refresh.tokenEndpoint and refresh.accessTokenEnv. Configure them on the source entry or pass --auth to override it."
+    );
   }
 }
 

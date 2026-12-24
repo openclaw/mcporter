@@ -160,7 +160,7 @@ function shouldDeferEnvResolution(pathSegments: readonly string[]): boolean {
   );
 }
 
-function normalizeAuth(auth: string | undefined): string | undefined {
+export function normalizeAuth(auth: string | undefined): string | undefined {
   if (!auth) {
     return undefined;
   }
@@ -173,7 +173,7 @@ function normalizeAuth(auth: string | undefined): string | undefined {
   return undefined;
 }
 
-function normalizeRefresh(raw: RawRefresh | undefined): RefreshableBearerOptions | undefined {
+export function normalizeRefresh(raw: RawRefresh | undefined): RefreshableBearerOptions | undefined {
   const tokenEndpoint = raw?.tokenEndpoint ?? raw?.token_endpoint;
   if (!tokenEndpoint) {
     return undefined;

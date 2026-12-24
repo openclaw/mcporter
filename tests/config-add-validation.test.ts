@@ -304,4 +304,64 @@ describe('config add validation and persistence', () => {
       auth: 'oauth',
     });
   });
+
+  it('preserves args when imported placeholder URL resolves to empty and enforces normalized bearer refresh', async () => {
+    const prevMcpUrl = process.env.MCP_EMPTY_URL_TEST;
+    delete process.env.MCP_EMPTY_URL_TEST;
+    try {
+      const cursorConfigPath = path.join(tempDir, '.cursor', 'mcp.json');
+      await fs.mkdir(path.dirname(cursorConfigPath), { recursive: true });
+      await fs.writeFile(
+        cursorConfigPath,
+        JSON.stringify({
+          mcpServers: {
+            placeholderStdio: {
+              url: '${MCP_EMPTY_URL_TEST:-}',
+              command: 'node',
+              args: ['server.js'],
+            },
+            upperBearer: {
+              url: 'https://auth.example.com/mcp',
+              auth: 'REFRESHABLE_BEARER',
+              refresh: { tokenEndpoint: 'https://auth.example.com/token' },
+            },
+            noEndpointBearer: {
+              url: 'https://auth.example.com/mcp',
+              auth: 'refreshable_bearer',
+              refresh: { accessTokenEnv: 'MCP_ACCESS_TOKEN' },
+            },
+          },
+        })
+      );
+
+      const configPath = path.join(tempDir, 'config', 'mcporter.json');
+      loadOptions = { rootDir: tempDir, configPath };
+
+      await run(['placeholder-swap', '--copy-from', 'cursor:placeholderStdio', '--command', 'bun']);
+      const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers;
+      expect(saved['placeholder-swap']).toEqual({
+        command: 'bun',
+        args: ['server.js'],
+      });
+
+      await expect(
+        run(['blocked-upper', '--copy-from', 'cursor:upperBearer', '--command', 'node', '--arg', 'server.js'])
+      ).rejects.toThrow(/refresh\.accessTokenEnv/);
+      await expect(
+        run([
+          'blocked-no-endpoint',
+          '--copy-from',
+          'cursor:noEndpointBearer',
+          '--command',
+          'node',
+          '--arg',
+          'server.js',
+        ])
+      ).rejects.toThrow(/refresh\.tokenEndpoint/);
+    } finally {
+      if (prevMcpUrl !== undefined) {
+        process.env.MCP_EMPTY_URL_TEST = prevMcpUrl;
+      }
+    }
+  });
 });
