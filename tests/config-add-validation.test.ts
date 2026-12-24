@@ -679,7 +679,7 @@ describe('config add validation and persistence', () => {
 
     const edgeLoadOptions = { configPath, rootDir: edgeDir };
 
-    await handleAddCommand({ loadOptions: edgeLoadOptions }, [
+    await handleAddCommand({ loadOptions: edgeLoadOptions, invokeAuth: vi.fn() }, [
       'blank-positional',
       ' ',
       '--copy-from',
@@ -687,14 +687,14 @@ describe('config add validation and persistence', () => {
       '--arg',
       'server.js',
     ]);
-    await handleAddCommand({ loadOptions: edgeLoadOptions }, [
+    await handleAddCommand({ loadOptions: edgeLoadOptions, invokeAuth: vi.fn() }, [
       'interpolated-http-switch',
       '--copy-from',
       'cursor:interpolatedHttp',
       '--command',
       'node server.js',
     ]);
-    await handleAddCommand({ loadOptions: edgeLoadOptions }, [
+    await handleAddCommand({ loadOptions: edgeLoadOptions, invokeAuth: vi.fn() }, [
       'http-copy-with-arg',
       '--copy-from',
       'cursor:localStdio',
