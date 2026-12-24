@@ -679,7 +679,14 @@ describe('config add validation and persistence', () => {
 
     const loadOptions = { configPath, rootDir: tempDir };
 
-    await handleAddCommand({ loadOptions }, ['blank-positional', ' ', '--copy-from', 'cursor:remote', '--arg', 'server.js']);
+    await handleAddCommand({ loadOptions }, [
+      'blank-positional',
+      ' ',
+      '--copy-from',
+      'cursor:remote',
+      '--arg',
+      'server.js',
+    ]);
     await handleAddCommand({ loadOptions }, [
       'interpolated-http-switch',
       '--copy-from',
@@ -697,7 +704,10 @@ describe('config add validation and persistence', () => {
       'server.js',
     ]);
 
-    const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers as Record<string, Record<string, unknown>>;
+    const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers as Record<
+      string,
+      Record<string, unknown>
+    >;
     expect(saved['blank-positional']).toEqual({
       baseUrl: 'https://old.example.com/mcp',
       command: ' ',
