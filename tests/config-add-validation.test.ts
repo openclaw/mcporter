@@ -758,4 +758,145 @@ describe('config add validation and persistence', () => {
       url: new URL('https://new.example.com/mcp'),
     });
   });
+
+  it('handles command arrays, whitespace URL defaults, templated command args, and multi-token overrides', async () => {
+    const configPath = path.join(tempDir, 'config', 'mcporter.json');
+    const cursorConfigDir = path.join(tempDir, '.cursor');
+    await fs.mkdir(cursorConfigDir, { recursive: true });
+    await fs.writeFile(
+      path.join(cursorConfigDir, 'mcp.json'),
+      JSON.stringify(
+        {
+          mcpServers: {
+            remote: {
+              url: 'https://old.example.com/mcp',
+            },
+            arrayFallback: {
+              url: '${MCP_URL:-}',
+              command: ['node', 'old.js'],
+              args: ['--port=3000'],
+            },
+            emptyArrayFallback: {
+              url: '${MCP_URL:-}',
+              command: [],
+              args: ['--port=3000'],
+            },
+            blankCmdFallback: {
+              url: '${MCP_URL:-}',
+              command: '   ',
+              args: ['--port=3000'],
+            },
+            whitespaceDefaultUrl: {
+              url: '${MCP_URL:- }',
+              command: 'legacy',
+              args: ['--port=3000'],
+            },
+            stringFallback: {
+              url: '${MCP_URL:-}',
+              command: 'legacy',
+              args: ['--port=3000'],
+            },
+            localStdio: {
+              command: 'node',
+              args: ['old.js'],
+            },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const testLoadOptions = { configPath, rootDir: tempDir };
+    const runCopy = (args: string[]) => handleAddCommand({ loadOptions: testLoadOptions, invokeAuth: vi.fn() }, args);
+
+    await runCopy(['array-multi', '--copy-from', 'cursor:arrayFallback', '--command', 'node server.js']);
+    await runCopy(['array-single', '--copy-from', 'cursor:arrayFallback', '--command', 'bun']);
+    await runCopy(['empty-array', '--copy-from', 'cursor:emptyArrayFallback', '--command', 'bun']);
+    await runCopy(['blank-cmd', '--copy-from', 'cursor:blankCmdFallback', '--command', 'bun']);
+    await runCopy(['ws-default-url', '--copy-from', 'cursor:whitespaceDefaultUrl', '--command', 'node server.js']);
+    await runCopy(['string-multi', '--copy-from', 'cursor:stringFallback', '--command', 'node server.js']);
+    await runCopy(['string-single', '--copy-from', 'cursor:stringFallback', '--command', 'bun']);
+    await runCopy(['fixed-exec-tpl-arg', '--copy-from', 'cursor:remote', '--command', 'node ${MCP_SCRIPT:-server.js}']);
+    await runCopy(['fixed-exec-quoted-tpl', '--copy-from', 'cursor:remote', '--command', 'node "${MCP_ARG:-a b}"']);
+    await runCopy(['tpl-exec-static-arg', '--copy-from', 'cursor:remote', '--command', '${MCP_CMD:-node} server.js']);
+    await runCopy([
+      'fixed-exec-tpl-with-explicit-arg',
+      '--copy-from',
+      'cursor:remote',
+      '--command',
+      'node ${MCP_SCRIPT:-server.js}',
+      '--arg',
+      '--port=3000',
+    ]);
+    await runCopy([
+      'http-tpl-nonempty',
+      '--copy-from',
+      'cursor:localStdio',
+      '--url',
+      'https://new.example.com/${MCP_PATH:-mcp}',
+    ]);
+
+    const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(saved['array-multi']).toEqual({ command: 'node server.js' });
+    expect(saved['array-single']).toEqual({ command: 'bun' });
+    expect(saved['empty-array']).toEqual({ command: 'bun' });
+    expect(saved['blank-cmd']).toEqual({ command: 'bun' });
+    expect(saved['ws-default-url']).toEqual({ command: 'node server.js' });
+    expect(saved['string-multi']).toEqual({ command: 'node server.js' });
+    expect(saved['string-single']).toEqual({ command: 'bun', args: ['--port=3000'] });
+    expect(saved['fixed-exec-tpl-arg']).toEqual({ command: 'node ${MCP_SCRIPT:-server.js}' });
+    expect(saved['fixed-exec-quoted-tpl']).toEqual({ command: 'node "${MCP_ARG:-a b}"' });
+    expect(saved['tpl-exec-static-arg']).toEqual({
+      baseUrl: 'https://old.example.com/mcp',
+      command: '${MCP_CMD:-node} server.js',
+    });
+    expect(saved['fixed-exec-tpl-with-explicit-arg']).toEqual({
+      baseUrl: 'https://old.example.com/mcp',
+      command: 'node ${MCP_SCRIPT:-server.js}',
+      args: ['--port=3000'],
+    });
+    expect(saved['http-tpl-nonempty']).toEqual({ baseUrl: 'https://new.example.com/${MCP_PATH:-mcp}' });
+
+    const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+    const byName = new Map(loaded.map((def) => [def.name, def]));
+    expect(byName.get('array-multi')?.command).toMatchObject({ kind: 'stdio', command: 'node', args: ['server.js'] });
+    expect(byName.get('ws-default-url')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+    });
+    expect(byName.get('string-multi')?.command).toMatchObject({ kind: 'stdio', command: 'node', args: ['server.js'] });
+    expect(byName.get('string-single')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'bun',
+      args: ['--port=3000'],
+    });
+    expect(byName.get('fixed-exec-tpl-arg')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+    });
+    expect(byName.get('fixed-exec-quoted-tpl')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'node',
+      args: ['a b'],
+    });
+    expect(byName.get('tpl-exec-static-arg')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://old.example.com/mcp'),
+    });
+    expect(byName.get('fixed-exec-tpl-with-explicit-arg')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://old.example.com/mcp'),
+    });
+    expect(byName.get('http-tpl-nonempty')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://new.example.com/mcp'),
+    });
+  });
 });

@@ -87,10 +87,7 @@ export function canResolveToEmpty(value: string): boolean {
     ENV_INTERPOLATION_PATTERN,
     (_placeholder, _envName: string, fallback?: string) => fallback ?? ''
   );
-  if (resolvedWithDefaults.trim().length > 0) {
-    return false;
-  }
-  return hasEnvPlaceholder(value) || value.trim().length === 0;
+  return resolvedWithDefaults.length === 0;
 }
 
 function rejectUnsupportedBracedEnvPlaceholder(value: string): void {

@@ -221,16 +221,14 @@ function applyTargetToEntry(
       !hasExplicitUrl &&
       flags.transport !== 'http' &&
       flags.transport !== 'sse' &&
-      !hasEnvPlaceholder(explicitCommand) &&
-      hasUsableStdioExecutable(explicitCommand, flags.args.length)
+      hasFixedStdioExecutable(explicitCommand, flags.args.length)
     ) {
-      const hasUsableStdioFallback =
-        Boolean(entry.command) && (!inheritedBaseUrl || canResolveToEmpty(inheritedBaseUrl));
+      const keepInheritedArgs = canInheritStdioArgs(entry, inheritedBaseUrl, explicitCommand, flags.args.length);
       if (inheritedBaseUrl) {
         delete entry.baseUrl;
         switchedToStdio = true;
       }
-      if (!hasUsableStdioFallback) {
+      if (!keepInheritedArgs) {
         delete entry.args;
       }
     }
@@ -308,6 +306,35 @@ function hasUsableStdioExecutable(command: string, explicitArgsCount: number): b
   }
   const [executable] = parseCommandString(command);
   return Boolean(executable);
+}
+
+function hasFixedStdioExecutable(command: string, explicitArgsCount: number): boolean {
+  if (!hasUsableStdioExecutable(command, explicitArgsCount)) {
+    return false;
+  }
+  if (explicitArgsCount > 0) {
+    return !hasEnvPlaceholder(command);
+  }
+  const [executable] = parseCommandString(command);
+  return Boolean(executable) && !hasEnvPlaceholder(executable);
+}
+
+function canInheritStdioArgs(
+  entry: RawEntry,
+  inheritedBaseUrl: string | undefined,
+  explicitCommand: string,
+  explicitArgsCount: number
+): boolean {
+  if (explicitArgsCount > 0) {
+    return false;
+  }
+  if (typeof entry.command !== 'string' || !hasUsableStdioExecutable(entry.command, 0)) {
+    return false;
+  }
+  if (inheritedBaseUrl && !canResolveToEmpty(inheritedBaseUrl)) {
+    return false;
+  }
+  return parseCommandString(explicitCommand).length === 1;
 }
 
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {
