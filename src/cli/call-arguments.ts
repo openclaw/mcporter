@@ -77,6 +77,7 @@ function scanCallTokens(args: string[], result: CallArgsParseResult) {
   const replayArgWrites: Array<() => void> = [];
   let coercionMode: CoercionMode = 'default';
   let passedLeadingPositional = false;
+  let splitAliasValuePending = false;
   const recordArgWrite = (write: () => void): void => {
     write();
     if (passedLeadingPositional) {
@@ -135,8 +136,14 @@ function scanCallTokens(args: string[], result: CallArgsParseResult) {
           );
           index += width - 1;
         } else {
-          if (!passedLeadingPositional && !/^(server|tool)[:=]/.test(token)) {
-            passedLeadingPositional = true;
+          if (!passedLeadingPositional) {
+            if (splitAliasValuePending) {
+              splitAliasValuePending = false;
+            } else if (!/^(server|tool)[:=]/.test(token)) {
+              passedLeadingPositional = true;
+            } else if (/^(server|tool):$/.test(token)) {
+              splitAliasValuePending = true;
+            }
           }
           positional.push(token);
         }
