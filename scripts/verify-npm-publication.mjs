@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 const execFile = promisify(execFileCallback);
-const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_INITIAL_DELAY_MS = 5 * 1000;
 const DEFAULT_MAX_DELAY_MS = 30 * 1000;
 
@@ -34,6 +34,8 @@ function parseViewValue(stdout, spec, field) {
   } catch {
     parsed = value;
   }
+  // npm 12 wraps a single field in an array, even for an exact version.
+  if (Array.isArray(parsed) && parsed.length === 1) parsed = parsed[0];
   if (typeof parsed !== 'string') {
     throw new Error(`npm view ${spec} ${field} returned unexpected metadata: ${value}`);
   }

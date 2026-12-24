@@ -51,6 +51,24 @@ describe('verifyNpmPublication', () => {
     expect(sleep.mock.calls.map(([delayMs]) => delayMs)).toEqual([1_000, 2_000]);
   });
 
+  it('waits for npm to finish processing a publish that takes over 16 minutes', async () => {
+    let clock = 0;
+    const published = successfulView();
+    await expect(
+      verifyNpmPublication({
+        packageName,
+        version,
+        expectedIntegrity: integrity,
+        view: (spec, field) => (clock < 17 * 60_000 ? Promise.resolve(null) : published(spec, field)),
+        sleep: async (delayMs) => {
+          clock += delayMs;
+        },
+        now: () => clock,
+        log: vi.fn(),
+      })
+    ).resolves.toEqual({ version, integrity, latest: version });
+  });
+
   it('fails immediately when the expected integrity is mutated', async () => {
     const sleep = vi.fn();
 
