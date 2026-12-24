@@ -4,7 +4,7 @@ import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
 import { normalizeAuth, normalizeRefresh, parseCommandString } from '../../config-normalize.js';
-import { expandHome, hasEnvPlaceholder } from '../../env.js';
+import { canResolveToEmpty, expandHome, hasEnvPlaceholder } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -205,7 +205,7 @@ function applyTargetToEntry(
       : (flags.stdio ?? flags.command);
 
   if (flags.url) {
-    if (isCopied && flags.transport !== 'stdio' && !hasEnvPlaceholder(flags.url)) {
+    if (isCopied && flags.args.length === 0 && flags.transport !== 'stdio' && !canResolveToEmpty(flags.url)) {
       delete entry.command;
       delete entry.args;
     }
@@ -224,12 +224,12 @@ function applyTargetToEntry(
       !hasEnvPlaceholder(explicitCommand) &&
       hasUsableStdioExecutable(explicitCommand, flags.args.length)
     ) {
-      const copiedFromStaticHttp = Boolean(inheritedBaseUrl && !hasEnvPlaceholder(inheritedBaseUrl));
+      const copiedFromAlwaysHttp = Boolean(inheritedBaseUrl && !canResolveToEmpty(inheritedBaseUrl));
       if (inheritedBaseUrl) {
         delete entry.baseUrl;
         switchedToStdio = true;
       }
-      if (copiedFromStaticHttp) {
+      if (copiedFromAlwaysHttp) {
         delete entry.args;
       }
     }
@@ -240,8 +240,9 @@ function applyTargetToEntry(
     if (
       isCopied &&
       explicitCommand === undefined &&
+      flags.args.length === 0 &&
       flags.transport !== 'stdio' &&
-      !hasEnvPlaceholder(positionalTarget)
+      !canResolveToEmpty(positionalTarget)
     ) {
       delete entry.command;
       delete entry.args;
@@ -298,7 +299,7 @@ function validateTransportChoice(entry: RawEntry, transport: AddFlags['transport
 }
 
 function hasUsableStdioExecutable(command: string, explicitArgsCount: number): boolean {
-  if (command.length === 0) {
+  if (command.trim().length === 0) {
     return false;
   }
   if (explicitArgsCount > 0) {

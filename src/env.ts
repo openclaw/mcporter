@@ -79,6 +79,17 @@ export function hasEnvPlaceholder(value: string): boolean {
   return matched;
 }
 
+export function canResolveToEmpty(value: string): boolean {
+  if (value.startsWith(ENV_DIRECT_PREFIX) || UNSUPPORTED_BRACED_ENV_PATTERN.test(value)) {
+    return true;
+  }
+  const stripped = value.replace(ENV_INTERPOLATION_PATTERN, '');
+  if (stripped.trim().length > 0) {
+    return false;
+  }
+  return hasEnvPlaceholder(value) || value.trim().length === 0;
+}
+
 function rejectUnsupportedBracedEnvPlaceholder(value: string): void {
   const unsupported = UNSUPPORTED_BRACED_ENV_PATTERN.exec(value)?.[0];
   if (!unsupported) {

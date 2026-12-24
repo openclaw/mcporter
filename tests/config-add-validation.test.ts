@@ -646,4 +646,86 @@ describe('config add validation and persistence', () => {
       args: ['local.js'],
     });
   });
+
+  it('handles blank positional commands, fixed-host interpolated URLs, and HTTP copies with explicit args', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-copy-edge-'));
+    const configPath = path.join(tempDir, 'config', 'mcporter.json');
+    const cursorConfigDir = path.join(tempDir, '.cursor');
+    await fs.mkdir(cursorConfigDir, { recursive: true });
+    await fs.writeFile(
+      path.join(cursorConfigDir, 'mcp.json'),
+      JSON.stringify(
+        {
+          mcpServers: {
+            remote: {
+              url: 'https://old.example.com/mcp',
+            },
+            interpolatedHttp: {
+              url: 'https://old.example.com/${MCP_PATH:-mcp}',
+              command: 'legacy',
+              args: ['--port=3000'],
+            },
+            localStdio: {
+              command: 'node',
+              args: ['old.js'],
+            },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const loadOptions = { configPath, rootDir: tempDir };
+
+    await handleAddCommand({ loadOptions }, ['blank-positional', ' ', '--copy-from', 'cursor:remote', '--arg', 'server.js']);
+    await handleAddCommand({ loadOptions }, [
+      'interpolated-http-switch',
+      '--copy-from',
+      'cursor:interpolatedHttp',
+      '--command',
+      'node server.js',
+    ]);
+    await handleAddCommand({ loadOptions }, [
+      'http-copy-with-arg',
+      '--copy-from',
+      'cursor:localStdio',
+      '--url',
+      'https://new.example.com/mcp',
+      '--arg',
+      'server.js',
+    ]);
+
+    const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers as Record<string, Record<string, unknown>>;
+    expect(saved['blank-positional']).toEqual({
+      baseUrl: 'https://old.example.com/mcp',
+      command: ' ',
+      args: ['server.js'],
+    });
+    expect(saved['interpolated-http-switch']).toEqual({
+      command: 'node server.js',
+    });
+    expect(saved['http-copy-with-arg']).toEqual({
+      baseUrl: 'https://new.example.com/mcp',
+      command: 'node',
+      args: ['server.js'],
+    });
+
+    const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+    const byName = new Map(loaded.map((def) => [def.name, def]));
+    expect(byName.get('blank-positional')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://old.example.com/mcp'),
+    });
+    expect(byName.get('interpolated-http-switch')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+    });
+    expect(byName.get('http-copy-with-arg')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://new.example.com/mcp'),
+    });
+  });
 });
