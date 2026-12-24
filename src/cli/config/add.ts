@@ -224,7 +224,7 @@ function applyTargetToEntry(
       !hasEnvPlaceholder(explicitCommand) &&
       hasUsableStdioExecutable(explicitCommand, flags.args.length)
     ) {
-      const copiedFromStaticHttp = Boolean(inheritedBaseUrl) && !hasEnvPlaceholder(inheritedBaseUrl);
+      const copiedFromStaticHttp = Boolean(inheritedBaseUrl && !hasEnvPlaceholder(inheritedBaseUrl));
       if (inheritedBaseUrl) {
         delete entry.baseUrl;
         switchedToStdio = true;
