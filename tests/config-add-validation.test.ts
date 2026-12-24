@@ -647,10 +647,9 @@ describe('config add validation and persistence', () => {
     });
   });
 
-  it('handles blank positional commands, fixed-host interpolated URLs, and HTTP copies with explicit args', async () => {
-    const edgeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-copy-edge-'));
-    const configPath = path.join(edgeDir, 'config', 'mcporter.json');
-    const cursorConfigDir = path.join(edgeDir, '.cursor');
+  it('handles blank positional commands, interpolated URL defaults, commandless args, and HTTP copies with explicit args', async () => {
+    const configPath = path.join(tempDir, 'config', 'mcporter.json');
+    const cursorConfigDir = path.join(tempDir, '.cursor');
     await fs.mkdir(cursorConfigDir, { recursive: true });
     await fs.writeFile(
       path.join(cursorConfigDir, 'mcp.json'),
@@ -665,6 +664,15 @@ describe('config add validation and persistence', () => {
               command: 'legacy',
               args: ['--port=3000'],
             },
+            defaultedHttp: {
+              url: '${MCP_URL:-https://old.example.com/mcp}',
+              command: 'legacy',
+              args: ['--port=3000'],
+            },
+            commandlessConditional: {
+              url: '${MCP_URL:-}',
+              args: ['--port=3000'],
+            },
             localStdio: {
               command: 'node',
               args: ['old.js'],
@@ -677,24 +685,26 @@ describe('config add validation and persistence', () => {
       'utf8'
     );
 
-    const edgeLoadOptions = { configPath, rootDir: edgeDir };
+    const testLoadOptions = { configPath, rootDir: tempDir };
+    const runCopy = (args: string[]) => handleAddCommand({ loadOptions: testLoadOptions, invokeAuth: vi.fn() }, args);
 
-    await handleAddCommand({ loadOptions: edgeLoadOptions, invokeAuth: vi.fn() }, [
-      'blank-positional',
-      ' ',
-      '--copy-from',
-      'cursor:remote',
-      '--arg',
-      'server.js',
-    ]);
-    await handleAddCommand({ loadOptions: edgeLoadOptions, invokeAuth: vi.fn() }, [
+    await runCopy(['blank-positional', ' ', '--copy-from', 'cursor:remote', '--arg', 'server.js']);
+    await runCopy([
       'interpolated-http-switch',
       '--copy-from',
       'cursor:interpolatedHttp',
       '--command',
       'node server.js',
     ]);
-    await handleAddCommand({ loadOptions: edgeLoadOptions, invokeAuth: vi.fn() }, [
+    await runCopy(['defaulted-http-switch', '--copy-from', 'cursor:defaultedHttp', '--command', 'node server.js']);
+    await runCopy([
+      'commandless-conditional-switch',
+      '--copy-from',
+      'cursor:commandlessConditional',
+      '--command',
+      'node server.js',
+    ]);
+    await runCopy([
       'http-copy-with-arg',
       '--copy-from',
       'cursor:localStdio',
@@ -713,22 +723,32 @@ describe('config add validation and persistence', () => {
       command: ' ',
       args: ['server.js'],
     });
-    expect(saved['interpolated-http-switch']).toEqual({
-      command: 'node server.js',
-    });
+    expect(saved['interpolated-http-switch']).toEqual({ command: 'node server.js' });
+    expect(saved['defaulted-http-switch']).toEqual({ command: 'node server.js' });
+    expect(saved['commandless-conditional-switch']).toEqual({ command: 'node server.js' });
     expect(saved['http-copy-with-arg']).toEqual({
       baseUrl: 'https://new.example.com/mcp',
       command: 'node',
       args: ['server.js'],
     });
 
-    const loaded = await loadServerDefinitions({ rootDir: edgeDir, configPath });
+    const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
     const byName = new Map(loaded.map((def) => [def.name, def]));
     expect(byName.get('blank-positional')?.command).toMatchObject({
       kind: 'http',
       url: new URL('https://old.example.com/mcp'),
     });
     expect(byName.get('interpolated-http-switch')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+    });
+    expect(byName.get('defaulted-http-switch')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+    });
+    expect(byName.get('commandless-conditional-switch')?.command).toMatchObject({
       kind: 'stdio',
       command: 'node',
       args: ['server.js'],

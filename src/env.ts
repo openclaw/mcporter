@@ -83,8 +83,11 @@ export function canResolveToEmpty(value: string): boolean {
   if (value.startsWith(ENV_DIRECT_PREFIX) || UNSUPPORTED_BRACED_ENV_PATTERN.test(value)) {
     return true;
   }
-  const stripped = value.replace(ENV_INTERPOLATION_PATTERN, '');
-  if (stripped.trim().length > 0) {
+  const resolvedWithDefaults = value.replace(
+    ENV_INTERPOLATION_PATTERN,
+    (_placeholder, _envName: string, fallback?: string) => fallback ?? ''
+  );
+  if (resolvedWithDefaults.trim().length > 0) {
     return false;
   }
   return hasEnvPlaceholder(value) || value.trim().length === 0;

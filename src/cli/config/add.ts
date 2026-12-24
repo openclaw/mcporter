@@ -224,12 +224,13 @@ function applyTargetToEntry(
       !hasEnvPlaceholder(explicitCommand) &&
       hasUsableStdioExecutable(explicitCommand, flags.args.length)
     ) {
-      const copiedFromAlwaysHttp = Boolean(inheritedBaseUrl && !canResolveToEmpty(inheritedBaseUrl));
+      const hasUsableStdioFallback =
+        Boolean(entry.command) && (!inheritedBaseUrl || canResolveToEmpty(inheritedBaseUrl));
       if (inheritedBaseUrl) {
         delete entry.baseUrl;
         switchedToStdio = true;
       }
-      if (copiedFromAlwaysHttp) {
+      if (!hasUsableStdioFallback) {
         delete entry.args;
       }
     }
