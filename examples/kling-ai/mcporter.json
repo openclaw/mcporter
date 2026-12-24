@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "kling-ai": {
+      "description": "Kling AI official hosted MCP server for Global (kling.ai) accounts.",
+      "baseUrl": "https://kling.ai/mcp/plugin",
+      "auth": "oauth"
+    },
+    "kling-ai-cn": {
+      "description": "Kling AI official hosted MCP server for China Mainland (klingai.com) accounts.",
+      "baseUrl": "https://klingai.com/mcp/plugin",
+      "auth": "oauth"
+    }
+  },
+  "imports": []
+}
