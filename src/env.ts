@@ -69,6 +69,16 @@ export function resolveEnvPlaceholders(value: string, env: NodeJS.ProcessEnv = p
   return replaced;
 }
 
+export function hasEnvPlaceholder(value: string): boolean {
+  if (value.startsWith(ENV_DIRECT_PREFIX) || UNSUPPORTED_BRACED_ENV_PATTERN.test(value)) {
+    return true;
+  }
+  ENV_INTERPOLATION_PATTERN.lastIndex = 0;
+  const matched = ENV_INTERPOLATION_PATTERN.test(value);
+  ENV_INTERPOLATION_PATTERN.lastIndex = 0;
+  return matched;
+}
+
 function rejectUnsupportedBracedEnvPlaceholder(value: string): void {
   const unsupported = UNSUPPORTED_BRACED_ENV_PATTERN.exec(value)?.[0];
   if (!unsupported) {

@@ -3,8 +3,8 @@ import path from 'node:path';
 import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
-import { normalizeAuth, normalizeRefresh } from '../../config-normalize.js';
-import { expandHome } from '../../env.js';
+import { normalizeAuth, normalizeRefresh, parseCommandString } from '../../config-normalize.js';
+import { expandHome, hasEnvPlaceholder } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -38,7 +38,7 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
   const isCopied = baseEntry !== null;
   const entry: RawEntry = { ...baseEntry };
 
-  applyTargetToEntry(entry, positionalTarget, flags, isCopied);
+  const switchedToStdio = applyTargetToEntry(entry, positionalTarget, flags, isCopied);
   applyFlagsToEntry(entry, flags);
   validateTransportChoice(entry, flags.transport);
 
@@ -60,7 +60,7 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
     throw new CliUsageError('Server definitions require either a --url/target or a stdio command.');
   }
 
-  if (isCopied && !hasHttpTarget && hasCommandTarget) {
+  if (switchedToStdio && !hasHttpTarget && hasCommandTarget) {
     validateStdioRefreshableBearerAuth(entry);
   }
 
@@ -190,71 +190,66 @@ async function resolveBaseEntry(copyFrom: string | undefined, options: LoadConfi
   throw new CliUsageError(`Unable to find '${name}' in import '${kind}'.`);
 }
 
-function resolveOverrideTarget(
-  positionalTarget: string | undefined,
-  flags: AddFlags
-): { kind: 'http'; value: string } | { kind: 'stdio'; value: string } | null {
-  if (flags.url) {
-    return { kind: 'http', value: flags.url };
-  }
-  if (positionalTarget) {
-    return looksLikeHttp(positionalTarget)
-      ? { kind: 'http', value: positionalTarget }
-      : { kind: 'stdio', value: positionalTarget };
-  }
-  const stdioCommand = flags.stdio ?? flags.command;
-  if (stdioCommand) {
-    return { kind: 'stdio', value: stdioCommand };
-  }
-  return null;
-}
-
 function applyTargetToEntry(
   entry: RawEntry,
   positionalTarget: string | undefined,
   flags: AddFlags,
   isCopied: boolean
-): void {
-  if (!isCopied) {
-    if (flags.url) {
-      entry.baseUrl = flags.url;
-      return;
-    }
-    if (flags.command) {
-      entry.command = flags.command;
-    }
-    if (flags.stdio) {
-      entry.command = flags.stdio;
-    }
-    if (positionalTarget) {
-      if (looksLikeHttp(positionalTarget)) {
-        entry.baseUrl = positionalTarget;
-      } else {
-        entry.command = positionalTarget;
-      }
-    }
-    return;
-  }
-  const target = resolveOverrideTarget(positionalTarget, flags);
-  if (!target) {
-    return;
-  }
-  if (target.kind === 'http') {
-    if (!hasEnvPlaceholder(target.value)) {
+): boolean {
+  const inheritedBaseUrl = entry.baseUrl;
+  const hasExplicitUrl = Boolean(flags.url || (positionalTarget && looksLikeHttp(positionalTarget)));
+  const explicitCommand = flags.url
+    ? undefined
+    : positionalTarget && !looksLikeHttp(positionalTarget)
+      ? positionalTarget
+      : (flags.stdio ?? flags.command);
+
+  if (flags.url) {
+    if (isCopied && flags.transport !== 'stdio' && !hasEnvPlaceholder(flags.url)) {
       delete entry.command;
       delete entry.args;
     }
-    entry.baseUrl = target.value;
-    return;
+    entry.baseUrl = flags.url;
+    return false;
   }
-  const copiedFromStaticHttp = Boolean(entry.baseUrl) && !hasEnvPlaceholder(entry.baseUrl);
-  if (!hasEnvPlaceholder(target.value) && target.value.trim().length > 0) {
-    delete entry.baseUrl;
+
+  let switchedToStdio = false;
+
+  if (explicitCommand !== undefined) {
+    if (
+      isCopied &&
+      !hasExplicitUrl &&
+      flags.transport !== 'http' &&
+      flags.transport !== 'sse' &&
+      !hasEnvPlaceholder(explicitCommand) &&
+      hasUsableStdioExecutable(explicitCommand, flags.args.length)
+    ) {
+      const copiedFromStaticHttp = Boolean(inheritedBaseUrl) && !hasEnvPlaceholder(inheritedBaseUrl);
+      if (inheritedBaseUrl) {
+        delete entry.baseUrl;
+        switchedToStdio = true;
+      }
+      if (copiedFromStaticHttp) {
+        delete entry.args;
+      }
+    }
+    entry.command = explicitCommand;
   }
-  if (copiedFromStaticHttp) {
-    delete entry.args;
+
+  if (positionalTarget && looksLikeHttp(positionalTarget)) {
+    if (
+      isCopied &&
+      explicitCommand === undefined &&
+      flags.transport !== 'stdio' &&
+      !hasEnvPlaceholder(positionalTarget)
+    ) {
+      delete entry.command;
+      delete entry.args;
+    }
+    entry.baseUrl = positionalTarget;
   }
-  entry.command = target.value;
+
+  return switchedToStdio;
 }
 
 function applyFlagsToEntry(entry: RawEntry, flags: AddFlags): void {
@@ -302,8 +297,15 @@ function validateTransportChoice(entry: RawEntry, transport: AddFlags['transport
   }
 }
 
-function hasEnvPlaceholder(value: string | undefined): boolean {
-  return Boolean(value?.includes('$'));
+function hasUsableStdioExecutable(command: string, explicitArgsCount: number): boolean {
+  if (command.length === 0) {
+    return false;
+  }
+  if (explicitArgsCount > 0) {
+    return true;
+  }
+  const [executable] = parseCommandString(command);
+  return Boolean(executable);
 }
 
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {

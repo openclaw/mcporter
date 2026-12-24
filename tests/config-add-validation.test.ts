@@ -559,4 +559,91 @@ describe('config add validation and persistence', () => {
       else delete process.env.MCP_CMD_WS_TEST;
     }
   });
+
+  it('preserves explicit targets, quoted empty commands, literal dollar URLs, explicit http transport, and plain stdio copies', async () => {
+    const cursorConfigPath = path.join(tempDir, '.cursor', 'mcp.json');
+    await fs.mkdir(path.dirname(cursorConfigPath), { recursive: true });
+    await fs.writeFile(
+      cursorConfigPath,
+      JSON.stringify({
+        mcpServers: {
+          remote: { url: 'https://old.example.com/mcp' },
+          literalDollar: { url: 'https://example.com/$mcp', args: ['--port=3000'] },
+          stdioBearer: {
+            command: 'node',
+            args: ['local.js'],
+            auth: 'refreshable_bearer',
+            refresh: { tokenEndpoint: 'https://auth.example.com/token' },
+          },
+        },
+      })
+    );
+
+    const configPath = path.join(tempDir, 'config', 'mcporter.json');
+    loadOptions = { rootDir: tempDir, configPath };
+
+    await run(['quoted-empty-cmd', '--copy-from', 'cursor:remote', '--command', '""']);
+    await run([
+      'copied-mixed',
+      'https://new.example.com/mcp',
+      '--copy-from',
+      'cursor:remote',
+      '--command',
+      'node',
+      '--arg',
+      'server.js',
+    ]);
+    await run(['explicit-http-transport', '--copy-from', 'cursor:remote', '--transport', 'http', '--command', 'node']);
+    await run(['literal-dollar-switch', '--copy-from', 'cursor:literalDollar', '--command', 'node server.js']);
+    await run(['plain-stdio-copy', '--copy-from', 'cursor:stdioBearer']);
+
+    const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers;
+    expect(saved['quoted-empty-cmd']).toEqual({
+      baseUrl: 'https://old.example.com/mcp',
+      command: '""',
+    });
+    expect(saved['copied-mixed']).toEqual({
+      baseUrl: 'https://new.example.com/mcp',
+      command: 'node',
+      args: ['server.js'],
+    });
+    expect(saved['explicit-http-transport']).toEqual({
+      baseUrl: 'https://old.example.com/mcp',
+      command: 'node',
+    });
+    expect(saved['literal-dollar-switch']).toEqual({
+      command: 'node server.js',
+    });
+    expect(saved['plain-stdio-copy']).toEqual({
+      command: 'node',
+      args: ['local.js'],
+      auth: 'refreshable_bearer',
+      refresh: { tokenEndpoint: 'https://auth.example.com/token' },
+    });
+
+    const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+    const byName = new Map(loaded.map((def) => [def.name, def]));
+    expect(byName.get('quoted-empty-cmd')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://old.example.com/mcp'),
+    });
+    expect(byName.get('copied-mixed')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://new.example.com/mcp'),
+    });
+    expect(byName.get('explicit-http-transport')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://old.example.com/mcp'),
+    });
+    expect(byName.get('literal-dollar-switch')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+    });
+    expect(byName.get('plain-stdio-copy')?.command).toMatchObject({
+      kind: 'stdio',
+      command: 'node',
+      args: ['local.js'],
+    });
+  });
 });
