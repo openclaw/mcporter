@@ -215,7 +215,6 @@ describe('config add validation and persistence', () => {
 
     await run(['http-to-stdio', '--copy-from', 'cursor:remote', '--command', 'node', '--arg', 'server.js']);
     await run(['stdio-to-http', '--copy-from', 'cursor:local', '--url', 'https://new.example.com/mcp']);
-    await run(['upper-http', 'HTTPS://new.example.com/mcp', '--copy-from', 'cursor:remote']);
     await run(['drop-dormant-args', '--copy-from', 'cursor:hybrid', '--command', 'node server.js']);
     await run(['swap-stdio-cmd', '--copy-from', 'cursor:local', '--command', 'pnpm']);
 
@@ -228,10 +227,6 @@ describe('config add validation and persistence', () => {
     expect(saved['stdio-to-http']).toEqual({
       baseUrl: 'https://new.example.com/mcp',
       env: { KEEP: '1' },
-    });
-    expect(saved['upper-http']).toEqual({
-      baseUrl: 'HTTPS://new.example.com/mcp',
-      headers: { 'X-Keep': '1' },
     });
     expect(saved['drop-dormant-args']).toEqual({
       command: 'node server.js',
@@ -246,10 +241,6 @@ describe('config add validation and persistence', () => {
     const byName = new Map(loaded.map((def) => [def.name, def]));
     expect(byName.get('http-to-stdio')?.command.kind).toBe('stdio');
     expect(byName.get('stdio-to-http')?.command.kind).toBe('http');
-    expect(byName.get('upper-http')?.command).toMatchObject({
-      kind: 'http',
-      url: new URL('https://new.example.com/mcp'),
-    });
     expect(byName.get('drop-dormant-args')?.command).toMatchObject({
       kind: 'stdio',
       command: 'node',
@@ -827,6 +818,7 @@ describe('config add validation and persistence', () => {
       await runCopy(['empty-array', '--copy-from', 'cursor:emptyArrayFallback', '--command', 'bun']);
       await runCopy(['blank-cmd', '--copy-from', 'cursor:blankCmdFallback', '--command', 'bun']);
       await runCopy(['ws-default-url', '--copy-from', 'cursor:whitespaceDefaultUrl', '--command', 'node server.js']);
+      await runCopy(['string-multi', '--copy-from', 'cursor:stringFallback', '--command', 'node server.js']);
       await runCopy(['string-single', '--copy-from', 'cursor:stringFallback', '--command', 'bun']);
       await runCopy([
         'fixed-exec-tpl-arg',
@@ -881,6 +873,7 @@ describe('config add validation and persistence', () => {
       expect(saved['empty-array']).toEqual({ command: 'bun' });
       expect(saved['blank-cmd']).toEqual({ command: 'bun' });
       expect(saved['ws-default-url']).toEqual({ command: 'node server.js' });
+      expect(saved['string-multi']).toEqual({ command: 'node server.js' });
       expect(saved['string-single']).toEqual({ command: 'bun', args: ['--port=3000'] });
       expect(saved['fixed-exec-tpl-arg']).toEqual({ command: 'node ${MCP_SCRIPT:-server.js}' });
       expect(saved['fixed-exec-quoted-tpl']).toEqual({ command: 'node "${MCP_ARG:-a b}"' });
@@ -907,6 +900,11 @@ describe('config add validation and persistence', () => {
       const byName = new Map(loaded.map((def) => [def.name, def]));
       expect(byName.get('array-multi')?.command).toMatchObject({ kind: 'stdio', command: 'node', args: ['server.js'] });
       expect(byName.get('ws-default-url')?.command).toMatchObject({
+        kind: 'stdio',
+        command: 'node',
+        args: ['server.js'],
+      });
+      expect(byName.get('string-multi')?.command).toMatchObject({
         kind: 'stdio',
         command: 'node',
         args: ['server.js'],

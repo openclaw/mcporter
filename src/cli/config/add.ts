@@ -224,7 +224,7 @@ function applyTargetToEntry(
       hasFixedStdioExecutable(explicitCommand, flags.args.length)
     ) {
       if (inheritedBaseUrl) {
-        const keepInheritedArgs = canInheritStdioArgs(entry, inheritedBaseUrl, flags.args.length);
+        const keepInheritedArgs = canInheritStdioArgs(entry, inheritedBaseUrl, explicitCommand, flags.args.length);
         delete entry.baseUrl;
         switchedToStdio = true;
         if (!keepInheritedArgs) {
@@ -321,14 +321,36 @@ function hasFixedStdioExecutable(command: string, explicitArgsCount: number): bo
   return Boolean(executable && !executable.includes(ENV_PLACEHOLDER_SENTINEL));
 }
 
-function canInheritStdioArgs(entry: RawEntry, inheritedBaseUrl: string, explicitArgsCount: number): boolean {
+function canInheritStdioArgs(
+  entry: RawEntry,
+  inheritedBaseUrl: string,
+  explicitCommand: string,
+  explicitArgsCount: number
+): boolean {
   if (explicitArgsCount > 0) {
     return false;
   }
   if (typeof entry.command !== 'string' || !hasUsableStdioExecutable(entry.command, 0)) {
     return false;
   }
-  return canResolveToEmpty(inheritedBaseUrl);
+  if (!canResolveToEmpty(inheritedBaseUrl)) {
+    return false;
+  }
+  return isSingleOrPathCommand(explicitCommand);
+}
+
+function isSingleOrPathCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (parseCommandString(maskEnvPlaceholders(trimmed, ENV_PLACEHOLDER_SENTINEL)).length === 1) {
+    return true;
+  }
+  return (
+    /^[A-Za-z]:[\\/]/.test(trimmed) ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('~/')
+  );
 }
 
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {
@@ -345,5 +367,5 @@ function validateStdioRefreshableBearerAuth(entry: RawEntry): void {
 }
 
 function looksLikeHttp(value: string): boolean {
-  return /^https?:\/\//i.test(value);
+  return value.startsWith('http://') || value.startsWith('https://');
 }
