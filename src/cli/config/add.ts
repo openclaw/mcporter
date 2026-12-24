@@ -214,8 +214,10 @@ function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefine
     return;
   }
   if (target.kind === 'http') {
-    delete entry.command;
-    delete entry.args;
+    if (!canResolveToEmpty(target.value)) {
+      delete entry.command;
+      delete entry.args;
+    }
     entry.baseUrl = target.value;
     return;
   }
@@ -291,20 +293,29 @@ function hasResolvedHttpUrl(entry: RawEntry): boolean {
   return Boolean(resolveOptionalPlaceholder(rawUrl));
 }
 
+function canResolveToEmpty(value: string): boolean {
+  if (!value) {
+    return true;
+  }
+  if (!value.includes('$')) {
+    return false;
+  }
+  if (!resolveOptionalPlaceholder(value)) {
+    return true;
+  }
+  try {
+    return !resolveEnvPlaceholders(value, {});
+  } catch {
+    return false;
+  }
+}
+
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {
   const auth = normalizeAuth(resolveOptionalPlaceholder(entry.auth));
   if (auth !== 'refreshable_bearer') {
     return;
   }
-  const refresh = normalizeRefresh(
-    entry.refresh
-      ? {
-          ...entry.refresh,
-          tokenEndpoint: resolveOptionalPlaceholder(entry.refresh.tokenEndpoint),
-          token_endpoint: resolveOptionalPlaceholder(entry.refresh.token_endpoint),
-        }
-      : undefined
-  );
+  const refresh = normalizeRefresh(entry.refresh);
   if (!refresh?.accessTokenEnv) {
     throw new CliUsageError(
       "Auth mode 'refreshable_bearer' for stdio servers requires refresh.tokenEndpoint and refresh.accessTokenEnv. Configure them on the source entry or pass --auth to override it."

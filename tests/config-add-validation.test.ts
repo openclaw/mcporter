@@ -364,4 +364,65 @@ describe('config add validation and persistence', () => {
       }
     }
   });
+
+  it('keeps stdio fallback for conditional URL overrides and allows refresh endpoint templates', async () => {
+    const prevUrl = process.env.MCP_CONDITIONAL_URL_TEST;
+    const prevToken = process.env.MCP_TOKEN_ENDPOINT_TEST;
+    delete process.env.MCP_CONDITIONAL_URL_TEST;
+    delete process.env.MCP_TOKEN_ENDPOINT_TEST;
+    try {
+      const cursorConfigPath = path.join(tempDir, '.cursor', 'mcp.json');
+      await fs.mkdir(path.dirname(cursorConfigPath), { recursive: true });
+      await fs.writeFile(
+        cursorConfigPath,
+        JSON.stringify({
+          mcpServers: {
+            local: { command: 'node', args: ['server.js'] },
+            templatedBearer: {
+              command: 'node',
+              args: ['server.js'],
+              auth: 'refreshable_bearer',
+              refresh: {
+                tokenEndpoint: '${MCP_TOKEN_ENDPOINT_TEST:-}',
+                accessTokenEnv: 'MCP_ACCESS_TOKEN',
+              },
+            },
+          },
+        })
+      );
+
+      const configPath = path.join(tempDir, 'config', 'mcporter.json');
+      loadOptions = { rootDir: tempDir, configPath };
+
+      await run(['conditional-url', '--copy-from', 'cursor:local', '--url', '${MCP_CONDITIONAL_URL_TEST:-}']);
+      await run(['templated-bearer', '--copy-from', 'cursor:templatedBearer', '--command', 'bun']);
+
+      const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers;
+      expect(saved['conditional-url']).toEqual({
+        baseUrl: '${MCP_CONDITIONAL_URL_TEST:-}',
+        command: 'node',
+        args: ['server.js'],
+      });
+      expect(saved['templated-bearer']).toEqual({
+        command: 'bun',
+        args: ['server.js'],
+        auth: 'refreshable_bearer',
+        refresh: {
+          tokenEndpoint: '${MCP_TOKEN_ENDPOINT_TEST:-}',
+          accessTokenEnv: 'MCP_ACCESS_TOKEN',
+        },
+      });
+
+      const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+      const byName = new Map(loaded.map((def) => [def.name, def]));
+      expect(byName.get('conditional-url')?.command).toMatchObject({
+        kind: 'stdio',
+        command: 'node',
+        args: ['server.js'],
+      });
+    } finally {
+      if (prevUrl !== undefined) process.env.MCP_CONDITIONAL_URL_TEST = prevUrl;
+      if (prevToken !== undefined) process.env.MCP_TOKEN_ENDPOINT_TEST = prevToken;
+    }
+  });
 });
