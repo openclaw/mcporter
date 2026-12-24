@@ -316,7 +316,7 @@ function hasFixedStdioExecutable(command: string, explicitArgsCount: number): bo
     return !hasEnvPlaceholder(command);
   }
   const [executable] = parseCommandString(command);
-  return Boolean(executable) && !hasEnvPlaceholder(executable);
+  return Boolean(executable && !hasEnvPlaceholder(executable));
 }
 
 function canInheritStdioArgs(

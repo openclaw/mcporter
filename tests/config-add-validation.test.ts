@@ -827,8 +827,7 @@ describe('config add validation and persistence', () => {
       'cursor:remote',
       '--command',
       'node ${MCP_SCRIPT:-server.js}',
-      '--arg',
-      '--port=3000',
+      '--arg=--port=3000',
     ]);
     await runCopy([
       'http-tpl-nonempty',
