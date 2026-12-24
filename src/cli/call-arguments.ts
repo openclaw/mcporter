@@ -47,12 +47,16 @@ export function parseCallArguments(args: string[]): CallArgsParseResult {
     ephemeral,
   };
 
-  const { positional, literalPositional, coercionMode } = scanCallTokens(args, result);
+  const { positional, literalPositional, coercionMode, replayArgWrites } = scanCallTokens(args, result);
   while (positional[0] && /^(server|tool)[:=]/.test(positional[0])) {
     const alias = parseKeyValueToken(positional[0], positional[1])!;
     applyTrailingArguments(positional.splice(0, alias.consumed), result, coercionMode);
   }
-  applyLeadingCallExpression(positional, result);
+  if (applyLeadingCallExpression(positional, result)) {
+    for (const write of replayArgWrites) {
+      write();
+    }
+  }
   resolveSelectorAndTool(positional, result);
   applyTrailingArguments(positional, result, coercionMode);
   if (result.server && result.selector?.includes('.') && !looksLikeHttpUrl(result.selector)) {
@@ -70,13 +74,21 @@ export function parseCallArguments(args: string[]): CallArgsParseResult {
 
 function scanCallTokens(args: string[], result: CallArgsParseResult) {
   const positional: string[] = [];
+  const replayArgWrites: Array<() => void> = [];
   let coercionMode: CoercionMode = 'default';
+  let passedLeadingPositional = false;
+  const recordArgWrite = (write: () => void): void => {
+    write();
+    if (passedLeadingPositional) {
+      replayArgWrites.push(write);
+    }
+  };
   for (let index = 0; index < args.length; index++) {
     const { flag: token, value, width } = readOption(args, index);
     if (!token) continue;
     switch (token) {
       case '--':
-        return { positional, literalPositional: args.slice(index + 1), coercionMode };
+        return { positional, literalPositional: args.slice(index + 1), coercionMode, replayArgWrites };
       case '--server':
       case '--mcp':
       case '--tool':
@@ -106,25 +118,36 @@ function scanCallTokens(args: string[], result: CallArgsParseResult) {
       case '--args':
       case '--params':
       case '--json': {
-        applyJsonArgs(result, token, expectValue(token, value, width));
+        const decoded = readJsonArgs(token, expectValue(token, value, width));
+        recordArgWrite(() => assignJsonArgs(result, decoded));
         index += width - 1;
         break;
       }
       default:
         if (token.startsWith('--')) {
-          handleNamedArgumentFlag(result, args[index]!, token.slice(2), expectValue(token, value, width), coercionMode);
+          handleNamedArgumentFlag(
+            result,
+            args[index]!,
+            token.slice(2),
+            expectValue(token, value, width),
+            coercionMode,
+            recordArgWrite
+          );
           index += width - 1;
         } else {
+          if (!passedLeadingPositional && !/^(server|tool)[:=]/.test(token)) {
+            passedLeadingPositional = true;
+          }
           positional.push(token);
         }
     }
   }
-  return { positional, literalPositional: [], coercionMode };
+  return { positional, literalPositional: [], coercionMode, replayArgWrites };
 }
 
-function applyLeadingCallExpression(positional: string[], result: CallArgsParseResult): void {
+function applyLeadingCallExpression(positional: string[], result: CallArgsParseResult): boolean {
   const callExpression = positional[0] && parseLeadingCallExpression(positional[0]);
-  if (!callExpression) return;
+  if (!callExpression) return false;
   positional.shift();
   if (callExpression.server) {
     if (result.server && result.server !== callExpression.server) {
@@ -145,6 +168,7 @@ function applyLeadingCallExpression(positional: string[], result: CallArgsParseR
   if (callExpression.positionalArgs && callExpression.positionalArgs.length > 0) {
     result.positionalArgs = [...(result.positionalArgs ?? []), ...callExpression.positionalArgs];
   }
+  return true;
 }
 
 function resolveSelectorAndTool(positional: string[], result: CallArgsParseResult): void {
@@ -192,7 +216,7 @@ function applyTrailingArguments(positional: string[], result: CallArgsParseResul
   }
 }
 
-function applyJsonArgs(result: CallArgsParseResult, flagName: string, rawFlagValue: string): void {
+function readJsonArgs(flagName: string, rawFlagValue: string): Record<string, unknown> {
   const raw = rawFlagValue === '-' ? fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '') : rawFlagValue;
   let decoded: unknown;
   try {
@@ -203,6 +227,10 @@ function applyJsonArgs(result: CallArgsParseResult, flagName: string, rawFlagVal
   if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) {
     throw new CliUsageError(`Unable to parse ${flagName}: ${flagName} must be a JSON object.`);
   }
+  return decoded as Record<string, unknown>;
+}
+
+function assignJsonArgs(result: CallArgsParseResult, decoded: Record<string, unknown>): void {
   clearCoercionCandidates(result, Object.keys(decoded));
   Object.assign(result.args, decoded);
 }
@@ -228,7 +256,8 @@ function handleNamedArgumentFlag(
   token: string,
   rawKey: string,
   rawValue: string,
-  coercionMode: CoercionMode
+  coercionMode: CoercionMode,
+  recordArgWrite: (write: () => void) => void
 ): void {
   const key = normalizeLongFlagArgumentKey(rawKey);
   if (!key) {
@@ -236,14 +265,16 @@ function handleNamedArgumentFlag(
   }
 
   const { value, schemaValue } = resolveNamedArgumentValue(rawValue, coercionMode);
-  setNamedArgument(result, key, value, schemaValue);
-  if (
+  const recordArrayHint =
     coercionMode === 'default' &&
-    (typeof value === 'string' || (value instanceof DeferredNumericLiteral && value.wasLiteralString))
-  ) {
-    result.schemaArrayCoercionCandidates ??= Object.create(null) as Record<string, string>;
-    result.schemaArrayCoercionCandidates[key] = schemaValue;
-  }
+    (typeof value === 'string' || (value instanceof DeferredNumericLiteral && value.wasLiteralString));
+  recordArgWrite(() => {
+    setNamedArgument(result, key, value, schemaValue);
+    if (recordArrayHint) {
+      result.schemaArrayCoercionCandidates ??= Object.create(null) as Record<string, string>;
+      result.schemaArrayCoercionCandidates[key] = schemaValue;
+    }
+  });
   result.genericLongFlagArguments ??= [];
   result.genericLongFlagArguments.push({ key, token });
 }

@@ -85,11 +85,17 @@ describe('CLI call argument parsing', () => {
     expect(() => parseCallArguments(['--server', 'github', 'linear.create_comment(issueId: "123")'])).toThrow(
       /Conflicting server names/
     );
+    expect(() => parseCallArguments(['linear.create_comment(issueId: "123")', '--server', 'github'])).toThrow(
+      /Conflicting server names/
+    );
   });
 
   it('rejects conflicting tool names between flags and call syntax', async () => {
     const { parseCallArguments } = await cliModulePromise;
     expect(() => parseCallArguments(['--tool', 'delete', 'linear.create(issueId: "123")'])).toThrow(
+      /Conflicting tool names/
+    );
+    expect(() => parseCallArguments(['linear.create(issueId: "123")', '--tool', 'delete'])).toThrow(
       /Conflicting tool names/
     );
   });
