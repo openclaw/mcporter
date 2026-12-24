@@ -648,9 +648,9 @@ describe('config add validation and persistence', () => {
   });
 
   it('handles blank positional commands, fixed-host interpolated URLs, and HTTP copies with explicit args', async () => {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-copy-edge-'));
-    const configPath = path.join(tempDir, 'config', 'mcporter.json');
-    const cursorConfigDir = path.join(tempDir, '.cursor');
+    const edgeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-copy-edge-'));
+    const configPath = path.join(edgeDir, 'config', 'mcporter.json');
+    const cursorConfigDir = path.join(edgeDir, '.cursor');
     await fs.mkdir(cursorConfigDir, { recursive: true });
     await fs.writeFile(
       path.join(cursorConfigDir, 'mcp.json'),
@@ -677,9 +677,9 @@ describe('config add validation and persistence', () => {
       'utf8'
     );
 
-    const loadOptions = { configPath, rootDir: tempDir };
+    const edgeLoadOptions = { configPath, rootDir: edgeDir };
 
-    await handleAddCommand({ loadOptions }, [
+    await handleAddCommand({ loadOptions: edgeLoadOptions }, [
       'blank-positional',
       ' ',
       '--copy-from',
@@ -687,14 +687,14 @@ describe('config add validation and persistence', () => {
       '--arg',
       'server.js',
     ]);
-    await handleAddCommand({ loadOptions }, [
+    await handleAddCommand({ loadOptions: edgeLoadOptions }, [
       'interpolated-http-switch',
       '--copy-from',
       'cursor:interpolatedHttp',
       '--command',
       'node server.js',
     ]);
-    await handleAddCommand({ loadOptions }, [
+    await handleAddCommand({ loadOptions: edgeLoadOptions }, [
       'http-copy-with-arg',
       '--copy-from',
       'cursor:localStdio',
@@ -722,7 +722,7 @@ describe('config add validation and persistence', () => {
       args: ['server.js'],
     });
 
-    const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+    const loaded = await loadServerDefinitions({ rootDir: edgeDir, configPath });
     const byName = new Map(loaded.map((def) => [def.name, def]));
     expect(byName.get('blank-positional')?.command).toMatchObject({
       kind: 'http',
