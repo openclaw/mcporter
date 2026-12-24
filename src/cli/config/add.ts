@@ -184,21 +184,41 @@ async function resolveBaseEntry(copyFrom: string | undefined, options: LoadConfi
   throw new CliUsageError(`Unable to find '${name}' in import '${kind}'.`);
 }
 
+function clearHttpTargets(entry: RawEntry): void {
+  delete entry.baseUrl;
+  delete entry.base_url;
+  delete entry.url;
+  delete entry.serverUrl;
+  delete entry.server_url;
+}
+
+function clearStdioTargets(entry: RawEntry): void {
+  delete entry.command;
+  delete entry.executable;
+  delete entry.args;
+}
+
 function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefined, flags: AddFlags): void {
   if (flags.url) {
+    clearHttpTargets(entry);
+    clearStdioTargets(entry);
     entry.baseUrl = flags.url;
     return;
   }
-  if (flags.command) {
-    entry.command = flags.command;
-  }
-  if (flags.stdio) {
-    entry.command = flags.stdio;
+  const stdioCommand = flags.stdio ?? flags.command;
+  if (stdioCommand) {
+    clearHttpTargets(entry);
+    delete entry.executable;
+    entry.command = stdioCommand;
   }
   if (positionalTarget) {
     if (looksLikeHttp(positionalTarget)) {
+      clearHttpTargets(entry);
+      clearStdioTargets(entry);
       entry.baseUrl = positionalTarget;
     } else {
+      clearHttpTargets(entry);
+      delete entry.executable;
       entry.command = positionalTarget;
     }
   }
@@ -239,8 +259,8 @@ function validateTransportChoice(entry: RawEntry, transport: AddFlags['transport
   if (!transport) {
     return;
   }
-  const isHttp = Boolean(entry.baseUrl ?? entry.url ?? entry.serverUrl);
-  const isStdio = Boolean(entry.command ?? entry.args);
+  const isHttp = Boolean(entry.baseUrl ?? entry.base_url ?? entry.url ?? entry.serverUrl ?? entry.server_url);
+  const isStdio = Boolean(entry.command ?? entry.executable ?? entry.args);
   if (transport === 'stdio' && !isStdio) {
     throw new CliUsageError("Transport 'stdio' requires a stdio command.");
   }

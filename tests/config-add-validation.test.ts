@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleAddCommand, resolveWriteTarget } from '../src/cli/config/add.js';
-import type { LoadConfigOptions } from '../src/config.js';
+import { loadServerDefinitions, type LoadConfigOptions } from '../src/config.js';
 
 describe('config add validation and persistence', () => {
   let tempDir: string;
@@ -194,5 +194,53 @@ describe('config add validation and persistence', () => {
     const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
     expect(config).not.toHaveProperty('imports');
     expect(config.mcpServers.local.baseUrl).toBe('https://local.example/mcp');
+  });
+
+  it('clears stale target fields when --copy-from is overridden with a new target', async () => {
+    const cursorConfigPath = path.join(tempDir, '.cursor', 'mcp.json');
+    await fs.mkdir(path.dirname(cursorConfigPath), { recursive: true });
+    await fs.writeFile(
+      cursorConfigPath,
+      JSON.stringify({
+        mcpServers: {
+          remote: { url: 'https://old.example.com/mcp', headers: { 'X-Keep': '1' } },
+          local: { command: 'npx', args: ['-y', '@example/mcp'], env: { KEEP: '1' } },
+        },
+      })
+    );
+
+    const configPath = path.join(tempDir, 'config', 'mcporter.json');
+    loadOptions = { rootDir: tempDir, configPath };
+
+    // HTTP -> stdio: stale url must be cleared so the saved entry loads as stdio.
+    await run(['switched-to-stdio', '--copy-from', 'cursor:remote', '--command', 'node', '--arg', 'server.js']);
+    // stdio -> HTTP: stale command/args must be cleared.
+    await run(['switched-to-http', '--copy-from', 'cursor:local', '--url', 'https://new.example.com/mcp']);
+    // HTTP -> HTTP: stale url alias must not remain next to baseUrl.
+    await run(['replaced-url', '--copy-from', 'cursor:remote', '--url', 'https://updated.example.com/mcp']);
+
+    const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers;
+    expect(saved['switched-to-stdio']).toEqual({
+      command: 'node',
+      args: ['server.js'],
+      headers: { 'X-Keep': '1' },
+    });
+    expect(saved['switched-to-http']).toEqual({
+      baseUrl: 'https://new.example.com/mcp',
+      env: { KEEP: '1' },
+    });
+    expect(saved['replaced-url']).toEqual({
+      baseUrl: 'https://updated.example.com/mcp',
+      headers: { 'X-Keep': '1' },
+    });
+
+    const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+    const byName = new Map(loaded.map((def) => [def.name, def]));
+    expect(byName.get('switched-to-stdio')?.command.kind).toBe('stdio');
+    expect(byName.get('switched-to-http')?.command.kind).toBe('http');
+    expect(byName.get('replaced-url')?.command).toMatchObject({
+      kind: 'http',
+      url: new URL('https://updated.example.com/mcp'),
+    });
   });
 });
