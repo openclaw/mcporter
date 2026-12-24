@@ -4,6 +4,7 @@ import path from 'node:path';
 const ENV_DEFAULT_PATTERN = /^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-|:|-)?([^}]*)\}$/;
 const ENV_INTERPOLATION_PATTERN = /\\?\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}/g;
 const UNSUPPORTED_BRACED_ENV_PATTERN = /\$\{env:[^}]*\}/;
+const UNSUPPORTED_BRACED_ENV_PATTERN_GLOBAL = /\$\{env:[^}]*\}/g;
 const ENV_DIRECT_PREFIX = '$env:';
 
 export function expandHome(input: string, home = os.homedir()): string {
@@ -88,6 +89,15 @@ export function canResolveToEmpty(value: string): boolean {
     (_placeholder, _envName: string, fallback?: string) => fallback ?? ''
   );
   return resolvedWithDefaults.length === 0;
+}
+
+export function maskEnvPlaceholders(value: string, replacement: string): string {
+  if (value.startsWith(ENV_DIRECT_PREFIX)) {
+    return replacement;
+  }
+  return value
+    .replace(UNSUPPORTED_BRACED_ENV_PATTERN_GLOBAL, replacement)
+    .replace(ENV_INTERPOLATION_PATTERN, replacement);
 }
 
 function rejectUnsupportedBracedEnvPlaceholder(value: string): void {

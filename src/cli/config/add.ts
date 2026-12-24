@@ -3,8 +3,8 @@ import path from 'node:path';
 import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
-import { normalizeAuth, normalizeRefresh, parseCommandString } from '../../config-normalize.js';
-import { canResolveToEmpty, expandHome, hasEnvPlaceholder } from '../../env.js';
+import { isExistingCommandPath, normalizeAuth, normalizeRefresh, parseCommandString } from '../../config-normalize.js';
+import { canResolveToEmpty, expandHome, hasEnvPlaceholder, maskEnvPlaceholders } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -38,7 +38,7 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
   const isCopied = baseEntry !== null;
   const entry: RawEntry = { ...baseEntry };
 
-  const switchedToStdio = applyTargetToEntry(entry, positionalTarget, flags, isCopied);
+  const switchedToStdio = applyTargetToEntry(entry, positionalTarget, flags, isCopied, path.dirname(targetPath));
   applyFlagsToEntry(entry, flags);
   validateTransportChoice(entry, flags.transport);
 
@@ -194,7 +194,8 @@ function applyTargetToEntry(
   entry: RawEntry,
   positionalTarget: string | undefined,
   flags: AddFlags,
-  isCopied: boolean
+  isCopied: boolean,
+  baseDir: string
 ): boolean {
   const inheritedBaseUrl = entry.baseUrl;
   const hasExplicitUrl = Boolean(flags.url || (positionalTarget && looksLikeHttp(positionalTarget)));
@@ -223,13 +224,19 @@ function applyTargetToEntry(
       flags.transport !== 'sse' &&
       hasFixedStdioExecutable(explicitCommand, flags.args.length)
     ) {
-      const keepInheritedArgs = canInheritStdioArgs(entry, inheritedBaseUrl, explicitCommand, flags.args.length);
       if (inheritedBaseUrl) {
+        const keepInheritedArgs = canInheritStdioArgs(
+          entry,
+          inheritedBaseUrl,
+          explicitCommand,
+          flags.args.length,
+          baseDir
+        );
         delete entry.baseUrl;
         switchedToStdio = true;
-      }
-      if (!keepInheritedArgs) {
-        delete entry.args;
+        if (!keepInheritedArgs) {
+          delete entry.args;
+        }
       }
     }
     entry.command = explicitCommand;
@@ -308,6 +315,8 @@ function hasUsableStdioExecutable(command: string, explicitArgsCount: number): b
   return Boolean(executable);
 }
 
+const ENV_PLACEHOLDER_SENTINEL = '__MCPORTER_ENV_PLACEHOLDER__';
+
 function hasFixedStdioExecutable(command: string, explicitArgsCount: number): boolean {
   if (!hasUsableStdioExecutable(command, explicitArgsCount)) {
     return false;
@@ -315,15 +324,16 @@ function hasFixedStdioExecutable(command: string, explicitArgsCount: number): bo
   if (explicitArgsCount > 0) {
     return !hasEnvPlaceholder(command);
   }
-  const [executable] = parseCommandString(command);
-  return Boolean(executable && !hasEnvPlaceholder(executable));
+  const [executable] = parseCommandString(maskEnvPlaceholders(command, ENV_PLACEHOLDER_SENTINEL));
+  return Boolean(executable && !executable.includes(ENV_PLACEHOLDER_SENTINEL));
 }
 
 function canInheritStdioArgs(
   entry: RawEntry,
-  inheritedBaseUrl: string | undefined,
+  inheritedBaseUrl: string,
   explicitCommand: string,
-  explicitArgsCount: number
+  explicitArgsCount: number,
+  baseDir: string
 ): boolean {
   if (explicitArgsCount > 0) {
     return false;
@@ -331,10 +341,10 @@ function canInheritStdioArgs(
   if (typeof entry.command !== 'string' || !hasUsableStdioExecutable(entry.command, 0)) {
     return false;
   }
-  if (inheritedBaseUrl && !canResolveToEmpty(inheritedBaseUrl)) {
+  if (!canResolveToEmpty(inheritedBaseUrl)) {
     return false;
   }
-  return parseCommandString(explicitCommand).length === 1;
+  return parseCommandString(explicitCommand).length === 1 || isExistingCommandPath(explicitCommand, baseDir);
 }
 
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {

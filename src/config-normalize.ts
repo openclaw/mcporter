@@ -345,7 +345,7 @@ function parseCommandString(value: string): string[] {
   return result;
 }
 
-export { ensureHttpAcceptHeader, parseCommandString };
+export { ensureHttpAcceptHeader, isExistingCommandPath, parseCommandString };
 
 function normalizeLogging(raw?: { daemon?: { enabled?: boolean } }): ServerLoggingOptions | undefined {
   if (!raw) {
