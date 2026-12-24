@@ -204,7 +204,11 @@ case "${1:-}" in
       echo 'npm error code E404' >&2
       exit 1
     fi
-    node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$value"
+    node -e '
+      const value = process.argv[1];
+      const count = Number(process.env.MOCK_NPM_VIEW_COUNT);
+      process.stdout.write(JSON.stringify(count ? Array(count).fill(value) : value));
+    ' "$value"
     ;;
   *)
     echo "unexpected mock npm arguments: $*" >&2
@@ -307,10 +311,19 @@ assert_fails env MOCK_MINOS=missing "$ROOT/scripts/check-macos-minimum.sh" "$WOR
 
 # Immutable npm metadata mismatches are hard failures, not propagation retries.
 mock_integrity=sha512-protected-release
-MOCK_NPM_VERSION="$VERSION" \
-MOCK_NPM_INTEGRITY="$mock_integrity" \
-MOCK_NPM_LATEST="$VERSION" \
-  node "$ROOT/scripts/verify-npm-publication.mjs" mcporter "$VERSION" "$mock_integrity" >/dev/null
+for count in 0 1; do
+  MOCK_NPM_VIEW_COUNT="$count" \
+  MOCK_NPM_VERSION="$VERSION" \
+  MOCK_NPM_INTEGRITY="$mock_integrity" \
+  MOCK_NPM_LATEST="$VERSION" \
+    node "$ROOT/scripts/verify-npm-publication.mjs" mcporter "$VERSION" "$mock_integrity" >/dev/null
+done
+assert_fails env \
+  MOCK_NPM_VIEW_COUNT=2 \
+  MOCK_NPM_VERSION="$VERSION" \
+  MOCK_NPM_INTEGRITY="$mock_integrity" \
+  MOCK_NPM_LATEST="$VERSION" \
+  node "$ROOT/scripts/verify-npm-publication.mjs" mcporter "$VERSION" "$mock_integrity"
 assert_fails env \
   MOCK_NPM_VERSION="$VERSION" \
   MOCK_NPM_INTEGRITY="$mock_integrity" \

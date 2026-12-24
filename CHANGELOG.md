@@ -1,5 +1,7 @@
 # mcporter Changelog
 
+## [0.20.2] - Unreleased
+
 ## [0.20.1] - 2026-12-23
 
 **Highlights:** `serve --http` now checks the request host and browser origin. Forwarded ports work directly with `localhost` and IP addresses. You can allow specific container, LAN and proxy names.
@@ -15,6 +17,8 @@
 The configured bind name also works on its listening port. Other names need an exact match. Omit the port to allow any port. If a browser sends an origin, it must match the request origin or an allowed entry. In the API, pass the same entries to `serveHttp` as `allowedHosts` (#609, #610).
 
 Regenerate existing CLIs to pick up plain help text and quoted examples. Use `mcporter config list` to inspect configured servers without starting them (#609).
+
+**Verification:** [npm](https://www.npmjs.com/package/mcporter/v/0.20.1), [registry tarball](https://registry.npmjs.org/mcporter/-/mcporter-0.20.1.tgz), [release CI](https://github.com/openclaw/mcporter/actions/runs/51507810613), [release rehearsal](https://github.com/openclaw/mcporter/actions/runs/51503431544), and [native assets](https://github.com/openclaw/mcporter/actions/runs/51507037661). npm integrity `sha512-/IkZ1KO2NFknedxeNMLKJ/qUfi4BwaO2BySDAdY1T7wg4MsNuWp0TXAyvpTRtKf+EHhhYGY7O+gkKS1jIRR/cg==`.
 
 ## [0.20.0] - 2026-12-22
 
