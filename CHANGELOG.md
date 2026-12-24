@@ -1,12 +1,20 @@
 # mcporter Changelog
 
-## [0.20.1] - Unreleased
+## [0.20.1] - 2026-12-23
 
+**Highlights:** `serve --http` now checks the request host and browser origin. Forwarded ports work directly with `localhost` and IP addresses. You can allow specific container, LAN and proxy names.
+
+**Upgrading from 0.20.0:** Existing names can now return HTTP 403. When you upgrade, add `--allow-host name[:port]` for each host or browser origin you use, except the defaults below. For example, run `mcporter serve --http 8080 --allow-host host.docker.internal`.
+
+- Use `localhost` or IP addresses on forwarded ports with `serve --http`. Repeat `--allow-host name[:port]` for LAN names, container gateways and proxy origins. HTTP 403 responses and stderr now show which name to allow.
+- Return the text result from `mcporter serve` tool calls when fetching the server's tool list afterwards fails. Thanks @inj-src (#608).
 - Render plain tool metadata in `list` and generated help while keeping original names in JSON and tool calls.
 - Quote call examples for POSIX shells and shorten long examples between arguments.
-- Use `localhost` or IP addresses on forwarded ports with `serve --http`. Repeat `--allow-host name[:port]` for LAN names, container gateways and proxy origins. HTTP 403 responses and stderr now show which name to allow.
 - Use `unknown` for unrecognized schema types in `emit-ts` and `list` return values.
-- Return the text result from `mcporter serve` tool calls when fetching the server's tool list afterwards fails. Thanks @inj-src (#608).
+
+The configured bind name also works on its listening port. Other names need an exact match. Omit the port to allow any port. If a browser sends an origin, it must match the request origin or an allowed entry. In the API, pass the same entries to `serveHttp` as `allowedHosts` (#609, #610).
+
+Regenerate existing CLIs to pick up plain help text and quoted examples. Use `mcporter config list` to inspect configured servers without starting them (#609).
 
 ## [0.20.0] - 2026-12-22
 
