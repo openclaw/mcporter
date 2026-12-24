@@ -760,7 +760,7 @@ describe('config add validation and persistence', () => {
   });
 
   it('handles command arrays, whitespace URL defaults, templated command args, and multi-token overrides', async () => {
-    const envKeys = ['MCP_URL', 'MCP_SCRIPT', 'MCP_ARG', 'MCP_CMD', 'MCP_PATH', 'MCP_COMMAND'] as const;
+    const envKeys = ['MCP_URL', 'MCP_SCRIPT', 'MCP_ARG', 'MCP_CMD', 'MCP_PATH', 'MCP_COMMAND', 'MCP_BIN'] as const;
     const savedEnv = new Map<string, string | undefined>();
     for (const key of envKeys) {
       savedEnv.set(key, process.env[key]);
@@ -856,6 +856,14 @@ describe('config add validation and persistence', () => {
       await runCopy(['ws-cmd-tpl', '--copy-from', 'cursor:remote', '--command', '${MCP_COMMAND:- }']);
       await runCopy(['spaced-stdio-copy', '--copy-from', 'cursor:localStdio', '--command', spacedExePath]);
       await runCopy(['spaced-fallback-copy', '--copy-from', 'cursor:stringFallback', '--command', spacedExePath]);
+      const spacedTplExePath = path.join(spacedExeDir, '${MCP_BIN:-server}');
+      await runCopy([
+        'spaced-tpl-fallback-copy',
+        '--copy-from',
+        'cursor:stringFallback',
+        '--command',
+        spacedTplExePath,
+      ]);
 
       const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers as Record<
         string,
@@ -886,6 +894,7 @@ describe('config add validation and persistence', () => {
       });
       expect(saved['spaced-stdio-copy']).toEqual({ command: spacedExePath, args: ['old.js'] });
       expect(saved['spaced-fallback-copy']).toEqual({ command: spacedExePath, args: ['--port=3000'] });
+      expect(saved['spaced-tpl-fallback-copy']).toEqual({ command: spacedTplExePath, args: ['--port=3000'] });
 
       const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
       const byName = new Map(loaded.map((def) => [def.name, def]));
@@ -937,6 +946,11 @@ describe('config add validation and persistence', () => {
         args: ['old.js'],
       });
       expect(byName.get('spaced-fallback-copy')?.command).toMatchObject({
+        kind: 'stdio',
+        command: spacedExePath,
+        args: ['--port=3000'],
+      });
+      expect(byName.get('spaced-tpl-fallback-copy')?.command).toMatchObject({
         kind: 'stdio',
         command: spacedExePath,
         args: ['--port=3000'],

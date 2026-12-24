@@ -4,7 +4,14 @@ import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
 import { isExistingCommandPath, normalizeAuth, normalizeRefresh, parseCommandString } from '../../config-normalize.js';
-import { canResolveToEmpty, expandHome, hasEnvPlaceholder, maskEnvPlaceholders } from '../../env.js';
+import {
+  canResolveToEmpty,
+  expandHome,
+  hasEnvPlaceholder,
+  maskEnvPlaceholders,
+  resolveEnvDefaults,
+  resolveEnvPlaceholders,
+} from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -344,7 +351,43 @@ function canInheritStdioArgs(
   if (!canResolveToEmpty(inheritedBaseUrl)) {
     return false;
   }
-  return parseCommandString(explicitCommand).length === 1 || isExistingCommandPath(explicitCommand, baseDir);
+  return (
+    parseCommandString(maskEnvPlaceholders(explicitCommand, ENV_PLACEHOLDER_SENTINEL)).length === 1 ||
+    isCommandPathOverride(explicitCommand, baseDir)
+  );
+}
+
+function isCommandPathOverride(command: string, baseDir: string): boolean {
+  if (isExistingCommandPath(command, baseDir)) {
+    return true;
+  }
+  if (!hasEnvPlaceholder(command)) {
+    return false;
+  }
+  if (isExistingCommandPath(resolveEnvDefaults(command), baseDir)) {
+    return true;
+  }
+  try {
+    if (isExistingCommandPath(resolveEnvPlaceholders(command), baseDir)) {
+      return true;
+    }
+  } catch {
+    // Unset required placeholder at write time; fall back to path shape check.
+  }
+  const trimmed = command.trim();
+  const looksLikePath =
+    /^[A-Za-z]:[\\/]/.test(trimmed) ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('~/');
+  const lastSep = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  return (
+    looksLikePath &&
+    lastSep > 0 &&
+    trimmed.slice(0, lastSep).includes(' ') &&
+    !/\s(?:-|\/|\.\/|\.\.\/|~\/|[A-Za-z]:[\\/])/.test(trimmed)
+  );
 }
 
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {

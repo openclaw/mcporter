@@ -80,15 +80,18 @@ export function hasEnvPlaceholder(value: string): boolean {
   return matched;
 }
 
-export function canResolveToEmpty(value: string): boolean {
+export function resolveEnvDefaults(value: string): string {
   if (value.startsWith(ENV_DIRECT_PREFIX) || UNSUPPORTED_BRACED_ENV_PATTERN.test(value)) {
-    return true;
+    return '';
   }
-  const resolvedWithDefaults = value.replace(
+  return value.replace(
     ENV_INTERPOLATION_PATTERN,
     (_placeholder, _envName: string, fallback?: string) => fallback ?? ''
   );
-  return resolvedWithDefaults.length === 0;
+}
+
+export function canResolveToEmpty(value: string): boolean {
+  return resolveEnvDefaults(value).length === 0;
 }
 
 export function maskEnvPlaceholders(value: string, replacement: string): string {
