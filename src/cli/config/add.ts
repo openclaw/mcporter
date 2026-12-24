@@ -58,6 +58,15 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
     throw new CliUsageError('Server definitions require either a --url/target or a stdio command.');
   }
 
+  if (!hasHttpTarget && hasCommandTarget && entry.auth === 'refreshable_bearer') {
+    const hasAccessTokenEnv = Boolean(entry.refresh?.accessTokenEnv ?? entry.refresh?.access_token_env);
+    if (!hasAccessTokenEnv) {
+      throw new CliUsageError(
+        "Auth mode 'refreshable_bearer' for stdio servers requires refresh.accessTokenEnv. Configure refresh.accessTokenEnv on the source entry or pass --auth to override it."
+      );
+    }
+  }
+
   if (flags.dryRun) {
     console.log(JSON.stringify({ [name]: entry }, null, 2));
     console.log('(dry-run) No changes were written.');
@@ -184,44 +193,42 @@ async function resolveBaseEntry(copyFrom: string | undefined, options: LoadConfi
   throw new CliUsageError(`Unable to find '${name}' in import '${kind}'.`);
 }
 
-function clearHttpTargets(entry: RawEntry): void {
-  delete entry.baseUrl;
-  delete entry.base_url;
-  delete entry.url;
-  delete entry.serverUrl;
-  delete entry.server_url;
-}
-
-function clearStdioTargets(entry: RawEntry): void {
-  delete entry.command;
-  delete entry.executable;
-  delete entry.args;
-}
-
-function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefined, flags: AddFlags): void {
+function resolveOverrideTarget(
+  positionalTarget: string | undefined,
+  flags: AddFlags
+): { kind: 'http'; value: string } | { kind: 'stdio'; value: string } | null {
   if (flags.url) {
-    clearHttpTargets(entry);
-    clearStdioTargets(entry);
-    entry.baseUrl = flags.url;
-    return;
+    return { kind: 'http', value: flags.url };
+  }
+  if (positionalTarget) {
+    return looksLikeHttp(positionalTarget)
+      ? { kind: 'http', value: positionalTarget }
+      : { kind: 'stdio', value: positionalTarget };
   }
   const stdioCommand = flags.stdio ?? flags.command;
   if (stdioCommand) {
-    clearHttpTargets(entry);
-    delete entry.executable;
-    entry.command = stdioCommand;
+    return { kind: 'stdio', value: stdioCommand };
   }
-  if (positionalTarget) {
-    if (looksLikeHttp(positionalTarget)) {
-      clearHttpTargets(entry);
-      clearStdioTargets(entry);
-      entry.baseUrl = positionalTarget;
-    } else {
-      clearHttpTargets(entry);
-      delete entry.executable;
-      entry.command = positionalTarget;
-    }
+  return null;
+}
+
+function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefined, flags: AddFlags): void {
+  const target = resolveOverrideTarget(positionalTarget, flags);
+  if (!target) {
+    return;
   }
+  if (target.kind === 'http') {
+    delete entry.command;
+    delete entry.args;
+    entry.baseUrl = target.value;
+    return;
+  }
+  const copiedFromHttp = Boolean(entry.baseUrl);
+  delete entry.baseUrl;
+  if (copiedFromHttp) {
+    delete entry.args;
+  }
+  entry.command = target.value;
 }
 
 function applyFlagsToEntry(entry: RawEntry, flags: AddFlags): void {
@@ -259,8 +266,8 @@ function validateTransportChoice(entry: RawEntry, transport: AddFlags['transport
   if (!transport) {
     return;
   }
-  const isHttp = Boolean(entry.baseUrl ?? entry.base_url ?? entry.url ?? entry.serverUrl ?? entry.server_url);
-  const isStdio = Boolean(entry.command ?? entry.executable ?? entry.args);
+  const isHttp = Boolean(entry.baseUrl ?? entry.url ?? entry.serverUrl);
+  const isStdio = Boolean(entry.command ?? entry.args);
   if (transport === 'stdio' && !isStdio) {
     throw new CliUsageError("Transport 'stdio' requires a stdio command.");
   }
@@ -270,5 +277,5 @@ function validateTransportChoice(entry: RawEntry, transport: AddFlags['transport
 }
 
 function looksLikeHttp(value: string): boolean {
-  return value.startsWith('http://') || value.startsWith('https://');
+  return /^https?:\/\//i.test(value);
 }
