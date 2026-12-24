@@ -3,15 +3,8 @@ import path from 'node:path';
 import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
-import { isExistingCommandPath, normalizeAuth, normalizeRefresh, parseCommandString } from '../../config-normalize.js';
-import {
-  canResolveToEmpty,
-  expandHome,
-  hasEnvPlaceholder,
-  maskEnvPlaceholders,
-  resolveEnvDefaults,
-  resolveEnvPlaceholders,
-} from '../../env.js';
+import { normalizeAuth, normalizeRefresh, parseCommandString } from '../../config-normalize.js';
+import { canResolveToEmpty, expandHome, hasEnvPlaceholder, maskEnvPlaceholders } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -45,7 +38,7 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
   const isCopied = baseEntry !== null;
   const entry: RawEntry = { ...baseEntry };
 
-  const switchedToStdio = applyTargetToEntry(entry, positionalTarget, flags, isCopied, path.dirname(targetPath));
+  const switchedToStdio = applyTargetToEntry(entry, positionalTarget, flags, isCopied);
   applyFlagsToEntry(entry, flags);
   validateTransportChoice(entry, flags.transport);
 
@@ -201,8 +194,7 @@ function applyTargetToEntry(
   entry: RawEntry,
   positionalTarget: string | undefined,
   flags: AddFlags,
-  isCopied: boolean,
-  baseDir: string
+  isCopied: boolean
 ): boolean {
   const inheritedBaseUrl = entry.baseUrl;
   const hasExplicitUrl = Boolean(flags.url || (positionalTarget && looksLikeHttp(positionalTarget)));
@@ -232,13 +224,7 @@ function applyTargetToEntry(
       hasFixedStdioExecutable(explicitCommand, flags.args.length)
     ) {
       if (inheritedBaseUrl) {
-        const keepInheritedArgs = canInheritStdioArgs(
-          entry,
-          inheritedBaseUrl,
-          explicitCommand,
-          flags.args.length,
-          baseDir
-        );
+        const keepInheritedArgs = canInheritStdioArgs(entry, inheritedBaseUrl, flags.args.length);
         delete entry.baseUrl;
         switchedToStdio = true;
         if (!keepInheritedArgs) {
@@ -335,59 +321,14 @@ function hasFixedStdioExecutable(command: string, explicitArgsCount: number): bo
   return Boolean(executable && !executable.includes(ENV_PLACEHOLDER_SENTINEL));
 }
 
-function canInheritStdioArgs(
-  entry: RawEntry,
-  inheritedBaseUrl: string,
-  explicitCommand: string,
-  explicitArgsCount: number,
-  baseDir: string
-): boolean {
+function canInheritStdioArgs(entry: RawEntry, inheritedBaseUrl: string, explicitArgsCount: number): boolean {
   if (explicitArgsCount > 0) {
     return false;
   }
   if (typeof entry.command !== 'string' || !hasUsableStdioExecutable(entry.command, 0)) {
     return false;
   }
-  if (!canResolveToEmpty(inheritedBaseUrl)) {
-    return false;
-  }
-  return (
-    parseCommandString(maskEnvPlaceholders(explicitCommand, ENV_PLACEHOLDER_SENTINEL)).length === 1 ||
-    isCommandPathOverride(explicitCommand, baseDir)
-  );
-}
-
-function isCommandPathOverride(command: string, baseDir: string): boolean {
-  if (isExistingCommandPath(command, baseDir)) {
-    return true;
-  }
-  if (!hasEnvPlaceholder(command)) {
-    return false;
-  }
-  if (isExistingCommandPath(resolveEnvDefaults(command), baseDir)) {
-    return true;
-  }
-  try {
-    if (isExistingCommandPath(resolveEnvPlaceholders(command), baseDir)) {
-      return true;
-    }
-  } catch {
-    // Unset required placeholder at write time; fall back to path shape check.
-  }
-  const trimmed = command.trim();
-  const looksLikePath =
-    /^[A-Za-z]:[\\/]/.test(trimmed) ||
-    trimmed.startsWith('/') ||
-    trimmed.startsWith('./') ||
-    trimmed.startsWith('../') ||
-    trimmed.startsWith('~/');
-  const lastSep = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
-  return (
-    looksLikePath &&
-    lastSep > 0 &&
-    trimmed.slice(0, lastSep).includes(' ') &&
-    !/\s(?:-|\/|\.\/|\.\.\/|~\/|[A-Za-z]:[\\/])/.test(trimmed)
-  );
+  return canResolveToEmpty(inheritedBaseUrl);
 }
 
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {

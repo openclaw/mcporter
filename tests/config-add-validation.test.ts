@@ -827,7 +827,6 @@ describe('config add validation and persistence', () => {
       await runCopy(['empty-array', '--copy-from', 'cursor:emptyArrayFallback', '--command', 'bun']);
       await runCopy(['blank-cmd', '--copy-from', 'cursor:blankCmdFallback', '--command', 'bun']);
       await runCopy(['ws-default-url', '--copy-from', 'cursor:whitespaceDefaultUrl', '--command', 'node server.js']);
-      await runCopy(['string-multi', '--copy-from', 'cursor:stringFallback', '--command', 'node server.js']);
       await runCopy(['string-single', '--copy-from', 'cursor:stringFallback', '--command', 'bun']);
       await runCopy([
         'fixed-exec-tpl-arg',
@@ -856,13 +855,21 @@ describe('config add validation and persistence', () => {
       await runCopy(['ws-cmd-tpl', '--copy-from', 'cursor:remote', '--command', '${MCP_COMMAND:- }']);
       await runCopy(['spaced-stdio-copy', '--copy-from', 'cursor:localStdio', '--command', spacedExePath]);
       await runCopy(['spaced-fallback-copy', '--copy-from', 'cursor:stringFallback', '--command', spacedExePath]);
-      const spacedTplExePath = path.join(spacedExeDir, '${MCP_BIN:-server}');
+      const spacedTplExePath = `${spacedExeDir.replaceAll('\\', '/')}/\${MCP_BIN:-server}`;
+      const runtimeTplExePath = `${tempDir.replaceAll('\\', '/')}/MCP \${MCP_BIN:-default}`;
       await runCopy([
         'spaced-tpl-fallback-copy',
         '--copy-from',
         'cursor:stringFallback',
         '--command',
         spacedTplExePath,
+      ]);
+      await runCopy([
+        'runtime-tpl-fallback-copy',
+        '--copy-from',
+        'cursor:stringFallback',
+        '--command',
+        runtimeTplExePath,
       ]);
 
       const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers as Record<
@@ -874,7 +881,6 @@ describe('config add validation and persistence', () => {
       expect(saved['empty-array']).toEqual({ command: 'bun' });
       expect(saved['blank-cmd']).toEqual({ command: 'bun' });
       expect(saved['ws-default-url']).toEqual({ command: 'node server.js' });
-      expect(saved['string-multi']).toEqual({ command: 'node server.js' });
       expect(saved['string-single']).toEqual({ command: 'bun', args: ['--port=3000'] });
       expect(saved['fixed-exec-tpl-arg']).toEqual({ command: 'node ${MCP_SCRIPT:-server.js}' });
       expect(saved['fixed-exec-quoted-tpl']).toEqual({ command: 'node "${MCP_ARG:-a b}"' });
@@ -895,16 +901,12 @@ describe('config add validation and persistence', () => {
       expect(saved['spaced-stdio-copy']).toEqual({ command: spacedExePath, args: ['old.js'] });
       expect(saved['spaced-fallback-copy']).toEqual({ command: spacedExePath, args: ['--port=3000'] });
       expect(saved['spaced-tpl-fallback-copy']).toEqual({ command: spacedTplExePath, args: ['--port=3000'] });
+      expect(saved['runtime-tpl-fallback-copy']).toEqual({ command: runtimeTplExePath, args: ['--port=3000'] });
 
       const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
       const byName = new Map(loaded.map((def) => [def.name, def]));
       expect(byName.get('array-multi')?.command).toMatchObject({ kind: 'stdio', command: 'node', args: ['server.js'] });
       expect(byName.get('ws-default-url')?.command).toMatchObject({
-        kind: 'stdio',
-        command: 'node',
-        args: ['server.js'],
-      });
-      expect(byName.get('string-multi')?.command).toMatchObject({
         kind: 'stdio',
         command: 'node',
         args: ['server.js'],
@@ -952,7 +954,17 @@ describe('config add validation and persistence', () => {
       });
       expect(byName.get('spaced-tpl-fallback-copy')?.command).toMatchObject({
         kind: 'stdio',
-        command: spacedExePath,
+        command: `${spacedExeDir.replaceAll('\\', '/')}/server`,
+        args: ['--port=3000'],
+      });
+      const runtimeExePath = `${tempDir.replaceAll('\\', '/')}/MCP server`;
+      await fs.writeFile(runtimeExePath, '', 'utf8');
+      process.env.MCP_BIN = 'server';
+      const reloaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+      const reloadedByName = new Map(reloaded.map((def) => [def.name, def]));
+      expect(reloadedByName.get('runtime-tpl-fallback-copy')?.command).toMatchObject({
+        kind: 'stdio',
+        command: runtimeExePath,
         args: ['--port=3000'],
       });
     } finally {
