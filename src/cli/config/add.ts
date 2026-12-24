@@ -4,7 +4,7 @@ import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
 import { normalizeAuth, normalizeRefresh } from '../../config-normalize.js';
-import { expandHome, resolveEnvPlaceholders } from '../../env.js';
+import { expandHome } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -35,9 +35,10 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
   const targetPath = resolveWriteTarget(flags, options.loadOptions);
 
   const baseEntry = await resolveBaseEntry(flags.copyFrom, options.loadOptions);
+  const isCopied = baseEntry !== null;
   const entry: RawEntry = { ...baseEntry };
 
-  applyTargetToEntry(entry, positionalTarget, flags);
+  applyTargetToEntry(entry, positionalTarget, flags, isCopied);
   applyFlagsToEntry(entry, flags);
   validateTransportChoice(entry, flags.transport);
 
@@ -59,7 +60,7 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
     throw new CliUsageError('Server definitions require either a --url/target or a stdio command.');
   }
 
-  if (!hasHttpTarget && hasCommandTarget) {
+  if (isCopied && !hasHttpTarget && hasCommandTarget) {
     validateStdioRefreshableBearerAuth(entry);
   }
 
@@ -208,24 +209,49 @@ function resolveOverrideTarget(
   return null;
 }
 
-function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefined, flags: AddFlags): void {
+function applyTargetToEntry(
+  entry: RawEntry,
+  positionalTarget: string | undefined,
+  flags: AddFlags,
+  isCopied: boolean
+): void {
+  if (!isCopied) {
+    if (flags.url) {
+      entry.baseUrl = flags.url;
+      return;
+    }
+    if (flags.command) {
+      entry.command = flags.command;
+    }
+    if (flags.stdio) {
+      entry.command = flags.stdio;
+    }
+    if (positionalTarget) {
+      if (looksLikeHttp(positionalTarget)) {
+        entry.baseUrl = positionalTarget;
+      } else {
+        entry.command = positionalTarget;
+      }
+    }
+    return;
+  }
   const target = resolveOverrideTarget(positionalTarget, flags);
   if (!target) {
     return;
   }
   if (target.kind === 'http') {
-    if (!canResolveToEmpty(target.value)) {
+    if (!hasEnvPlaceholder(target.value)) {
       delete entry.command;
       delete entry.args;
     }
     entry.baseUrl = target.value;
     return;
   }
-  const copiedFromHttp = hasResolvedHttpUrl(entry);
-  if (!canResolveToEmpty(target.value)) {
+  const copiedFromStaticHttp = Boolean(entry.baseUrl) && !hasEnvPlaceholder(entry.baseUrl);
+  if (!hasEnvPlaceholder(target.value) && target.value.trim().length > 0) {
     delete entry.baseUrl;
   }
-  if (copiedFromHttp) {
+  if (copiedFromStaticHttp) {
     delete entry.args;
   }
   entry.command = target.value;
@@ -276,39 +302,8 @@ function validateTransportChoice(entry: RawEntry, transport: AddFlags['transport
   }
 }
 
-function resolveOptionalPlaceholder(value: string | undefined): string | undefined {
-  if (!value || !value.includes('$')) {
-    return value;
-  }
-  try {
-    return resolveEnvPlaceholders(value);
-  } catch {
-    return value;
-  }
-}
-
-function hasResolvedHttpUrl(entry: RawEntry): boolean {
-  const rawUrl = entry.baseUrl ?? entry.base_url ?? entry.url ?? entry.serverUrl ?? entry.server_url;
-  if (!rawUrl) {
-    return false;
-  }
-  return Boolean(resolveOptionalPlaceholder(rawUrl));
-}
-
-function canResolveToEmpty(value: string): boolean {
-  if (!value) {
-    return true;
-  }
-  if (!value.includes('$')) {
-    return false;
-  }
-  if (value.startsWith('$env:')) {
-    return true;
-  }
-  const worstCase = value.replace(/\\?\$\{[A-Za-z_][A-Za-z0-9_]*(?::-(.*?))?\}/g, (_match, fallback?: string) =>
-    fallback ? fallback : ''
-  );
-  return worstCase.length === 0;
+function hasEnvPlaceholder(value: string | undefined): boolean {
+  return Boolean(value?.includes('$'));
 }
 
 function validateStdioRefreshableBearerAuth(entry: RawEntry): void {

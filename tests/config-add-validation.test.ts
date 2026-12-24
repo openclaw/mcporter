@@ -495,4 +495,68 @@ describe('config add validation and persistence', () => {
       else delete process.env.MCP_VAR_AUTH_TEST;
     }
   });
+
+  it('keeps fallbacks for templated command/source URL across envs and preserves fresh mixed-target adds', async () => {
+    const prevSrcUrl = process.env.MCP_COND_SRC_URL_TEST;
+    const prevCmdWs = process.env.MCP_CMD_WS_TEST;
+    process.env.MCP_COND_SRC_URL_TEST = 'https://setup-shell.example.com/mcp';
+    process.env.MCP_CMD_WS_TEST = ' ';
+    try {
+      const cursorConfigPath = path.join(tempDir, '.cursor', 'mcp.json');
+      await fs.mkdir(path.dirname(cursorConfigPath), { recursive: true });
+      await fs.writeFile(
+        cursorConfigPath,
+        JSON.stringify({
+          mcpServers: {
+            remote: { url: 'https://old.example.com/mcp' },
+            condSource: { url: '${MCP_COND_SRC_URL_TEST:-}', command: 'node', args: ['server.js'] },
+          },
+        })
+      );
+
+      const configPath = path.join(tempDir, 'config', 'mcporter.json');
+      loadOptions = { rootDir: tempDir, configPath };
+
+      await run(['cmd-ws-fallback', '--copy-from', 'cursor:remote', '--command', '${MCP_CMD_WS_TEST:-node}']);
+      await run(['cond-src-args', '--copy-from', 'cursor:condSource', '--command', 'bun']);
+      await run(['fresh-mixed', 'https://new.example.com/mcp', '--command', 'node', '--arg', 'server.js']);
+
+      const saved = JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers;
+      expect(saved['cmd-ws-fallback']).toEqual({
+        baseUrl: 'https://old.example.com/mcp',
+        command: '${MCP_CMD_WS_TEST:-node}',
+      });
+      expect(saved['cond-src-args']).toEqual({
+        command: 'bun',
+        args: ['server.js'],
+      });
+      expect(saved['fresh-mixed']).toEqual({
+        baseUrl: 'https://new.example.com/mcp',
+        command: 'node',
+        args: ['server.js'],
+      });
+
+      delete process.env.MCP_COND_SRC_URL_TEST;
+      const loaded = await loadServerDefinitions({ rootDir: tempDir, configPath });
+      const byName = new Map(loaded.map((def) => [def.name, def]));
+      expect(byName.get('cmd-ws-fallback')?.command).toMatchObject({
+        kind: 'http',
+        url: new URL('https://old.example.com/mcp'),
+      });
+      expect(byName.get('cond-src-args')?.command).toMatchObject({
+        kind: 'stdio',
+        command: 'bun',
+        args: ['server.js'],
+      });
+      expect(byName.get('fresh-mixed')?.command).toMatchObject({
+        kind: 'http',
+        url: new URL('https://new.example.com/mcp'),
+      });
+    } finally {
+      if (prevSrcUrl !== undefined) process.env.MCP_COND_SRC_URL_TEST = prevSrcUrl;
+      else delete process.env.MCP_COND_SRC_URL_TEST;
+      if (prevCmdWs !== undefined) process.env.MCP_CMD_WS_TEST = prevCmdWs;
+      else delete process.env.MCP_CMD_WS_TEST;
+    }
+  });
 });
