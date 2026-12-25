@@ -499,7 +499,8 @@ release_workflow="$ROOT/.github/workflows/release-assets.yml"
 publish_workflow="$ROOT/.github/workflows/release.yml"
 homebrew_workflow="$ROOT/.github/workflows/update-homebrew-tap.yml"
 homebrew_wait_script="$WORK/homebrew-wait.sh"
-PUBLISH_WORKFLOW="$publish_workflow" HOMEBREW_WORKFLOW="$homebrew_workflow" HOMEBREW_WAIT_SCRIPT="$homebrew_wait_script" ruby <<'RUBY'
+tag_guard_script="$WORK/release-tag-guard.sh"
+PUBLISH_WORKFLOW="$publish_workflow" HOMEBREW_WORKFLOW="$homebrew_workflow" HOMEBREW_WAIT_SCRIPT="$homebrew_wait_script" TAG_GUARD_SCRIPT="$tag_guard_script" ruby <<'RUBY'
 require 'yaml'
 
 def contract_assert(condition, message)
@@ -523,6 +524,15 @@ release_job = publish_jobs.fetch('release')
 dispatch_inputs = publish.fetch('on', publish[true]).fetch('workflow_dispatch').fetch('inputs')
 contract_assert(dispatch_inputs.fetch('dry_run').slice('type', 'default') == { 'type' => 'boolean', 'default' => true }, 'manual release must default to a typed dry run')
 contract_assert(release_job['if'] == "${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}", 'publication must exclude dry runs')
+release_steps = release_job.fetch('steps')
+release_checkout = release_steps.find { |step| step.fetch('uses', '').start_with?('actions/checkout@') }
+contract_assert(release_checkout.dig('with', 'ref') == 'refs/tags/${{ steps.release.outputs.tag }}', 'publication must check out the exact tag namespace')
+tag_guard = named_step(release_job, 'Validate release tag')
+contract_assert(release_steps.index(tag_guard) == release_steps.index(release_checkout) + 1, 'source validation must run before package tooling')
+File.write(ENV.fetch('TAG_GUARD_SCRIPT'), tag_guard.fetch('run'))
+contract_assert(release_job.dig('outputs', 'source_sha') == '${{ steps.tag.outputs.sha }}', 'source validation must export the frozen revision')
+verification_checkout = publish_jobs.fetch('verify-npm').fetch('steps').find { |step| step.fetch('uses', '').start_with?('actions/checkout@') }
+contract_assert(verification_checkout.dig('with', 'ref') == '${{ needs.release.outputs.source_sha }}', 'registry verification must use the admitted source revision')
 %w[dry-run-source dry-run-native].each do |name|
   job = publish_jobs.fetch(name)
   contract_assert(job['if'] == "${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}", "#{name} must only run for dry-run dispatches")
@@ -595,6 +605,43 @@ File.write(
   wait_run.sub('${{ steps.release.outputs.request_id }}', 'release-contract-request')
 )
 RUBY
+
+(
+  export PATH="${PATH#"$MOCK_BIN:"}"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export GIT_AUTHOR_NAME='Release test' GIT_COMMITTER_NAME='Release test'
+  export GIT_AUTHOR_EMAIL=release@example.com GIT_COMMITTER_EMAIL=release@example.com
+  export DEFAULT_BRANCH=main GITHUB_OUTPUT="$WORK/tag-guard-output"
+  git init -q --bare "$WORK/tag-guard-origin.git"
+  git init -q -b main "$WORK/tag-guard-source"
+  cd "$WORK/tag-guard-source"
+  printf '%s\n' '{"version":"1.2.3"}' >package.json
+  git add package.json
+  git commit -qm 'Release source'
+  git tag v1.2.3
+  git checkout -qb divergent
+  printf '%s\n' 'invalid package metadata' >package.json
+  git commit -qam 'Off-branch source'
+  git tag v1.2.4
+  git tag origin/main
+  git remote add origin "$WORK/tag-guard-origin.git"
+  git push -q origin refs/heads/main --tags
+
+  git checkout -q --detach refs/tags/v1.2.3
+  RELEASE_TAG=v1.2.3 bash "$tag_guard_script"
+  grep -Fqx "sha=$(git rev-parse HEAD)" "$GITHUB_OUTPUT" || fail 'release guard omitted the admitted commit'
+  grep -Fqx 'version=1.2.3' "$GITHUB_OUTPUT" || fail 'release guard omitted the admitted version'
+
+  git checkout -q --detach refs/tags/v1.2.4
+  if RELEASE_TAG=v1.2.3 bash "$tag_guard_script" >"$WORK/tag-guard-failure" 2>&1; then
+    fail 'release guard accepted a checkout different from the tag'
+  fi
+  grep -Fq 'Checkout differs from release tag v1.2.3' "$WORK/tag-guard-failure" || fail 'release guard read mismatched source before checking HEAD'
+  if RELEASE_TAG=v1.2.4 bash "$tag_guard_script" >"$WORK/tag-guard-failure" 2>&1; then
+    fail 'release guard accepted off-branch source using a colliding origin/main tag'
+  fi
+  grep -Fq 'is not contained in origin/main' "$WORK/tag-guard-failure" || fail 'release guard read off-branch source before checking ancestry'
+)
 
 cat >"$MOCK_BIN/gh" <<'MOCK'
 #!/usr/bin/env bash
