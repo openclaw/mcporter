@@ -85,6 +85,9 @@ describe('CLI call argument parsing', () => {
     expect(() => parseCallArguments(['--server', 'github', 'linear.create_comment(issueId: "123")'])).toThrow(
       /Conflicting server names/
     );
+    expect(() => parseCallArguments(['linear.create_comment(issueId: "123")', '--server', 'github'])).toThrow(
+      /Conflicting server names/
+    );
   });
 
   it('rejects conflicting tool names between flags and call syntax', async () => {
@@ -92,6 +95,30 @@ describe('CLI call argument parsing', () => {
     expect(() => parseCallArguments(['--tool', 'delete', 'linear.create(issueId: "123")'])).toThrow(
       /Conflicting tool names/
     );
+    expect(() => parseCallArguments(['linear.create(issueId: "123")', '--tool', 'delete'])).toThrow(
+      /Conflicting tool names/
+    );
+  });
+
+  it('does not replay a flag that sits between a split alias value and the call', async () => {
+    const { parseCallArguments } = await cliModulePromise;
+    const split = parseCallArguments(['server:', 'demo', '--text', 'old', 'echo(text: "new")']);
+    expect(split.server).toBe('demo');
+    expect(split.tool).toBe('echo');
+    expect(split.args).toEqual({ text: 'new' });
+
+    const joined = parseCallArguments(['server:demo', '--text', 'old', 'echo(text: "new")']);
+    expect(joined.server).toBe('demo');
+    expect(joined.args).toEqual({ text: 'new' });
+
+    const later = parseCallArguments(['server:', 'demo', 'echo(text: "new")', '--text', 'old']);
+    expect(later.server).toBe('demo');
+    expect(later.args).toEqual({ text: 'old' });
+
+    const tool = parseCallArguments(['tool:', 'echo', '--text', 'old', 'demo.echo(text: "new")']);
+    expect(tool.server).toBe('demo');
+    expect(tool.tool).toBe('echo');
+    expect(tool.args).toEqual({ text: 'new' });
   });
 
   it('validates server and tool aliases as strings', async () => {
