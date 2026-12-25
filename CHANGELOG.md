@@ -2,6 +2,8 @@
 
 ## [0.20.2] - Unreleased
 
+- Add a keyless MartLLM example: find media models and price a request without spending, then the bearer-token configuration for making them. Thanks @al-global-tech.
+
 ## [0.20.1] - 2026-12-23
 
 **Highlights:** `serve --http` now checks the request host and browser origin. Forwarded ports work directly with `localhost` and IP addresses. You can allow specific container, LAN and proxy names.

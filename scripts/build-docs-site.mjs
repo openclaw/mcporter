@@ -39,6 +39,7 @@ const sections = [
       'floo.md',
       'fxmacrodata.md',
       'health-vietnam.md',
+      'martllm.md',
     ],
   ],
   ['Troubleshoot', ['known-issues.md', 'logging.md', 'hang-debug.md', 'tmux.md', 'windows.md', 'migration.md']],
