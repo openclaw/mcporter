@@ -2,6 +2,8 @@
 
 ## [0.20.2] - Unreleased
 
+- Schedule weekly dependency updates with the existing two-day npm cooldown and a seven-day cooldown for GitHub Actions.
+
 ## [0.20.1] - 2026-12-23
 
 **Highlights:** `serve --http` now checks the request host and browser origin. Forwarded ports work directly with `localhost` and IP addresses. You can allow specific container, LAN and proxy names.
