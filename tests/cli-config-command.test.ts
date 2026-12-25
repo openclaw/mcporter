@@ -45,6 +45,41 @@ describe('mcporter config CLI', () => {
     expect(linear?.baseUrl).toBe('https://linear.app/mcp');
   });
 
+  it('copies Codex headers only to the origin they were configured for', async () => {
+    const options = buildOptions({ configPath, rootDir: tempDir });
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation(captureLog(logs));
+    await fs.mkdir(path.join(tempDir, '.codex'));
+    await fs.writeFile(
+      path.join(tempDir, '.codex', 'config.toml'),
+      `[mcp_servers.remote]
+url = "https://\${MCPORTER_TEST_HOST}/mcp"
+http_headers = { "X-Key" = "a\\u001b[2Jb" }
+env_http_headers = { "X-Other" = "OTHER_KEY" }
+`
+    );
+    vi.stubEnv('MCPORTER_TEST_HOST', 'example.com');
+    const add = (name: string, url: string) =>
+      handleConfigCli(options, ['add', name, '--copy-from', 'codex:remote', '--url', url]);
+    await add('same', 'https://example.com/v2/mcp');
+    await add('moved', 'https://other.example/mcp');
+    await add('template', 'https://${MCPORTER_TEST_HOST}/v2/mcp');
+
+    const saved = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    expect(saved.mcpServers.same).toEqual({
+      baseUrl: 'https://example.com/v2/mcp',
+      httpHeaders: { 'X-Key': 'a\u001b[2Jb' },
+      envHttpHeaders: { 'X-Other': 'OTHER_KEY' },
+    });
+    expect(saved.mcpServers.moved).toEqual({ baseUrl: 'https://other.example/mcp' });
+    expect(saved.mcpServers.template).toEqual({ baseUrl: 'https://${MCPORTER_TEST_HOST}/v2/mcp' });
+
+    await handleConfigCli(options, ['get', 'same']);
+    expect(logs.join('\n')).toContain('X-Other: OTHER_KEY');
+    expect(logs.join('\n')).not.toContain('\u001b[2J');
+    vi.unstubAllEnvs();
+  });
+
   it('keeps token references through config add, Codex import, copy and export', async () => {
     const options = buildOptions({ configPath, rootDir: tempDir });
     const logs: string[] = [];

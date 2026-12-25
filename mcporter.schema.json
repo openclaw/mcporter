@@ -243,6 +243,26 @@
             "description": "Name of a required, nonblank token environment variable for HTTP/SSE. Adds Bearer unless already present (case-insensitive).",
             "type": "string"
           },
+          "httpHeaders": {
+            "description": "HTTP/SSE request headers sent as written, without placeholder expansion.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "envHttpHeaders": {
+            "description": "HTTP/SSE request header names mapped to environment variable names. An unset or blank variable falls back to httpHeaders, or omits the header.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "refresh": {
             "type": "object",
             "properties": {

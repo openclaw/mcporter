@@ -10,7 +10,7 @@ import type { ServerDefinition } from '../config.js';
 import { analyzeConnectionError } from '../error-classifier.js';
 import type { Logger } from '../logging.js';
 import { createOAuthSession, type OAuthSession } from '../oauth.js';
-import { materializeHeaders, withoutAuthorization } from '../runtime-header-utils.js';
+import { materializeHeaders, resolveNativeHeaders, withoutAuthorization } from '../runtime-header-utils.js';
 import { isUnauthorizedError, maybeEnableOAuth } from '../runtime-oauth-support.js';
 import { closeTransportAndWait } from '../runtime-process-utils.js';
 import { isStandaloneSseRequest, nodeHttp1Fetch, sseIsolatedFetch } from './node-http-fetch.js';
@@ -78,11 +78,58 @@ function createHttpTransportOptions(
 ): ResolvedHttpTransportOptions {
   const resolvedHeaders = materializeHeaders(definition);
   const effectiveHeaders = shouldEstablishOAuth ? withoutAuthorization(resolvedHeaders) : resolvedHeaders;
-  const trackedFetch = trackStandaloneSseFetch(resolveHttpFetchOverride(definition));
+  const allNativeHeaders = resolveNativeHeaders(definition);
+  const nativeHeaders = (shouldEstablishOAuth ? withoutAuthorization(allNativeHeaders) : allNativeHeaders) ?? {};
+  const hasNativeHeaders = Object.keys(nativeHeaders).length > 0;
+  const sharedHeaders: Record<string, string> = {};
+  const mcpHeaders: Record<string, string> = {};
+  for (const [name, value] of Object.entries(effectiveHeaders ?? {})) {
+    // An inherited text/event-stream Accept would make OAuth metadata requests look like MCP streams.
+    const mcpOnly = Object.hasOwn(nativeHeaders, name) || (hasNativeHeaders && name.toLowerCase() === 'accept');
+    (mcpOnly ? mcpHeaders : sharedHeaders)[name] = value;
+  }
+  const trackedFetch = trackStandaloneSseFetch(
+    addHeadersToMcpRequests(mcpHeaders, resolveHttpFetchOverride(definition))
+  );
   return {
-    requestInit: effectiveHeaders ? { headers: effectiveHeaders as HeadersInit } : undefined,
+    requestInit: Object.keys(sharedHeaders).length ? { headers: sharedHeaders } : undefined,
     fetch: trackedFetch.fetch,
     standaloneSseStarted: trackedFetch.started,
+  };
+}
+
+function splitMediaTypes(accept: string): string[] {
+  return accept
+    .split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+    .map((type) => type.trim())
+    .filter(Boolean);
+}
+
+function isMcpRequest(init: RequestInit): boolean {
+  if (init.method === 'DELETE' || isStandaloneSseRequest(init)) return true;
+  return init.method === 'POST' && typeof init.body === 'string' && init.body.includes('"jsonrpc":');
+}
+
+// The SDK merges requestInit into OAuth requests too, so headers meant only for the MCP server are added here.
+function addHeadersToMcpRequests(
+  added: Record<string, string>,
+  fetchOverride: FetchLike | undefined
+): FetchLike | undefined {
+  if (Object.keys(added).length === 0) return fetchOverride;
+  const baseFetch: FetchLike = fetchOverride ?? ((input, init) => fetch(input, init));
+  return (input, init = {}) => {
+    if (!isMcpRequest(init)) return baseFetch(input, init);
+    const headers = new Headers(init.headers);
+    for (const [name, value] of Object.entries(added)) {
+      if (name.toLowerCase() === 'accept') {
+        const configured = new Set(splitMediaTypes(value.toLowerCase()));
+        const required = splitMediaTypes(headers.get(name) ?? '').filter((type) => !configured.has(type.toLowerCase()));
+        headers.set(name, [value, ...required].join(', '));
+      } else if (!headers.has(name)) {
+        headers.set(name, value);
+      }
+    }
+    return baseFetch(input, { ...init, headers });
   };
 }
 

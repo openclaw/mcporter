@@ -69,6 +69,7 @@ interface ViewEpoch {
     clientInfo?: { name: string; version: string };
     relayIdentityVersion?: number;
     supportsBearerTokenEnv?: boolean;
+    supportsHttpHeaders?: boolean;
     daemonGeneration?: string;
   }>;
   registration?: Promise<{ view: string; generation: string }>;
@@ -206,20 +207,34 @@ export class DaemonClient {
           clientInfo: epoch.clientInfo,
           relayIdentityVersion: daemon.relayRuntimeIdentityVersion,
           supportsBearerTokenEnv: daemon.supportsBearerTokenEnv,
+          supportsHttpHeaders: daemon.supportsHttpHeaders,
           daemonGeneration: daemon.generation,
         };
       })().catch((error) => {
         void this.retire(epoch).catch(() => {});
         throw error;
       });
-      const { relayIdentityVersion, supportsBearerTokenEnv, daemonGeneration, ...registrationParams } =
-        await epoch.registrationParams;
+      const {
+        relayIdentityVersion,
+        supportsBearerTokenEnv,
+        supportsHttpHeaders,
+        daemonGeneration,
+        ...registrationParams
+      } = await epoch.registrationParams;
       const target = registrationParams.definitions.find((definition) => definition.name === params.server);
       const needsBearerTokenEnv = target?.command.kind === 'http' && Boolean(target.bearerTokenEnv);
       if (needsBearerTokenEnv && !supportsBearerTokenEnv) {
         void this.retire(epoch).catch(() => {});
         throw new Error(
           "The running MCPorter daemon cannot apply bearerTokenEnv correctly. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client."
+        );
+      }
+      const needsHttpHeaders =
+        target?.command.kind === 'http' && Object.keys({ ...target.httpHeaders, ...target.envHttpHeaders }).length > 0;
+      if (needsHttpHeaders && !supportsHttpHeaders) {
+        void this.retire(epoch).catch(() => {});
+        throw new Error(
+          "The running MCPorter daemon cannot apply httpHeaders or envHttpHeaders. Wait for active calls to finish, run 'mcporter daemon stop', and retry with the updated client."
         );
       }
       const needsRelayOwner = target && isExistingChromeDefinition(target);
@@ -238,7 +253,7 @@ export class DaemonClient {
         void this.retire(epoch).catch(() => {});
         throw error;
       }
-      if ((needsRelayOwner || needsBearerTokenEnv) && handle.generation !== daemonGeneration)
+      if ((needsRelayOwner || needsBearerTokenEnv || needsHttpHeaders) && handle.generation !== daemonGeneration)
         throw Object.assign(new Error('Daemon generation changed before registration. The request was not replayed.'), {
           code: 'daemon_generation_changed',
         });
