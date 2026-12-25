@@ -100,6 +100,22 @@ const RawRefreshSchema = z
   })
   .describe('Refreshable bearer token settings');
 
+export function stringEntries(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return Object.fromEntries(Object.entries(value).filter((entry) => typeof entry[1] === 'string'));
+}
+
+// Older versions ignored these fields, so a malformed saved value must not stop the config from loading.
+const NativeHeaderMapSchema = z.preprocess(stringEntries, z.record(z.string(), z.string()).optional()).optional();
+
+const HttpHeadersSchema = NativeHeaderMapSchema.describe(
+  'HTTP/SSE request headers sent as written, without placeholder expansion.'
+);
+
+const EnvHttpHeadersSchema = NativeHeaderMapSchema.describe(
+  'HTTP/SSE request header names mapped to environment variable names. An unset or blank variable falls back to httpHeaders, or omits the header.'
+);
+
 const BearerTokenEnvSchema = z
   .string()
   .optional()
@@ -200,6 +216,8 @@ export const RawEntrySchema = z
     bearer_token: z.string().optional().describe('Static bearer token for authentication (snake_case)'),
     bearerTokenEnv: BearerTokenEnvSchema,
     bearer_token_env: BearerTokenEnvSchema,
+    httpHeaders: HttpHeadersSchema,
+    envHttpHeaders: EnvHttpHeadersSchema,
     refresh: RawRefreshSchema.optional(),
     httpFetch: RawHttpFetchSchema.optional().describe('HTTP fetch implementation for Streamable HTTP/SSE requests'),
     http_fetch: RawHttpFetchSchema.optional().describe('HTTP fetch implementation for Streamable HTTP/SSE requests'),
@@ -306,6 +324,10 @@ export interface ServerDefinition {
   readonly command: CommandSpec;
   readonly env?: Record<string, string>;
   readonly bearerTokenEnv?: string;
+  /** Sent as written; `headers` values are templates. */
+  readonly httpHeaders?: Record<string, string>;
+  /** Header name to environment variable name. */
+  readonly envHttpHeaders?: Record<string, string>;
   readonly auth?: string;
   readonly tokenCacheDir?: string;
   /** Vault encryption policy from the top-level config key; the env var overrides it. */

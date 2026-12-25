@@ -3,7 +3,7 @@ import path from 'node:path';
 import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
-import { expandHome } from '../../env.js';
+import { expandHome, resolveEnvPlaceholders } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -37,6 +37,10 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
   const entry: RawEntry = { ...baseEntry };
 
   applyTargetToEntry(entry, positionalTarget, flags);
+  if (baseEntry && !sameOrigin(baseEntry.baseUrl, entry.baseUrl)) {
+    delete entry.httpHeaders;
+    delete entry.envHttpHeaders;
+  }
   applyFlagsToEntry(entry, flags);
   validateTransportChoice(entry, flags.transport);
 
@@ -182,6 +186,17 @@ async function resolveBaseEntry(copyFrom: string | undefined, options: LoadConfi
     }
   }
   throw new CliUsageError(`Unable to find '${name}' in import '${kind}'.`);
+}
+
+function sameOrigin(source: string | undefined, target: string | undefined): boolean {
+  if (source === target) return true;
+  // A placeholder in the saved target could resolve to another origin later.
+  if (!source || !target || target.includes('$')) return false;
+  try {
+    return new URL(resolveEnvPlaceholders(source)).origin === new URL(target).origin;
+  } catch {
+    return false;
+  }
 }
 
 function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefined, flags: AddFlags): void {

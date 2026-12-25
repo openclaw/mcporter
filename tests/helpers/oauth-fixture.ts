@@ -8,13 +8,18 @@ export async function startOAuthFixture(
     scopes?: string[];
     challengeScope?: string;
     acceptAuthenticatedMcp?: boolean;
+    separateIssuer?: boolean;
+    omitResourceMetadata?: boolean;
   } = {}
 ) {
   let origin = '';
+  let issuer = '';
+  const requests: { path: string; headers: http.IncomingHttpHeaders }[] = [];
   const registrations: Record<string, unknown>[] = [];
   const tokenRequests: URLSearchParams[] = [];
-  const server = http.createServer(async (request, response) => {
+  const handler: http.RequestListener = async (request, response) => {
     const url = new URL(request.url ?? '/', origin);
+    requests.push({ path: url.pathname, headers: request.headers });
     const json = (body: unknown, status = 200) => {
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(body));
@@ -53,14 +58,14 @@ export async function startOAuthFixture(
         `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"${options.challengeScope ? `, scope="${options.challengeScope}"` : ''}`
       );
       json({ error: 'unauthorized' }, 401);
-    } else if (url.pathname.includes('.well-known/oauth-protected-resource')) {
-      json({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: options.scopes });
+    } else if (!options.omitResourceMetadata && url.pathname.includes('.well-known/oauth-protected-resource')) {
+      json({ resource: `${origin}/mcp`, authorization_servers: [issuer], scopes_supported: options.scopes });
     } else if (url.pathname.includes('.well-known/oauth-authorization-server')) {
       json({
-        issuer: origin,
-        authorization_endpoint: `${origin}/authorize`,
-        token_endpoint: `${origin}/token`,
-        registration_endpoint: `${origin}/register`,
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        registration_endpoint: `${issuer}/register`,
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
         token_endpoint_auth_methods_supported: ['none'],
@@ -78,27 +83,40 @@ export async function startOAuthFixture(
         },
         201
       );
-    } else if (url.pathname === '/token' && request.method === 'POST') {
+    } else if (
+      url.pathname === '/token' &&
+      request.method === 'POST' &&
+      request.headers['content-type'] === 'application/x-www-form-urlencoded'
+    ) {
       tokenRequests.push(new URLSearchParams(await readBody(request)));
       json({ access_token: 'synthetic-access-token', token_type: 'Bearer', expires_in: 3600 });
     } else {
       json({ error: 'not_found' }, 404);
     }
-  });
+  };
+  const servers = [http.createServer(handler)];
+  if (options.separateIssuer) servers.push(http.createServer(handler));
+  const origins = await Promise.all(servers.map(listen));
+  origin = origins[0]!;
+  issuer = origins.at(-1)!;
+  return {
+    serverUrl: `${origin}/mcp`,
+    requests,
+    registrations,
+    tokenRequests,
+    close: async () => {
+      for (const server of servers) server.closeAllConnections();
+      await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+    },
+  };
+}
+
+async function listen(server: http.Server): Promise<string> {
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return {
-    serverUrl: `${origin}/mcp`,
-    registrations,
-    tokenRequests,
-    close: async () => {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
 async function readBody(request: http.IncomingMessage): Promise<string> {

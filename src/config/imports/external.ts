@@ -3,7 +3,7 @@ import path from 'node:path';
 import { parse as parseToml } from '@iarna/toml';
 import { buildHeaders } from '../../config-normalize.js';
 import type { ImportKind, RawEntry } from '../../config-schema.js';
-import { RawEntrySchema } from '../../config-schema.js';
+import { RawEntrySchema, stringEntries } from '../../config-schema.js';
 import { pathExistsAsync } from '../path-discovery.js';
 import { normalizeProjectPath, pathsEqual } from './paths-utils.js';
 import { isRecord, parseJsonBuffer } from './shared.js';
@@ -88,6 +88,10 @@ function extractFromCodexConfig(raw: Record<string, unknown>): Map<string, RawEn
       bearerTokenEnv: record.bearerTokenEnv ?? record.bearer_token_env ?? record.bearer_token_env_var,
     });
     if (entry) {
+      const httpHeaders = stringEntries(record.http_headers);
+      const envHttpHeaders = stringEntries(record.env_http_headers);
+      if (httpHeaders) entry.httpHeaders = httpHeaders;
+      if (envHttpHeaders) entry.envHttpHeaders = envHttpHeaders;
       map.set(name, entry);
     }
   }

@@ -51,10 +51,13 @@ export function normalizeServerEntry(
   let command: CommandSpec;
 
   if (httpUrl) {
+    const headers = buildHeaders(raw.headers, raw.bearerToken ?? raw.bearer_token, bearerTokenEnv);
+    const nativeAccept = [raw.httpHeaders, raw.envHttpHeaders].some(hasAcceptHeader) && !hasAcceptHeader(headers);
     command = {
       kind: 'http',
       url: new URL(httpUrl),
-      headers: ensureHttpAcceptHeader(buildHeaders(raw.headers, raw.bearerToken ?? raw.bearer_token, bearerTokenEnv)),
+      // The transport adds the required media types to an Accept that only the native maps set.
+      headers: nativeAccept ? headers : ensureHttpAcceptHeader(headers),
     };
   } else if (stdio) {
     command = {
@@ -83,6 +86,8 @@ export function normalizeServerEntry(
     command,
     env,
     bearerTokenEnv,
+    httpHeaders: raw.httpHeaders,
+    envHttpHeaders: raw.envHttpHeaders,
     auth,
     tokenCacheDir,
     clientName,
@@ -148,11 +153,10 @@ function resolveConfigEnvValue(
 }
 
 function shouldDeferEnvResolution(pathSegments: readonly string[]): boolean {
-  const [root] = pathSegments;
+  const [root = ''] = pathSegments;
   const field = pathSegments.at(-1) ?? '';
   return (
-    root === 'headers' ||
-    root === 'env' ||
+    ['headers', 'httpHeaders', 'envHttpHeaders', 'env'].includes(root) ||
     field === 'bearerToken' ||
     field === 'bearer_token' ||
     field.endsWith('Env') ||
@@ -271,6 +275,10 @@ export function buildHeaders(
   if (bearerTokenEnv) return withoutAuthorization(configured);
   if (bearerToken) return { ...withoutAuthorization(configured), Authorization: `Bearer ${bearerToken}` };
   return configured;
+}
+
+function hasAcceptHeader(headers?: Record<string, string>): boolean {
+  return Object.keys(headers ?? {}).some((key) => key.toLowerCase() === 'accept');
 }
 
 function ensureHttpAcceptHeader(headers?: Record<string, string>): Record<string, string> | undefined {

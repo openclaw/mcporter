@@ -65,6 +65,41 @@ it('requires bearer support only for the selected HTTP target and rechecks it af
   }
 });
 
+it('refuses to send native headers through a daemon that would drop them', async () => {
+  const f = await singletonFixture();
+  const client = f.client();
+  client.setDefinitions([
+    {
+      name: 'remote',
+      command: { kind: 'http', url: new URL('http://127.0.0.1:1/mcp') },
+      lifecycle: { mode: 'keep-alive' },
+      envHttpHeaders: { 'X-Api-Key': 'FIXTURE_KEY' },
+    },
+    {
+      name: 'empty',
+      command: { kind: 'http', url: new URL('http://127.0.0.1:1/mcp') },
+      lifecycle: { mode: 'keep-alive' },
+      httpHeaders: {},
+    },
+  ]);
+  const send = rpc.requestDaemon;
+  const spy = vi.spyOn(rpc, 'requestDaemon').mockImplementation(async (...args) => {
+    const response = await send(...args);
+    if (args[1].method === 'status' && response.ok && typeof response.result === 'object')
+      return { ...response, result: { ...response.result, supportsHttpHeaders: undefined } };
+    return response;
+  });
+  try {
+    await expect(client.listTools({ server: 'remote' })).rejects.toThrow(/envHttpHeaders.*mcporter daemon stop/);
+    expect(spy.mock.calls.some(([, request]) => request.method === 'listTools')).toBe(false);
+    await expect(client.listTools({ server: 'empty' })).rejects.not.toThrow(/mcporter daemon stop/);
+  } finally {
+    spy.mockRestore();
+    await client.release();
+    await f.close();
+  }
+});
+
 it('reports required bearer variable names through the daemon without exposing invalid values', async () => {
   const f = await singletonFixture();
   const client = f.client();

@@ -215,6 +215,8 @@ export function normalizeDefinition(def: DefinitionInput): ServerDefinition {
         : command,
     env,
     bearerTokenEnv,
+    httpHeaders: toStringRecord(record.httpHeaders),
+    envHttpHeaders: toStringRecord(record.envHttpHeaders),
     auth,
     tokenCacheDir,
     clientName,

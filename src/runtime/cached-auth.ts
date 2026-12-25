@@ -29,7 +29,8 @@ function hasAuthorizationHeader(headers: Record<string, string> | undefined): bo
 function hasUsableStaticAuthorization(definition: ServerDefinition): boolean {
   if (definition.command.kind !== 'http') return false;
   if (definition.bearerTokenEnv) return true;
-  if (!hasAuthorizationHeader(definition.command.headers)) return false;
+  const { command, httpHeaders, envHttpHeaders } = definition;
+  if (![command.headers, httpHeaders, envHttpHeaders].some(hasAuthorizationHeader)) return false;
   const resolved = materializeHeaders(definition);
   return Object.entries(resolved ?? {}).some(
     ([key, value]) => isAuthorizationHeaderName(key) && hasUsableAuthorizationCredential(value)

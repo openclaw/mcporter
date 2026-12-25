@@ -169,6 +169,7 @@ export interface StatusResult {
   readonly bootIdentity?: BootIdentity;
   readonly numericPrecision?: 'reject-unsupported';
   readonly supportsBearerTokenEnv?: boolean;
+  readonly supportsHttpHeaders?: boolean;
   readonly generation?: string;
   readonly views?: number;
   readonly browserOwner?: { readonly connectionId: string; readonly state: string };

@@ -225,6 +225,8 @@ Server definition fields (subset of what `RawEntrySchema` accepts):
 | `env`                                           | Key/value pairs applied when launching stdio commands. Supports `${VAR}` interpolation and `${VAR:-fallback}` defaults. Existing process env values win over fallbacks.                                                                                                                                                                                         |
 | `headers`                                       | Request headers for HTTP/SSE transports. Values can reference `$env:VAR` or `${VAR}` placeholders, which must be set at runtime or mcporter aborts with a helpful error.                                                                                                                                                                                        |
 | `bearerTokenEnv` / `bearer_token_env`           | Name of the environment variable holding an HTTP/SSE [bearer token](#bearer-tokens-from-the-environment).                                                                                                                                                                                                                                                       |
+| `httpHeaders`                                   | HTTP/SSE request headers [sent as written](#literal-headers-and-headers-from-the-environment), without placeholder expansion.                                                                                                                                                                                                                                   |
+| `envHttpHeaders`                                | HTTP/SSE header names mapped to [environment variable names](#literal-headers-and-headers-from-the-environment). Unset or blank variables are optional.                                                                                                                                                                                                         |
 | `auth`                                          | Recognizes `oauth` and `refreshable_bearer`. `oauth` runs the browser/client OAuth flow for HTTP transports; `refreshable_bearer` refreshes cached bearer tokens non-interactively before connecting.                                                                                                                                                           |
 | `tokenCacheDir`                                 | Directory for OAuth tokens and schema caches; still honored, but mcporter now keeps a centralized vault in `~/.mcporter/credentials.json` or `$XDG_DATA_HOME/mcporter/credentials.json` when set (legacy per-server caches are auto-migrated). Supports `~` expansion.                                                                                          |
 | `clientName`                                    | Optional identifier some servers use for telemetry/audience segmentation.                                                                                                                                                                                                                                                                                       |
@@ -253,6 +255,32 @@ Use `mcporter config add example https://example.com/mcp --bearer-token-env EXAM
 For another scheme or a complete header value, use `"headers": { "Authorization": "$env:EXAMPLE_AUTH" }` on its own. Explicit header templates keep their existing substitution rules. Older imports copied as `$env:VAR` remain literal headers. To use a bare token with those entries, replace the header with `"bearerTokenEnv": "VAR"` or copy the original import again.
 
 For keep-alive HTTP servers, an older running daemon cannot apply this setting. If the client reports that the daemon needs updating, let active calls finish, run `mcporter daemon stop`, then retry with the updated client. Other servers can continue using the existing daemon.
+
+### Literal headers and headers from the environment
+
+`headers` values are templates. Two other fields follow Codex's `http_headers` and `env_http_headers`:
+
+```json
+{
+  "mcpServers": {
+    "example": {
+      "baseUrl": "https://example.com/mcp",
+      "httpHeaders": { "X-Region": "eu", "X-Api-Key": "static-key" },
+      "envHttpHeaders": { "X-Api-Key": "EXAMPLE_API_KEY" }
+    }
+  }
+}
+```
+
+- `httpHeaders` values are sent as written. Text such as `${VAR}` is not expanded.
+- `envHttpHeaders` maps a header name to an environment variable name. If the variable is unset or blank, the `httpHeaders` value for that header is used. With no such value, the header is left out.
+- Names are matched regardless of case. A header also set in `headers`, `bearerToken` or `bearerTokenEnv` uses that value instead.
+- Entries that are not valid HTTP headers are skipped.
+- Both fields are sent only with MCP requests, not with OAuth discovery, registration or token requests.
+- mcporter 0.20.1 and older ignored these two names. If a saved config already has them, they now take effect.
+- Saved configs and generated CLIs contain `httpHeaders` values in full. Use `envHttpHeaders` for secrets before you share either.
+
+As with `bearerTokenEnv`, an older running daemon cannot apply these fields to keep-alive servers and must be stopped first.
 
 ### Keep-alive idle timeout
 

@@ -62,6 +62,7 @@ export async function runDaemonHost(options: DaemonHostOptions): Promise<DaemonH
     ...broker.status(),
     numericPrecision: 'reject-unsupported',
     supportsBearerTokenEnv: true,
+    supportsHttpHeaders: true,
     idleTimeoutMs: canonical.idleTimeoutMs,
     idleShutdownBlocked: !broker.canIdleShutdown(),
   });

@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readExternalEntries } from '../src/config-imports.js';
+import { normalizeServerEntry } from '../src/config-normalize.js';
+import { RawEntrySchema, type ServerSource } from '../src/config-schema.js';
+import { materializeHeaders } from '../src/runtime-header-utils.js';
 
 describe('rich external config imports', () => {
   let tempDir: string;
@@ -79,6 +82,59 @@ describe('rich external config imports', () => {
         refreshSkewSeconds: 30,
       },
     });
+  });
+
+  it('imports Codex http_headers and env_http_headers', async () => {
+    const configPath = path.join(tempDir, 'config.toml');
+    await fs.writeFile(
+      configPath,
+      `[mcp_servers.docs]
+url = "https://example.com/mcp"
+http_headers = { "X-Literal" = "$env:HOME \${HOME}", "X-Api-Key" = "static}", "X-Count" = 1 }
+env_http_headers = { "x-api-key" = "DOCS_API_KEY" }
+`
+    );
+    const source: ServerSource = { kind: 'local', path: configPath };
+
+    const entries = await readExternalEntries(configPath, { importKind: 'codex' });
+    const definition = normalizeServerEntry('docs', entries!.get('docs')!, tempDir, source, [source]);
+
+    expect(materializeHeaders({ ...definition, env: { DOCS_API_KEY: 'secret' } })).toEqual({
+      accept: 'application/json, text/event-stream',
+      'X-Literal': '$env:HOME ${HOME}',
+      'x-api-key': 'secret',
+    });
+    expect(materializeHeaders({ ...definition, env: {} })).toMatchObject({ 'X-Api-Key': 'static}' });
+  });
+
+  it('keeps an Accept header from Codex instead of the default', async () => {
+    const configPath = path.join(tempDir, 'config.toml');
+    const source: ServerSource = { kind: 'local', path: configPath };
+    await fs.writeFile(
+      configPath,
+      `[mcp_servers.docs]
+url = "https://example.com/mcp"
+http_headers = { Accept = "application/json, text/event-stream, application/vnd.docs+json" }
+`
+    );
+
+    const entries = await readExternalEntries(configPath, { importKind: 'codex' });
+    const definition = normalizeServerEntry('docs', entries!.get('docs')!, tempDir, source, [source]);
+
+    expect(materializeHeaders(definition)).toEqual({
+      Accept: 'application/json, text/event-stream, application/vnd.docs+json',
+    });
+  });
+
+  it.each([
+    [null, undefined],
+    ['text', undefined],
+    [['X-Key'], undefined],
+    [{ 'X-Key': 'value', 'X-Count': 1 }, { 'X-Key': 'value' }],
+  ])('loads a config whose native headers are %j', (saved, expected) => {
+    const entry = RawEntrySchema.parse({ url: 'https://example.com', httpHeaders: saved, envHttpHeaders: saved });
+    expect(entry.httpHeaders).toEqual(expected);
+    expect(entry.envHttpHeaders).toEqual(expected);
   });
 
   it('returns empty maps for non-object JSON and TOML without mcp_servers', async () => {
