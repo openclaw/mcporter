@@ -83,6 +83,7 @@ You get a `.d.ts` interface and a `createServerProxy()`-backed factory. Calls re
 - [Floo organizations](floo.md) — use the same bearer token configuration from the CLI and TypeScript.
 - [Sofya web search](sofya-search.md) — search and fetch pages with an API key.
 - [Health Vietnam](health-vietnam.md) — pass nested JSON to a public calculator using synthetic inputs.
+- [Kling AI](kling-ai.md) — pick the Global or China Mainland endpoint and discover tools with OAuth.
 - [Configuration](config.md) — `mcporter.json` schema, env interpolation, OAuth fields.
 - [Ad-hoc connections](adhoc.md) — point at any MCP endpoint without editing config.
 - [Agent skills](agent-skills.md) — wiring per-server skills into a coding agent.
