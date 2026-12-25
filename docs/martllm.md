@@ -38,4 +38,4 @@ Generating images, videos, music and speech uses the signed-in server at `https:
 }
 ```
 
-These calls spend from the account's prepaid balance. Run `quote` first and send its `max_cost` with the request: MartLLM never bills a request above the `max_cost` it was sent with, and a request that fails costs nothing. A wrong key fails at `initialize` with HTTP 401, so no tools are listed.
+These calls spend from the account's prepaid balance. Run `quote` first and send its `max_cost` with the request: MartLLM refuses a request that could cost more than its `max_cost` before any charge (`400 max_cost_too_low`), and a failed request is not billed (both in MartLLM's published [llms.txt](https://martllm.com/llms.txt)). A wrong key fails at `initialize` with HTTP 401, so no tools are listed.
