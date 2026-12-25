@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "martllm": {
+      "baseUrl": "https://api.martllm.com/mcp/public",
+      "headers": { "User-Agent": "mcporter/martllm-example" }
+    }
+  },
+  "imports": []
+}
