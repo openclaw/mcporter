@@ -4,6 +4,7 @@ import path from 'node:path';
 const ENV_DEFAULT_PATTERN = /^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-|:|-)?([^}]*)\}$/;
 const ENV_INTERPOLATION_PATTERN = /\\?\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}/g;
 const UNSUPPORTED_BRACED_ENV_PATTERN = /\$\{env:[^}]*\}/;
+const UNSUPPORTED_BRACED_ENV_PATTERN_GLOBAL = /\$\{env:[^}]*\}/g;
 const ENV_DIRECT_PREFIX = '$env:';
 
 export function expandHome(input: string, home = os.homedir()): string {
@@ -67,6 +68,36 @@ export function resolveEnvPlaceholders(value: string, env: NodeJS.ProcessEnv = p
   }
 
   return replaced;
+}
+
+export function hasEnvPlaceholder(value: string): boolean {
+  if (value.startsWith(ENV_DIRECT_PREFIX) || UNSUPPORTED_BRACED_ENV_PATTERN.test(value)) {
+    return true;
+  }
+  ENV_INTERPOLATION_PATTERN.lastIndex = 0;
+  const matched = ENV_INTERPOLATION_PATTERN.test(value);
+  ENV_INTERPOLATION_PATTERN.lastIndex = 0;
+  return matched;
+}
+
+export function canResolveToEmpty(value: string): boolean {
+  if (value.startsWith(ENV_DIRECT_PREFIX) || UNSUPPORTED_BRACED_ENV_PATTERN.test(value)) {
+    return true;
+  }
+  const resolvedWithDefaults = value.replace(
+    ENV_INTERPOLATION_PATTERN,
+    (_placeholder, _envName: string, fallback?: string) => fallback ?? ''
+  );
+  return resolvedWithDefaults.length === 0;
+}
+
+export function maskEnvPlaceholders(value: string, replacement: string): string {
+  if (value.startsWith(ENV_DIRECT_PREFIX)) {
+    return replacement;
+  }
+  return value
+    .replace(UNSUPPORTED_BRACED_ENV_PATTERN_GLOBAL, replacement)
+    .replace(ENV_INTERPOLATION_PATTERN, replacement);
 }
 
 function rejectUnsupportedBracedEnvPlaceholder(value: string): void {

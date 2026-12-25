@@ -3,7 +3,8 @@ import path from 'node:path';
 import { OAuthRequestedScopeSchema } from '../../config-schema.js';
 import type { LoadConfigOptions, RawEntry, ImportKind } from '../../config.js';
 import { pathsForImport, readExternalEntries } from '../../config-imports.js';
-import { expandHome } from '../../env.js';
+import { normalizeAuth, normalizeRefresh, parseCommandString } from '../../config-normalize.js';
+import { canResolveToEmpty, expandHome, hasEnvPlaceholder, maskEnvPlaceholders } from '../../env.js';
 import { mcporterDir } from '../../paths.js';
 import { withoutAuthorization } from '../../runtime-header-utils.js';
 import { CliUsageError } from '../errors.js';
@@ -34,9 +35,10 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
   const targetPath = resolveWriteTarget(flags, options.loadOptions);
 
   const baseEntry = await resolveBaseEntry(flags.copyFrom, options.loadOptions);
+  const isCopied = baseEntry !== null;
   const entry: RawEntry = { ...baseEntry };
 
-  applyTargetToEntry(entry, positionalTarget, flags);
+  const switchedToStdio = applyTargetToEntry(entry, positionalTarget, flags, isCopied);
   applyFlagsToEntry(entry, flags);
   validateTransportChoice(entry, flags.transport);
 
@@ -56,6 +58,10 @@ export async function handleAddCommand(options: ConfigCliOptions, args: string[]
 
   if (!hasHttpTarget && !hasCommandTarget) {
     throw new CliUsageError('Server definitions require either a --url/target or a stdio command.');
+  }
+
+  if (switchedToStdio && !hasHttpTarget && hasCommandTarget) {
+    validateStdioRefreshableBearerAuth(entry);
   }
 
   if (flags.dryRun) {
@@ -184,24 +190,66 @@ async function resolveBaseEntry(copyFrom: string | undefined, options: LoadConfi
   throw new CliUsageError(`Unable to find '${name}' in import '${kind}'.`);
 }
 
-function applyTargetToEntry(entry: RawEntry, positionalTarget: string | undefined, flags: AddFlags): void {
+function applyTargetToEntry(
+  entry: RawEntry,
+  positionalTarget: string | undefined,
+  flags: AddFlags,
+  isCopied: boolean
+): boolean {
+  const inheritedBaseUrl = entry.baseUrl;
+  const hasExplicitUrl = Boolean(flags.url || (positionalTarget && looksLikeHttp(positionalTarget)));
+  const explicitCommand = flags.url
+    ? undefined
+    : positionalTarget && !looksLikeHttp(positionalTarget)
+      ? positionalTarget
+      : (flags.stdio ?? flags.command);
+
   if (flags.url) {
-    entry.baseUrl = flags.url;
-    return;
-  }
-  if (flags.command) {
-    entry.command = flags.command;
-  }
-  if (flags.stdio) {
-    entry.command = flags.stdio;
-  }
-  if (positionalTarget) {
-    if (looksLikeHttp(positionalTarget)) {
-      entry.baseUrl = positionalTarget;
-    } else {
-      entry.command = positionalTarget;
+    if (isCopied && flags.args.length === 0 && flags.transport !== 'stdio' && !canResolveToEmpty(flags.url)) {
+      delete entry.command;
+      delete entry.args;
     }
+    entry.baseUrl = flags.url;
+    return false;
   }
+
+  let switchedToStdio = false;
+
+  if (explicitCommand !== undefined) {
+    if (
+      isCopied &&
+      !hasExplicitUrl &&
+      flags.transport !== 'http' &&
+      flags.transport !== 'sse' &&
+      hasFixedStdioExecutable(explicitCommand, flags.args.length)
+    ) {
+      if (inheritedBaseUrl) {
+        const keepInheritedArgs = canInheritStdioArgs(entry, inheritedBaseUrl, explicitCommand, flags.args.length);
+        delete entry.baseUrl;
+        switchedToStdio = true;
+        if (!keepInheritedArgs) {
+          delete entry.args;
+        }
+      }
+    }
+    entry.command = explicitCommand;
+  }
+
+  if (positionalTarget && looksLikeHttp(positionalTarget)) {
+    if (
+      isCopied &&
+      explicitCommand === undefined &&
+      flags.args.length === 0 &&
+      flags.transport !== 'stdio' &&
+      !canResolveToEmpty(positionalTarget)
+    ) {
+      delete entry.command;
+      delete entry.args;
+    }
+    entry.baseUrl = positionalTarget;
+  }
+
+  return switchedToStdio;
 }
 
 function applyFlagsToEntry(entry: RawEntry, flags: AddFlags): void {
@@ -246,6 +294,75 @@ function validateTransportChoice(entry: RawEntry, transport: AddFlags['transport
   }
   if ((transport === 'http' || transport === 'sse') && !isHttp) {
     throw new CliUsageError(`Transport '${transport}' requires a URL target.`);
+  }
+}
+
+function hasUsableStdioExecutable(command: string, explicitArgsCount: number): boolean {
+  if (command.trim().length === 0) {
+    return false;
+  }
+  if (explicitArgsCount > 0) {
+    return true;
+  }
+  const [executable] = parseCommandString(command);
+  return Boolean(executable);
+}
+
+const ENV_PLACEHOLDER_SENTINEL = '__MCPORTER_ENV_PLACEHOLDER__';
+
+function hasFixedStdioExecutable(command: string, explicitArgsCount: number): boolean {
+  if (!hasUsableStdioExecutable(command, explicitArgsCount)) {
+    return false;
+  }
+  if (explicitArgsCount > 0) {
+    return !hasEnvPlaceholder(command);
+  }
+  const [executable] = parseCommandString(maskEnvPlaceholders(command, ENV_PLACEHOLDER_SENTINEL));
+  return Boolean(executable && !executable.includes(ENV_PLACEHOLDER_SENTINEL));
+}
+
+function canInheritStdioArgs(
+  entry: RawEntry,
+  inheritedBaseUrl: string,
+  explicitCommand: string,
+  explicitArgsCount: number
+): boolean {
+  if (explicitArgsCount > 0) {
+    return false;
+  }
+  if (typeof entry.command !== 'string' || !hasUsableStdioExecutable(entry.command, 0)) {
+    return false;
+  }
+  if (!canResolveToEmpty(inheritedBaseUrl)) {
+    return false;
+  }
+  return isSingleOrPathCommand(explicitCommand);
+}
+
+function isSingleOrPathCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (parseCommandString(maskEnvPlaceholders(trimmed, ENV_PLACEHOLDER_SENTINEL)).length === 1) {
+    return true;
+  }
+  return (
+    /^[A-Za-z]:[\\/]/.test(trimmed) ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('~/')
+  );
+}
+
+function validateStdioRefreshableBearerAuth(entry: RawEntry): void {
+  const auth = normalizeAuth(entry.auth);
+  if (auth !== 'refreshable_bearer') {
+    return;
+  }
+  const refresh = normalizeRefresh(entry.refresh);
+  if (!refresh?.accessTokenEnv) {
+    throw new CliUsageError(
+      "Auth mode 'refreshable_bearer' for stdio servers requires refresh.tokenEndpoint and refresh.accessTokenEnv. Configure them on the source entry or pass --auth to override it."
+    );
   }
 }
 
