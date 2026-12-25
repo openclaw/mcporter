@@ -24,7 +24,7 @@ node dist/cli.js --config examples/martllm/mcporter.json call martllm.quote \
 
 ## Make things with a key
 
-Generating images, videos, music and speech uses the signed-in server at `https://api.martllm.com/mcp`, which lists its tools without a key but answers tool calls only with one. Create a key on the [keys page](https://martllm.com/signup?ref=agent:mcporter&next=/dashboard/keys), set `MARTLLM_API_KEY` in your environment and keep it out of the configuration file:
+Generating images, videos, music and speech uses the signed-in server at `https://api.martllm.com/mcp`, which lists its tools without a key but answers tool calls only with one. Create a key on the [keys page](https://martllm.com/dashboard/keys), set `MARTLLM_API_KEY` in your environment and keep it out of the configuration file:
 
 ```json
 {
