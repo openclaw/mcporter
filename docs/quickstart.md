@@ -51,7 +51,7 @@ npx mcporter resource my-resource-server                          # list resourc
 npx mcporter resource my-resource-server file:///path/to/spec.md  # read a resource
 ```
 
-Output formatting is shared with `mcporter call` (`--output`, `--json`, `--raw`).
+Use `--output json` or `--raw` with either `resource` or `call`. On `resource`, `--json` is shorthand for `--output json`. On `call`, `--json` takes a JSON object as tool input.
 
 ## 5. Generate a standalone CLI
 
