@@ -4,7 +4,11 @@ import { handleDaemonCli, printDaemonHelp } from '../daemon-command.js';
 import { CliUsageError } from '../errors.js';
 import { beforeSeparator, expectValue, isOptionToken, readOption } from '../flag-utils.js';
 
-export async function runGeneratedCli(program: Command, argv: string[]): Promise<void> {
+export async function runGeneratedCli(
+  program: Command,
+  argv: string[],
+  legacyHelpFlags?: ReadonlyMap<string, string>
+): Promise<void> {
   const tokens = beforeSeparator(argv);
   const literalTail = argv.slice(tokens.length);
   const findTool = (name: string) =>
@@ -13,7 +17,10 @@ export async function runGeneratedCli(program: Command, argv: string[]): Promise
   const help = tokens.includes('--help') || tokens.includes('-h') || prefix;
   let tool: Command | undefined;
   for (let index = prefix ? 1 : 0; index < tokens.length; index++) {
-    const { flag, value, width } = readOption(tokens, index);
+    const { flag: inputFlag, value, width } = readOption(tokens, index);
+    const alias = tool && inputFlag === '--help' && width === 1 ? legacyHelpFlags?.get(tool.name()) : undefined;
+    const flag = alias ?? inputFlag;
+    if (alias) tokens[index] = `${alias}=${value}`;
     if (!tool && flag === 'daemon') {
       const target = helpTarget(argv);
       if (target) {
