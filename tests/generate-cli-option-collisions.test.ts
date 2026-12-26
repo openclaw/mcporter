@@ -13,10 +13,9 @@ it('keeps colliding flags and Commander storage keys independent in a generated 
   const fixture = path.join(directory, 'server.mjs');
   const bundle = path.join(directory, 'cli.mjs');
   const properties = Object.fromEntries(
-    ['Query', 'query', 'query_2', 'query3', 'no_cache', 'nocache', 'raw', 'raw_2'].map((name) => [
-      name,
-      { type: 'string' },
-    ])
+    ['Query', 'query', 'query_2', 'query3', 'no_cache', 'nocache', 'raw', 'raw_2', 'output', 'timeout', 'help'].map(
+      (name) => [name, { type: name === 'timeout' ? 'integer' : 'string' }]
+    )
   );
   await fs.writeFile(
     fixture,
@@ -55,6 +54,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(help.stdout).toContain('--raw-3');
     expect(help.stdout).toContain('--raw-2');
     expect(help.stdout).toContain('--raw <json>');
+    expect(help.stdout).toContain('--output-2');
+    expect(help.stdout).toContain('--timeout-2');
+    expect(help.stdout).toContain('--help-2');
     await expect(
       execFileAsync(process.execPath, [bundle, 'echo', '--query', 'uppercase', '--query-4', 'lowercase'], {
         timeout: 10_000,
@@ -81,6 +83,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         'tool-value',
         '--raw-2',
         'natural-raw',
+        '--output-2',
+        'result.csv',
+        '--timeout-2',
+        '3500',
+        '--help-2',
+        'details',
+        '--output',
+        'json',
+        '--timeout',
+        '10000',
       ],
       { timeout: 10_000 }
     );
@@ -93,6 +105,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       nocache: 'plain',
       raw: 'tool-value',
       raw_2: 'natural-raw',
+      output: 'result.csv',
+      timeout: 3500,
+      help: 'details',
     });
     const absent = await execFileAsync(
       process.execPath,

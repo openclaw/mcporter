@@ -63,7 +63,9 @@ export async function generateCli(
       : { ...baseDefinition, description: derivedDescription };
   const embeddedDefinition = stripBuildSources(definition);
   const serializedDefinition = serializeDefinition(embeddedDefinition);
-  const toolMetadata: ToolMetadata[] = buildToolMetadataList(tools, { reservedOptionNames: ['raw'] });
+  const toolMetadata: ToolMetadata[] = buildToolMetadataList(tools, {
+    reservedOptionNames: ['raw', 'output', 'timeout', 'help'],
+  });
   const embeddedMetadata: CliArtifactMetadata = {
     schemaVersion: 1,
     generatedAt: REPRODUCIBLE_GENERATED_AT,

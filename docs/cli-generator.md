@@ -15,7 +15,7 @@ read_when:
 - Regenerate a CLI to refresh its plain help text. Whitespace in flag names becomes a hyphen. The underlying tool and argument names stay unchanged.
 - Quick start shows the required flags with `value` placeholders. Replace each placeholder with a value of the type shown in the tool's help.
 - MCP tool results with `isError: true` exit with status 1 in every output format while preserving the result on stdout. Successful calls exit with status 0.
-- `--raw <json>` supplies the complete tool arguments. A schema property named `raw` receives a suffixed flag (such as `--raw-2`); use generated help for its exact spelling.
+- `--raw <json>` supplies the complete tool arguments. Schema properties named `raw`, `output`, `timeout`, or `help` get suffixed flags. For example, `--output-2 result.csv --output json` sends `result.csv` to the tool and prints the result as JSON. After regenerating a CLI, check the tool’s `--help` for the exact flag names.
 - Background Bun and npm commands run without opening console windows on Windows.
 - Default timeout for tool calls is 30 seconds, overridable via `--timeout` with a positive integer in milliseconds. Generated CLIs reject invalid timeouts and accept only `text`, `markdown`, `json`, or `raw` for `--output`.
 - `--runtime node|bun` selects the generated runtime explicitly. When omitted, generation selects Bun if available, otherwise Node.js.
