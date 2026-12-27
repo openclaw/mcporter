@@ -59,6 +59,14 @@ beforeEach(() => {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(sourceVscode, target);
   }
+
+  const sourceZed = path.join(FIXTURE_ROOT, 'home', 'zed', 'settings.json');
+  const targetZed = pathsForImport('zed', path.join(fakeHomeDir, 'project'))[0];
+  if (!targetZed) {
+    throw new Error('Expected a Zed settings import path');
+  }
+  fs.mkdirSync(path.dirname(targetZed), { recursive: true });
+  fs.copyFileSync(sourceZed, targetZed);
 });
 
 afterEach(() => {
@@ -94,6 +102,7 @@ describe('config imports', () => {
       'shared',
       'vscode-only',
       'windsurf-only',
+      'zed-only',
     ]);
 
     const shared = servers.find((server) => server.name === 'shared');
@@ -199,6 +208,17 @@ describe('config imports', () => {
     ];
     expect(vscodeOnly?.source?.kind).toBe('import');
     expect(expectedVscodePaths).toContain(vscodeOnly?.source?.path);
+
+    const zedOnly = servers.find((server) => server.name === 'zed-only');
+    expect(zedOnly?.command.kind).toBe('stdio');
+    expect(zedOnly?.command.kind === 'stdio' ? zedOnly.command.command : undefined).toBe('zed-mcp');
+    expect(zedOnly?.command.kind === 'stdio' ? zedOnly.command.args : undefined).toEqual(['--run']);
+    const zedSettingsPath = pathsForImport('zed', path.join(ensureFakeHomeDir(), 'project'))[0];
+    expect(zedOnly?.source).toEqual({
+      kind: 'import',
+      path: zedSettingsPath,
+      importKind: 'zed',
+    });
   });
 
   it('falls back to user-level Claude settings when the project lacks .claude files', async () => {

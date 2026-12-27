@@ -1,0 +1,12 @@
+{
+  "theme": "One Dark",
+  "context_servers": {
+    "zed-only": {
+      "command": "zed-mcp",
+      "args": ["--run"],
+      "env": {
+        "ZED_FIXTURE": "true"
+      }
+    }
+  }
+}

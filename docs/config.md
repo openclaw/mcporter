@@ -19,7 +19,7 @@ read_when:
          "bearerTokenEnv": "LINEAR_API_KEY",
        },
      },
-     "imports": ["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode"],
+     "imports": ["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode", "zed"],
    }
    ```
    The `$schema` property enables IDE autocomplete and validation. Use the raw GitHub URL for the latest schema, or copy `mcporter.schema.json` locally.
@@ -60,7 +60,7 @@ MCPorter uses absolute XDG paths when set. Empty or relative values fall back to
 
 Imports fill missing names. The first valid import wins across layers, so changing the project import order cannot replace a server already loaded from the home layer. To override it, define that name in the project's `mcpServers`. Ad-hoc targets take precedence for the current command.
 
-Omit `imports` to use Cursor, Claude Code, Claude Desktop, Codex, Windsurf, OpenCode and VS Code in that order. A nonempty list gives the named sources priority, then checks the remaining defaults. Use `"imports": []` to disable imports for that layer.
+Omit `imports` to use Cursor, Claude Code, Claude Desktop, Codex, Windsurf, OpenCode, VS Code and Zed in that order. A nonempty list gives the named sources priority, then checks the remaining defaults. Use `"imports": []` to disable imports for that layer.
 
 `mcporter config get <name>` shows the origin of a definition. Imports are read-only. To edit one locally, copy it with `mcporter config import <kind> --copy` or `mcporter config add linear --copy-from claude-code:linear`.
 
@@ -117,6 +117,7 @@ Omit `imports` to use Cursor, Claude Code, Claude Desktop, Codex, Windsurf, Open
   - `windsurf`: Codeium’s Windsurf config under `%APPDATA%/Codeium/windsurf/mcp_config.json` or `~/.codeium/windsurf/mcp_config.json`.
   - `opencode`: Honors `OPENCODE_CONFIG` when set, then `<root>/opencode.json(c)`, `OPENCODE_CONFIG_DIR/opencode.json(c)`, and finally `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json(c)` (or `%APPDATA%/opencode/opencode.json(c)` on Windows). Both `.json` and `.jsonc` extensions are supported.
   - `vscode`: `Code/User/mcp.json` (stable + Insiders) inside the OS-appropriate config directory.
+  - `zed`: Zed's `context_servers` from `~/.config/zed/settings.json` (or `$XDG_CONFIG_HOME/zed/settings.json` on Linux), or `%APPDATA%/Zed/settings.json` on Windows. Project settings do not support MCP servers.
 - `--copy` writes selected entries into your local config; `--filter <substring>` narrows the import list; `--path <file>` lets you point at bespoke locations. Both valued flags reject missing or empty values before reading or copying entries.
 
 ### `mcporter config login <name|url>` / `logout`

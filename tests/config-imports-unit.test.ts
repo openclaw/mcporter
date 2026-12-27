@@ -49,6 +49,62 @@ describe('config import helpers', () => {
     expect(cursor?.headers?.Authorization).toBe('Bearer dev');
   });
 
+  it('parses Zed context_servers and ignores unrelated settings', async () => {
+    await fs.mkdir(TEMP_DIR, { recursive: true });
+    const jsonPath = path.join(TEMP_DIR, 'zed-settings.json');
+    await fs.writeFile(
+      jsonPath,
+      JSON.stringify({
+        theme: 'One Dark',
+        context_servers: {
+          local: {
+            command: 'zed-mcp',
+            args: ['--stdio'],
+            env: { ZED_MODE: 'test' },
+          },
+          remote: {
+            url: 'https://zed.local/mcp',
+            headers: { Authorization: 'Bearer zed-token' },
+          },
+        },
+        unrelated: {
+          command: 'must-not-import',
+        },
+      }),
+      'utf8'
+    );
+
+    const entries = await readExternalEntries(jsonPath, { importKind: 'zed' });
+
+    expect(entries?.get('local')).toMatchObject({
+      command: 'zed-mcp',
+      args: ['--stdio'],
+      env: { ZED_MODE: 'test' },
+    });
+    expect(entries?.get('remote')).toMatchObject({
+      baseUrl: 'https://zed.local/mcp',
+      headers: { Authorization: 'Bearer zed-token' },
+    });
+    expect(entries?.has('unrelated')).toBe(false);
+  });
+
+  it('does not treat root-level Zed settings as server entries without context_servers', async () => {
+    await fs.mkdir(TEMP_DIR, { recursive: true });
+    const jsonPath = path.join(TEMP_DIR, 'zed-settings-without-servers.json');
+    await fs.writeFile(
+      jsonPath,
+      JSON.stringify({
+        theme: 'One Dark',
+        agent: { command: 'not-an-mcp-server' },
+      }),
+      'utf8'
+    );
+
+    const entries = await readExternalEntries(jsonPath, { importKind: 'zed' });
+
+    expect(entries?.size ?? 0).toBe(0);
+  });
+
   it('parses Codex-style TOML configs', async () => {
     await fs.mkdir(TEMP_DIR, { recursive: true });
     const tomlPath = path.join(TEMP_DIR, 'codex.toml');

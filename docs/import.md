@@ -11,7 +11,7 @@ mcporter merges your local `config/mcporter.json` with editor- or tool-specific 
 
 ## Import Pipeline
 
-1. Each resolved home or project config layer supplies its own imports (an explicit `--config` selects only that file). A non-empty `"imports"` array puts those kinds first, followed by any omitted defaults. Without the array, the order is `["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode"]`.
+1. Each resolved home or project config layer supplies its own imports (an explicit `--config` selects only that file). A non-empty `"imports"` array puts those kinds first, followed by any omitted defaults. Without the array, the order is `["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode", "zed"]`.
 2. For each import kind, we read its candidate paths in order, starting with project-relative paths when supported. Every readable file contributes entries. Names collide on a “first wins” basis—once an imported name is merged, later imports with the same name are ignored unless the local config defines an override.
 3. Finally, any servers declared inside `mcpServers` take precedence over imports regardless of the order above.
 
@@ -25,6 +25,7 @@ Codex TOML files may start with a UTF-8 byte order mark, as can JSON imports.
   - Root-level dictionary where each key is a server (`{ "my-server": { ... } }`).
   - `{ "mcpServers": { ... } }` (Cursor-style).
   - `{ "servers": { ... } }` (older VS Code previews).
+- **Zed**: Zed's `settings.json` uses a `{ "context_servers": { ... } }` container. Only entries in that object are imported; other editor settings are ignored.
 - **TOML container**: Codex uses TOML files with `[mcp_servers.<name>]` tables. Only `.codex/config.toml` is recognized.
 - **Bearer tokens**: Codex's `bearer_token_env_var` and imported `bearerTokenEnv` or `bearer_token_env` fields map to [`bearerTokenEnv`](config.md#bearer-tokens-from-the-environment). Both `config import --copy` and `config add --copy-from` save the variable name. The runtime adds the Bearer scheme to a bare token and preserves any existing Bearer prefix regardless of case.
 - **Shared fields**: We convert JSON/TOML entries into mcporter’s schema, honoring `baseUrl`, `command` (string or array), `args`, `headers`, `env`, `bearerToken`, `bearerTokenEnv`, `description`, `tokenCacheDir`, `clientName`, `oauthClientId`, `oauthClientSecretEnv`, `oauthTokenEndpointAuthMethod`, and `auth`. Extra properties are ignored.
@@ -41,6 +42,7 @@ Codex TOML files may start with a UTF-8 byte order mark, as can JSON imports.
 | `windsurf`       | Codeium Windsurf      | JSON (`mcpServers`)              | —                                                                          | Windows: `%APPDATA%/Codeium/windsurf/mcp_config.json`<br>macOS/Linux: `~/.codeium/windsurf/mcp_config.json`                                                                                         | Global-only config managed by Codeium.                                                                                                 |
 | `opencode`       | OpenCode              | JSON/JSONC (`mcp`)               | `opencode.json`, `opencode.jsonc`                                          | `OPENCODE_CONFIG` override<br>`OPENCODE_CONFIG_DIR/opencode.json(c)`<br>macOS/Linux: `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json(c)`<br>Windows: `%APPDATA%/opencode/opencode.json(c)`    | Accepts comment-friendly `.jsonc` files and honors OpenCode’s precedence env vars.                                                     |
 | `vscode`         | VS Code MCP extension | JSON (`mcpServers` or `servers`) | —                                                                          | macOS: `~/Library/Application Support/Code(/Code - Insiders)/User/mcp.json`<br>Windows: `%APPDATA%/Code(/Code - Insiders)/User/mcp.json`<br>Linux: `~/.config/Code(/Code - Insiders)/User/mcp.json` | Stable precedes Insiders; later files contribute unique server names.                                                                  |
+| `zed`            | Zed                   | JSON (`context_servers`)         | —                                                                          | macOS: `~/.config/zed/settings.json`<br>Linux: `${XDG_CONFIG_HOME:-~/.config}/zed/settings.json`<br>Windows: `%APPDATA%/Zed/settings.json`                                                          | Imports user settings only; Zed project settings do not support MCP servers.                                                           |
 
 > Tip: mcporter resolves `~` and `$XDG_CONFIG_HOME` inside these paths automatically, so you can rely on the same `imports` list across platforms.
 >
@@ -48,7 +50,7 @@ Codex TOML files may start with a UTF-8 byte order mark, as can JSON imports.
 
 ## Default Order & Overrides
 
-- When `config/mcporter.json` omits the `"imports"` key, we load imports in this order: `["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode"]`.
+- When `config/mcporter.json` omits the `"imports"` key, we load imports in this order: `["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode", "zed"]`.
 - If you set a non-empty `"imports"` array, mcporter appends any missing defaults after your list, so shared presets stay available without extra JSON churn.
 - Set `"imports": []` to disable auto-merging entirely (handy for CI or projects that want deterministic configs).
 
