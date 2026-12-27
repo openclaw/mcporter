@@ -39,8 +39,13 @@ export function parseCallExpressionFragment(raw: string): ParsedCallExpression |
 
   for (const candidate of attempts) {
     try {
-      const expression = parseExpressionAt(`__call${candidate}`, 0, ACORN_OPTIONS);
+      const source = `__call${candidate}`;
+      const expression = parseExpressionAt(source, 0, ACORN_OPTIONS);
       if (expression.type === 'CallExpression') {
+        if (expression.end !== source.length) {
+          parseError = new Error('Unexpected tokens after call expression.');
+          continue;
+        }
         callExpression = expression;
         break;
       }
