@@ -49,7 +49,8 @@ function extractFromMcpJson(raw: unknown, options: ReadExternalEntryOptions, fil
   }
 
   const { importKind, projectRoot } = options;
-  const keys = importKind === 'opencode' ? ['mcp'] : ['mcpServers', 'servers', 'mcp'];
+  const keys =
+    importKind === 'opencode' ? ['mcp'] : importKind === 'zed' ? ['context_servers'] : ['mcpServers', 'servers', 'mcp'];
   const containers = keys.map((key) => raw[key]).filter(isRecord);
   if (!containers.length && allowsRootEntries(importKind, filePath)) containers.push(raw);
   for (const container of containers) addEntriesFromContainer(container, map);
@@ -64,7 +65,7 @@ function extractFromMcpJson(raw: unknown, options: ReadExternalEntryOptions, fil
 }
 
 function allowsRootEntries(kind: ImportKind | undefined, filePath?: string): boolean {
-  if (kind === 'opencode') return false;
+  if (kind === 'opencode' || kind === 'zed') return false;
   if (kind !== 'claude-code' || !filePath) return true;
   // Only legacy Claude files allow top-level servers. Settings files contain unrelated objects.
   const normalized = path.normalize(filePath);

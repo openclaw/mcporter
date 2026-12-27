@@ -427,7 +427,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "enum": ["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode"],
+        "enum": ["cursor", "claude-code", "claude-desktop", "codex", "windsurf", "opencode", "vscode", "zed"],
         "description": "Supported editor/client configurations to import MCP servers from"
       }
     },

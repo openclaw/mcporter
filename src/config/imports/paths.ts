@@ -30,6 +30,8 @@ export function pathsForImport(kind: ImportKind, rootDir: string): string[] {
       return opencodeConfigPaths(rootDir);
     case 'vscode':
       return dedupePaths([path.resolve(rootDir, '.vscode', 'mcp.json'), ...defaultVscodeConfigPaths()]);
+    case 'zed':
+      return defaultZedConfigPaths();
     default:
       return [];
   }
@@ -77,6 +79,16 @@ function defaultVscodeConfigPaths(): string[] {
     path.join(os.homedir(), '.config', 'Code', 'User', 'mcp.json'),
     path.join(os.homedir(), '.config', 'Code - Insiders', 'User', 'mcp.json'),
   ];
+}
+
+function defaultZedConfigPaths(): string[] {
+  const homeDir = os.homedir();
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA ?? path.join(homeDir, 'AppData', 'Roaming');
+    return [path.join(appData, 'Zed', 'settings.json')];
+  }
+  const configHome = process.env.XDG_CONFIG_HOME || path.join(homeDir, '.config');
+  return [path.join(configHome, 'zed', 'settings.json')];
 }
 
 function opencodeConfigPaths(rootDir: string): string[] {

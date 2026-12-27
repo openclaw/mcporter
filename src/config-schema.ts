@@ -8,7 +8,7 @@ export const OAuthRequestedScopeSchema = z
   );
 
 const ImportKindSchema = z
-  .enum(['cursor', 'claude-code', 'claude-desktop', 'codex', 'windsurf', 'opencode', 'vscode'])
+  .enum(['cursor', 'claude-code', 'claude-desktop', 'codex', 'windsurf', 'opencode', 'vscode', 'zed'])
   .describe('Supported editor/client configurations to import MCP servers from');
 
 export type ImportKind = z.infer<typeof ImportKindSchema>;
@@ -21,6 +21,7 @@ export const DEFAULT_IMPORTS: ImportKind[] = [
   'windsurf',
   'opencode',
   'vscode',
+  'zed',
 ];
 
 const RawLifecycleSchema = z

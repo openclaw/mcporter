@@ -46,4 +46,32 @@ describe('pathsForImport on Windows', () => {
     expect(paths).toContain(path.join(appData, 'Code', 'User', 'mcp.json'));
     expect(paths).toContain(path.join(appData, 'Code - Insiders', 'User', 'mcp.json'));
   });
+
+  it('uses the Windows Zed settings file for imports', () => {
+    const paths = pathsForImport('zed', 'C:/repo');
+    expect(paths).toEqual([path.join(appData, 'Zed', 'settings.json')]);
+  });
+});
+
+describe('pathsForImport on Linux', () => {
+  const originalXdgConfigHome = process.env.XDG_CONFIG_HOME;
+
+  beforeEach(() => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    vi.spyOn(os, 'homedir').mockReturnValue('/fake/home');
+    process.env.XDG_CONFIG_HOME = '/fake/xdg';
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (originalXdgConfigHome === undefined) {
+      delete process.env.XDG_CONFIG_HOME;
+    } else {
+      process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
+    }
+  });
+
+  it('uses the XDG Zed settings file for imports', () => {
+    expect(pathsForImport('zed', '/repo')).toEqual([path.join('/fake/xdg', 'zed', 'settings.json')]);
+  });
 });
