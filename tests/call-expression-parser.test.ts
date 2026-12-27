@@ -40,6 +40,13 @@ describe('parseCallExpressionFragment', () => {
     });
   });
 
+  it.each(['tool(1); other()', 'tool(1) trailing)'])(
+    'rejects trailing tokens after a call expression: %s',
+    (expression) => {
+      expect(() => parseCallExpressionFragment(expression)).toThrow('Unexpected tokens after call expression');
+    }
+  );
+
   it.each([
     ['', 'Expected a tool name'],
     ['tool(...items)', 'Spread elements are not supported'],
