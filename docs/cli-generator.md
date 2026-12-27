@@ -32,9 +32,14 @@ read_when:
 ## Usage Examples
 
 ```bash
-# Minimal: infer the name from the command URL and emit TypeScript (optionally bundle)
+# Minimal: infer the name from the command URL and write context7.ts
+npx mcporter generate-cli \
+  --command https://mcp.context7.com/mcp
+
+# Write a minified JavaScript bundle, context7.js, instead
 npx mcporter generate-cli \
   --command https://mcp.context7.com/mcp \
+  --bundle \
   --minify
 
 # Provide explicit name/description and compile a Bun binary (requires Bun)
@@ -53,7 +58,7 @@ chmod +x context7
 npx mcporter generate-cli --command "npx -y chrome-devtools-mcp@latest"
 ```
 
-- `--minify` shrinks the bundled output via the selected bundler (output defaults to `<server>.js`).
+- `--minify` shrinks the bundle that `--bundle` or `--compile` builds, using the selected bundler. Without either flag, the command still writes `<server>.ts`.
 - `--bundle` without a path writes `<server>.js` next to the template: in the working directory, or beside `--output` when you set it. Combined with `--compile`, `--bundle` needs an explicit path.
 - `--compile [path]` implies bundling and invokes `bun build --compile` to create the native executable (Bun only). When you omit the path, the compiled binary inherits the server name.
 - Use `--server '{...}'` when you need advanced configuration (headers, env vars, stdio commands, OAuth metadata).
