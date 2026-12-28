@@ -82,16 +82,23 @@ export function formatCallExpressionExample(
   options: GeneratedOption[],
   extra?: { callSelector?: string; maxLength?: number }
 ): string {
-  const assignments = options
+  const examples = options
     .map((option) => ({ option, literal: pickExampleLiteral(option) }))
-    .filter(({ option, literal }) => option.required || literal !== undefined)
-    .map(({ option, literal }) => {
-      const value = literal ?? buildFallbackLiteral(option);
-      return `${option.property}: ${terminalLiteral(value)}`;
-    });
+    .filter(({ option, literal }) => option.required || literal !== undefined);
+  const useObject = examples.some(
+    ({ option }) => !IDENTIFIER_PATTERN.test(option.property) || option.property.endsWith('$')
+  );
+  const assignments = examples.map(({ option, literal }) => {
+    const key = useObject ? terminalJson(option.property) : option.property;
+    const value = literal ?? buildFallbackLiteral(option);
+    return `${key}: ${terminalLiteral(value)}`;
+  });
 
   const selector = extra?.callSelector ?? serverName;
-  const render = (args: string[]) => `mcporter call ${shellQuote(`${selector}.${toolName}(${args.join(', ')})`)}`;
+  const render = (args: string[]) => {
+    const body = args.join(', ');
+    return `mcporter call ${shellQuote(`${selector}.${toolName}(${useObject ? `{${body}}` : body})`)}`;
+  };
   const example = render(assignments);
   if (!assignments.length || extra?.maxLength === undefined || example.length <= extra.maxLength) return example;
 

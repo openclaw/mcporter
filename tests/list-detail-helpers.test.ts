@@ -177,6 +177,23 @@ describe('formatFunctionSignature', () => {
 });
 
 describe('formatCallExpressionExample', () => {
+  it.each(['page-size', 'filter.name', 'first name', '0', 'unit$', 'a"b'])(
+    'round-trips the schema property %s through the call parser',
+    (property) => {
+      const options = extractOptions({
+        name: 'search',
+        inputSchema: {
+          type: 'object',
+          properties: { [property]: { type: 'integer', default: 25 } },
+          required: [property],
+        },
+      });
+      const example = formatCallExpressionExample('docs', 'search', options);
+      const expression = example.slice("mcporter call '".length, -1);
+      expect(parseCallArguments([expression]).args).toEqual({ [property]: 25 });
+    }
+  );
+
   it.each(['123', 'true', 'false'])('keeps string default %s typed as a string in runnable examples', (value) => {
     const options = extractOptions({
       name: 'search',
