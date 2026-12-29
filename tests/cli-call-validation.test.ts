@@ -99,6 +99,28 @@ describe('CLI call positional and schema validation', () => {
     );
   });
 
+  it('keeps scalar-looking long flags as single string array items', async () => {
+    const { runtime, callTool } = runtimeWith([
+      {
+        name: 'lookup',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            ids: { type: 'array', items: { type: 'string' } },
+            tags: { type: 'array', items: { type: 'string' } },
+            modes: { type: 'array', items: { type: 'string' } },
+            enabled: { type: ['array', 'boolean'], items: { type: 'string' } },
+          },
+        },
+      },
+    ]);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handleCall(runtime, ['demo.lookup', '--ids', '42', '--tags=false', '--modes', 'none', '--enabled', 'true']);
+
+    expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ ids: ['42'], tags: ['false'], modes: ['none'], enabled: true });
+  });
+
   it('does not reinterpret scalar flags when the advertised schema is incompatible', async () => {
     const { runtime, callTool } = runtimeWith([
       {

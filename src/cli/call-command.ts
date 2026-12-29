@@ -384,7 +384,8 @@ async function enforceSchemaAwareArgumentTypes(
   }
   for (const [key, rawValue] of Object.entries(arrayCandidates ?? {})) {
     if (typeof args[key] !== 'string') {
-      continue;
+      const property = schemaProperties?.[key] as { type?: unknown; items?: { type?: unknown } } | undefined;
+      if (property?.type !== 'array' || property.items?.type !== 'string') continue;
     }
     const descriptor = propertySchema(key);
     if (!schemaAllowsType(descriptor, 'array') || schemaAllowsType(descriptor, 'string') !== false) {
