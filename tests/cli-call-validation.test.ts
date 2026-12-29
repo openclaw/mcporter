@@ -121,6 +121,69 @@ describe('CLI call positional and schema validation', () => {
     expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ ids: ['42'], tags: ['false'], modes: ['none'], enabled: true });
   });
 
+  it.each([
+    { schema: { type: 'array', items: { type: 'string' } }, raw: '9007199254740992' },
+    { schema: { allOf: [{ type: 'array', items: { type: 'string' } }] }, raw: '42' },
+    { schema: { allOf: [{ type: 'array' }, { items: { type: 'string' } }] }, raw: '9007199254740992' },
+  ])('wraps scalar long flags for string arrays: $raw with $schema', async ({ schema, raw }) => {
+    const { runtime, callTool } = runtimeWith([
+      { name: 'lookup', inputSchema: { type: 'object', properties: { ids: schema } } },
+    ]);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handleCall(runtime, ['demo.lookup', '--ids', raw]);
+
+    expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ ids: [raw] });
+  });
+
+  it('preserves accepted scalars and explicit arrays with composed schemas', async () => {
+    const strings = { type: 'array', items: { type: 'string' } };
+    const { runtime, callTool } = runtimeWith([
+      {
+        name: 'lookup',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            ids: { anyOf: [strings, { type: 'integer' }] },
+            enabled: { allOf: [{ type: ['boolean', 'array'], items: { type: 'string' } }] },
+            modes: { anyOf: [strings, { type: 'null' }] },
+            tags: strings,
+          },
+        },
+      },
+    ]);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handleCall(runtime, [
+      'demo.lookup',
+      '--ids',
+      '42',
+      '--enabled',
+      'false',
+      '--modes',
+      'none',
+      '--tags',
+      '["a","b"]',
+    ]);
+
+    expect(callTool.mock.calls[0]?.[2]?.args).toEqual({ ids: 42, enabled: false, modes: null, tags: ['a', 'b'] });
+  });
+
+  it.each(['[9007199254740992]', '{"id":9007199254740992}'])(
+    'keeps precision errors for structured JSON passed to a string array: %s',
+    async (raw) => {
+      const { runtime, callTool } = runtimeWith([
+        {
+          name: 'lookup',
+          inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } } } },
+        },
+      ]);
+
+      await expect(handleCall(runtime, ['demo.lookup', '--ids', raw])).rejects.toThrow('Unsupported numeric precision');
+      expect(callTool).not.toHaveBeenCalled();
+    }
+  );
+
   it('does not reinterpret scalar flags when the advertised schema is incompatible', async () => {
     const { runtime, callTool } = runtimeWith([
       {
