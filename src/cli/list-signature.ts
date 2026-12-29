@@ -82,18 +82,33 @@ export function formatCallExpressionExample(
   options: GeneratedOption[],
   extra?: { callSelector?: string; maxLength?: number }
 ): string {
-  const assignments = options
+  const examples = options
     .map((option) => ({ option, literal: pickExampleLiteral(option) }))
-    .filter(({ option, literal }) => option.required || literal !== undefined)
-    .map(({ option, literal }) => {
-      const value = literal ?? buildFallbackLiteral(option);
-      return `${option.property}: ${terminalLiteral(value)}`;
+    .filter(({ option, literal }) => option.required || literal !== undefined);
+  const useObject = examples.some(
+    ({ option }) => !IDENTIFIER_PATTERN.test(option.property) || option.property.endsWith('$')
+  );
+  const formatAssignments = (compact: boolean) =>
+    examples.map(({ option, literal }) => {
+      const quoteKey = useObject && (!compact || !IDENTIFIER_PATTERN.test(option.property));
+      const key = quoteKey ? terminalJson(option.property) : option.property;
+      const value = terminalLiteral(literal ?? buildFallbackLiteral(option));
+      return compact ? `${key}:${value}` : `${key}: ${value}`;
     });
 
   const selector = extra?.callSelector ?? serverName;
-  const render = (args: string[]) => `mcporter call ${shellQuote(`${selector}.${toolName}(${args.join(', ')})`)}`;
+  const render = (args: string[], separator = ', ') => {
+    const body = args.join(separator);
+    return `mcporter call ${shellQuote(`${selector}.${toolName}(${useObject ? `{${body}}` : body})`)}`;
+  };
+  const assignments = formatAssignments(false);
   const example = render(assignments);
   if (!assignments.length || extra?.maxLength === undefined || example.length <= extra.maxLength) return example;
+
+  if (useObject) {
+    const compact = render(formatAssignments(true), ',');
+    if (compact.length <= extra.maxLength) return compact;
+  }
 
   const visible: string[] = [];
   for (const assignment of assignments) {

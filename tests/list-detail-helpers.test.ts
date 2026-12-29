@@ -177,6 +177,23 @@ describe('formatFunctionSignature', () => {
 });
 
 describe('formatCallExpressionExample', () => {
+  it.each(['page-size', 'filter.name', 'first name', '0', 'unit$', 'a"b'])(
+    'round-trips the schema property %s through the call parser',
+    (property) => {
+      const options = extractOptions({
+        name: 'search',
+        inputSchema: {
+          type: 'object',
+          properties: { [property]: { type: 'integer', default: 25 } },
+          required: [property],
+        },
+      });
+      const example = formatCallExpressionExample('docs', 'search', options);
+      const expression = example.slice("mcporter call '".length, -1);
+      expect(parseCallArguments([expression]).args).toEqual({ [property]: 25 });
+    }
+  );
+
   it.each(['123', 'true', 'false'])('keeps string default %s typed as a string in runnable examples', (value) => {
     const options = extractOptions({
       name: 'search',
@@ -250,6 +267,31 @@ describe('formatCallExpressionExample', () => {
 });
 
 describe('buildToolDoc', () => {
+  it.each([
+    ['unit$', '123456789012345678901234567890123'],
+    ['unit$', '1234567890123456789012345678901234'],
+    ['page-size', '123456789012345678901234567'],
+  ])('keeps a mixed %s example runnable at the default display limit with query %s', (property, query) => {
+    const doc = buildTerminalToolDoc({
+      serverName: 'docs',
+      toolName: 'find',
+      options: extractOptions({
+        name: 'find',
+        inputSchema: {
+          type: 'object',
+          properties: { query: { type: 'string', default: query }, [property]: { type: 'integer', default: 25 } },
+          required: ['query', property],
+        },
+      }),
+      requiredOnly: true,
+      colorize: false,
+    });
+    const example = doc.examples[0] ?? '';
+    expect(example.length).toBeLessThanOrEqual(80);
+    expect(example).not.toContain('...');
+    expect(parseCallArguments([example.slice("mcporter call '".length, -1)]).args).toEqual({ query, [property]: 25 });
+  });
+
   it('preserves whitespace in the value of a quoted choice', () => {
     const value = 'first\tsecond\u0085third\u200e';
     const doc = buildTerminalToolDoc({
