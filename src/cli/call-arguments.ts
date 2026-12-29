@@ -239,7 +239,9 @@ function handleNamedArgumentFlag(
   setNamedArgument(result, key, value, schemaValue);
   if (
     coercionMode === 'default' &&
-    (typeof value === 'string' || (value instanceof DeferredNumericLiteral && value.wasLiteralString))
+    (value === null ||
+      typeof value !== 'object' ||
+      (value instanceof DeferredNumericLiteral && value.source !== 'json'))
   ) {
     result.schemaArrayCoercionCandidates ??= Object.create(null) as Record<string, string>;
     result.schemaArrayCoercionCandidates[key] = schemaValue;

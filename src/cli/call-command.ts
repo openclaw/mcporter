@@ -321,7 +321,8 @@ async function enforceSchemaAwareArgumentTypes(
     }
   }
   if (!tools) {
-    if (precisionEntries.some(([, literal]) => !literal.wasLiteralString)) throw new UnsupportedNumericPrecisionError();
+    if (precisionEntries.some(([, literal]) => literal.source !== 'string'))
+      throw new UnsupportedNumericPrecisionError();
     return Object.fromEntries(
       Object.entries(args).map(([key, value]) => [key, value instanceof DeferredNumericLiteral ? value.raw : value])
     );
@@ -350,16 +351,16 @@ async function enforceSchemaAwareArgumentTypes(
     const descriptor = propertySchema(key);
     const allowsString = schemaAllowsType(descriptor, 'string', literal.raw);
     if (
-      literal.wasLiteralString &&
       arrayCandidates?.[key] !== undefined &&
       allowsString === false &&
-      schemaAllowsType(descriptor, 'array') === true
+      schemaAllowsType(descriptor, 'array') === true &&
+      (literal.source === 'string' || canWrapScalar(descriptor, literal, literal.raw))
     ) {
       corrected ??= { ...args };
       corrected[key] = [literal.raw];
       continue;
     }
-    if (allowsString !== true && !(allowsString === undefined && literal.wasLiteralString))
+    if (allowsString !== true && !(allowsString === undefined && literal.source === 'string'))
       throw new UnsupportedNumericPrecisionError();
     corrected ??= { ...args };
     corrected[key] = literal.raw;
@@ -383,10 +384,9 @@ async function enforceSchemaAwareArgumentTypes(
     corrected[key] = rawValue;
   }
   for (const [key, rawValue] of Object.entries(arrayCandidates ?? {})) {
-    if (typeof args[key] !== 'string') {
-      continue;
-    }
     const descriptor = propertySchema(key);
+    const value = args[key];
+    if (typeof value !== 'string' && !canWrapScalar(descriptor, value, rawValue)) continue;
     if (!schemaAllowsType(descriptor, 'array') || schemaAllowsType(descriptor, 'string') !== false) {
       continue;
     }
@@ -394,6 +394,16 @@ async function enforceSchemaAwareArgumentTypes(
     corrected[key] = [rawValue];
   }
   return corrected ?? args;
+}
+
+function canWrapScalar(descriptor: unknown, value: unknown, raw: string): boolean {
+  if (Array.isArray(value)) return false;
+  const type = value instanceof DeferredNumericLiteral ? 'number' : value === null ? 'null' : typeof value;
+  if (schemaAllowsType(descriptor, type) !== false) return false;
+  if (type === 'number' && Number.isInteger(Number(raw)) && schemaAllowsType(descriptor, 'integer') !== false) {
+    return false;
+  }
+  return schemaAllowsType(descriptor, 'string', raw, 'items') === true;
 }
 
 function readSchemaProperties(schema: unknown): Record<string, unknown> | undefined {
@@ -434,7 +444,12 @@ function readPropertySchema(schema: unknown, key: string): unknown {
   return { allOf: matching };
 }
 
-function schemaAllowsType(descriptor: unknown, expected: string, rawString?: string): boolean | undefined {
+function schemaAllowsType(
+  descriptor: unknown,
+  expected: string,
+  rawString?: string,
+  scope: 'value' | 'items' = 'value'
+): boolean | undefined {
   if (descriptor === false) {
     return false;
   }
@@ -443,23 +458,27 @@ function schemaAllowsType(descriptor: unknown, expected: string, rawString?: str
   }
   const record = descriptor as Record<string, unknown>;
   const constraints = new Set<boolean | undefined>();
-  const type = record.type;
-  if (typeof type === 'string' || Array.isArray(type)) {
-    constraints.add(type === expected || (Array.isArray(type) && type.includes(expected)));
-  }
-  const valueHasType = (value: unknown): boolean =>
-    (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value) === expected &&
-    (expected !== 'string' || rawString === undefined || value === rawString);
-  if (Array.isArray(record.enum)) {
-    constraints.add(record.enum.some(valueHasType));
-  }
-  if (Object.hasOwn(record, 'const')) {
-    constraints.add(valueHasType(record.const));
+  if (scope === 'items') {
+    constraints.add(schemaAllowsType(record.items, expected, rawString));
+  } else {
+    const type = record.type;
+    if (typeof type === 'string' || Array.isArray(type)) {
+      constraints.add(type === expected || (Array.isArray(type) && type.includes(expected)));
+    }
+    const valueHasType = (value: unknown): boolean =>
+      (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value) === expected &&
+      (expected !== 'string' || rawString === undefined || value === rawString);
+    if (Array.isArray(record.enum)) {
+      constraints.add(record.enum.some(valueHasType));
+    }
+    if (Object.hasOwn(record, 'const')) {
+      constraints.add(valueHasType(record.const));
+    }
   }
   for (const key of ['anyOf', 'oneOf', 'allOf'] as const) {
     const variants = record[key];
     if (Array.isArray(variants)) {
-      const allowed = new Set(variants.map((variant) => schemaAllowsType(variant, expected, rawString)));
+      const allowed = new Set(variants.map((variant) => schemaAllowsType(variant, expected, rawString, scope)));
       if (key === 'allOf' && allowed.has(false)) {
         constraints.add(false);
       } else if (allowed.has(true)) {

@@ -12,7 +12,7 @@ export type CoercionMode = 'default' | 'raw-strings' | 'none';
 export class DeferredNumericLiteral {
   constructor(
     readonly raw: string,
-    readonly wasLiteralString = false
+    readonly source: 'number' | 'string' | 'json'
   ) {}
   toJSON(): never {
     throw new UnsupportedNumericPrecisionError();
@@ -72,14 +72,14 @@ export function coerceValue(value: string, coercionMode: CoercionMode = 'default
       return parseNumberWithPrecision(trimmed);
     } catch (error) {
       if (!(error instanceof UnsupportedNumericPrecisionError)) throw error;
-      return new DeferredNumericLiteral(value);
+      return new DeferredNumericLiteral(value, 'number');
     }
   }
   if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
     try {
       return parseJsonWithPrecision(trimmed);
     } catch (error) {
-      if (error instanceof UnsupportedNumericPrecisionError) return new DeferredNumericLiteral(value);
+      if (error instanceof UnsupportedNumericPrecisionError) return new DeferredNumericLiteral(value, 'json');
       return value;
     }
   }
@@ -87,7 +87,7 @@ export function coerceValue(value: string, coercionMode: CoercionMode = 'default
     try {
       parseNumberWithPrecision(trimmed);
     } catch (error) {
-      if (error instanceof UnsupportedNumericPrecisionError) return new DeferredNumericLiteral(value, true);
+      if (error instanceof UnsupportedNumericPrecisionError) return new DeferredNumericLiteral(value, 'string');
       throw error;
     }
   }
