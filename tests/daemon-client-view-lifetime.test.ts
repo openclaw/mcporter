@@ -182,3 +182,19 @@ it('preserves an operation error when releasing its retired view also fails', as
     await f.close();
   }
 });
+
+it('keeps the loaded config available after the broker rejects a name', async () => {
+  const f = await singletonFixture();
+  try {
+    const client = f.client();
+    client.setDefinitions([f.definition, { ...f.definition, name: 'direct', lifecycle: { mode: 'ephemeral' } }]);
+    expect(client.getLoadedDefinitions()).toBeUndefined();
+    await expect(client.callTool({ server: 'fixtre', tool: 'identity' })).rejects.toMatchObject({
+      code: 'server_not_in_view',
+    });
+    expect(client.getLoadedDefinitions()?.map((definition) => definition.name)).toEqual(['fixture', 'direct']);
+    await client.release();
+  } finally {
+    await f.close();
+  }
+});

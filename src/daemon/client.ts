@@ -132,6 +132,11 @@ export class DaemonClient {
   private readonly retiring = new Set<Promise<void>>();
   private definitions?: ServerDefinition[];
   private clientInfo?: { name: string; version: string };
+  private loadedDefinitions?: readonly ServerDefinition[];
+
+  getLoadedDefinitions(): readonly ServerDefinition[] | undefined {
+    return this.loadedDefinitions;
+  }
 
   setDefinitions(definitions: readonly ServerDefinition[], clientInfo?: { name: string; version: string }): void {
     this.definitions = definitions.map(({ command, ...definition }) => ({
@@ -196,6 +201,7 @@ export class DaemonClient {
             configPath: this.options.configExplicit ? this.options.configPath : undefined,
             rootDir: this.options.rootDir,
           }));
+        this.loadedDefinitions = definitions;
         const effective = await Promise.all(
           definitions
             .filter(isKeepAliveServer)

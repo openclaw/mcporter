@@ -87,8 +87,17 @@ async function prepareCallRequest(
     // Invocation owns unknown-server diagnostics; timeout selection is best effort.
   }
   const timeoutMs = resolveServerCallTimeout(parsed.timeoutMs, definition, server);
-  const argsByName = await hydratePositionalArguments(runtime, server, tool, parsed);
-  const hydratedArgs = await enforceSchemaAwareArgumentTypes(runtime, server, tool, argsByName, parsed, timeoutMs);
+  let hydratedArgs: Record<string, unknown>;
+  try {
+    const argsByName = await hydratePositionalArguments(runtime, server, tool, parsed);
+    hydratedArgs = await enforceSchemaAwareArgumentTypes(runtime, server, tool, argsByName, parsed, timeoutMs);
+  } catch (error) {
+    if (!isUnknownServerError(error)) {
+      throw error;
+    }
+    reportCallError(runtime, server, tool, parsed.output, error);
+    return undefined;
+  }
   return { parsed, server, tool, hydratedArgs, timeoutMs, ephemeralTarget };
 }
 
@@ -187,15 +196,18 @@ async function invokePreparedCall(
   try {
     return await attemptCall(runtime, prepared);
   } catch (error) {
-    const issue = maybeReportConnectionIssue(prepared.server, prepared.tool, error);
-    if (prepared.parsed.output === 'json' || prepared.parsed.output === 'raw') {
-      const payload = buildConnectionIssueEnvelope({ server: prepared.server, tool: prepared.tool, error, issue });
-      console.log(JSON.stringify(payload, null, 2));
-      process.exitCode = 1;
-      return undefined;
-    }
-    throw unknownServerError(runtime, prepared.server, error);
+    reportCallError(runtime, prepared.server, prepared.tool, prepared.parsed.output, error);
+    return undefined;
   }
+}
+
+function reportCallError(runtime: Runtime, server: string, tool: string, output: OutputFormat, error: unknown): void {
+  const issue = maybeReportConnectionIssue(server, tool, error);
+  if (output !== 'json' && output !== 'raw') {
+    throw unknownServerError(runtime, server, error);
+  }
+  console.log(JSON.stringify(buildConnectionIssueEnvelope({ server, tool, error, issue }), null, 2));
+  process.exitCode = 1;
 }
 
 function renderCallResult(result: unknown, parsed: CallArgsParseResult): void {
@@ -314,21 +326,20 @@ async function enforceSchemaAwareArgumentTypes(
   }
 
   let tools: Awaited<ReturnType<typeof loadToolMetadata>> | undefined;
-  let unknownServer = false;
   try {
     tools = await withTimeout(loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }), timeoutMs);
   } catch (error) {
-    unknownServer = isUnknownServerError(error);
-    if (requiresFlagValidation && !unknownServer) {
+    if (isUnknownServerError(error)) {
+      throw error;
+    }
+    if (requiresFlagValidation) {
       throw new CliUsageError(
         buildUnvalidatedCallFlagMessage(genericLongFlagArguments?.[0]?.token ?? '--', server, tool)
       );
     }
   }
   if (!tools) {
-    if (!unknownServer && precisionEntries.some(([, literal]) => !literal.wasLiteralString)) {
-      throw new UnsupportedNumericPrecisionError();
-    }
+    if (precisionEntries.some(([, literal]) => !literal.wasLiteralString)) throw new UnsupportedNumericPrecisionError();
     return Object.fromEntries(
       Object.entries(args).map(([key, value]) => [key, value instanceof DeferredNumericLiteral ? value.raw : value])
     );
@@ -493,14 +504,11 @@ async function hydratePositionalArguments(
   const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(
     (error: unknown) => {
       if (isUnknownServerError(error)) {
-        return null;
+        throw error;
       }
       return undefined;
     }
   );
-  if (tools === null) {
-    return namedArgs;
-  }
   if (!tools) {
     throw new Error('Unable to load tool metadata; name positional arguments explicitly.');
   }

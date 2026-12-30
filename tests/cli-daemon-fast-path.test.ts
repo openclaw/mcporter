@@ -1,6 +1,3 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.MCPORTER_DISABLE_AUTORUN = '1';
@@ -9,6 +6,7 @@ const mocks = vi.hoisted(() => {
   const daemonCallTool = vi.fn();
   const daemonListTools = vi.fn();
   const daemonCloseServer = vi.fn();
+  const daemonLoadedDefinitions = vi.fn((): { name: string }[] | undefined => undefined);
   const DaemonClient = vi.fn(function MockDaemonClient() {
     return {
       callTool: daemonCallTool,
@@ -16,6 +14,7 @@ const mocks = vi.hoisted(() => {
       listResources: vi.fn(),
       readResource: vi.fn(),
       closeServer: daemonCloseServer,
+      getLoadedDefinitions: daemonLoadedDefinitions,
     };
   });
   return {
@@ -24,6 +23,7 @@ const mocks = vi.hoisted(() => {
     daemonCallTool,
     daemonListTools,
     daemonCloseServer,
+    daemonLoadedDefinitions,
   };
 });
 
@@ -37,9 +37,6 @@ vi.mock('../src/runtime.js', () => ({
 }));
 
 const originalEnv = { ...process.env };
-
-const notInView = () =>
-  Object.assign(new Error('Server is not authorized in this config view.'), { code: 'server_not_in_view' });
 
 describe('daemon call fast path', () => {
   beforeEach(() => {
@@ -151,50 +148,53 @@ describe('daemon call fast path', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  describe('when the server is not in the config view', () => {
-    let tempDir: string;
-
-    beforeEach(async () => {
-      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-fast-path-'));
-      mocks.daemonListTools.mockRejectedValue(notInView());
-      mocks.daemonCallTool.mockRejectedValue(notInView());
+  describe('with a server that is not configured', () => {
+    beforeEach(() => {
+      const notInView = new Error('Server is not authorized in this config view.');
+      mocks.daemonListTools.mockRejectedValue(notInView);
+      mocks.daemonCallTool.mockRejectedValue(notInView);
+      mocks.daemonLoadedDefinitions.mockReturnValue([{ name: 'playwrigh' }]);
     });
 
-    afterEach(async () => {
-      await fs.rm(tempDir, { recursive: true, force: true });
-    });
-
-    const call = async (servers: string[], args: string[]) => {
-      const config = path.join(tempDir, 'mcporter.json');
-      const mcpServers = Object.fromEntries(servers.map((name) => [name, { command: 'fixture' }]));
-      await fs.writeFile(config, JSON.stringify({ imports: [], mcpServers }));
+    it.each([
+      ['text=hi', 1],
+      ['hi', 0],
+      ['--text=hi', 0],
+      ['text=9007199254740993', 0],
+    ])('suggests the configured name for %s and sends %i tool calls', async (argument, toolCalls) => {
       const { runCli } = await import('../src/cli.js');
-      await runCli(['--config', config, 'call', 'playwright.echo', ...args]);
-    };
-
-    it.each(['text=hi', 'hi', '--text=hi'])('suggests the configured name for %s', async (argument) => {
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      await expect(call(['playwrigh'], [argument])).rejects.toMatchObject({
+      await expect(runCli(['call', 'playwright.echo', argument])).rejects.toMatchObject({
         name: 'CliUsageError',
         message: "Unknown MCP server 'playwright'.",
       });
       expect(errorSpy).toHaveBeenCalledOnce();
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Did you mean playwrigh?'));
+      expect(mocks.daemonCallTool).toHaveBeenCalledTimes(toolCalls);
     });
 
+    it.each([[[{ name: 'playwright' }]], [undefined]])(
+      'keeps the daemon error when the config holds %j',
+      async (loaded) => {
+        mocks.daemonLoadedDefinitions.mockReturnValue(loaded);
+        const { runCli } = await import('../src/cli.js');
+        await expect(runCli(['call', 'playwright.echo', 'text=hi'])).rejects.toThrow(
+          'Server is not authorized in this config view.'
+        );
+      }
+    );
+
     it('prints the error object with --output json', async () => {
+      const { runCli } = await import('../src/cli.js');
       const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-      await call(['playwrigh'], ['--text=hi', '--output', 'json']);
+      await runCli(['call', 'playwright.echo', '--text=hi', '--output', 'json']);
       expect(process.exitCode).toBe(1);
+      expect(mocks.daemonCallTool).not.toHaveBeenCalled();
       expect(JSON.parse(String(logSpy.mock.calls[0]?.[0]))).toMatchObject({
         server: 'playwright',
         error: "Unknown MCP server 'playwright'.",
         issue: { kind: 'other' },
       });
-    });
-
-    it('keeps the daemon error for a configured server', async () => {
-      await expect(call(['playwright'], ['text=hi'])).rejects.toThrow('Server is not authorized in this config view.');
     });
   });
 

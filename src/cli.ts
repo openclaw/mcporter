@@ -455,14 +455,7 @@ async function maybeHandleDaemonFastCall(
     configExplicit: configResolution.explicit,
     rootDir,
   });
-  const loadDefinitions = async () => {
-    const { loadServerDefinitions } = await import('./config.js');
-    return loadServerDefinitions({
-      configPath: configResolution.explicit ? configResolution.path : undefined,
-      rootDir,
-    });
-  };
-  await importedHandleCall(createDaemonOnlyRuntime(daemonClient, loadDefinitions), parsed);
+  await importedHandleCall(createDaemonOnlyRuntime(daemonClient), parsed);
   return true;
 }
 
@@ -480,24 +473,19 @@ function isFastPathKeepAliveDisabled(server: string): boolean {
   return disabled.has('*') || disabled.has(server.toLowerCase());
 }
 
-function createDaemonOnlyRuntime(
-  daemonClient: import('./daemon/client.js').DaemonClient,
-  loadDefinitions: () => Promise<ServerDefinition[]>
-): Runtime {
-  let definitions: ServerDefinition[] = [];
-  const explainMissingServer = async (server: string, error: unknown): Promise<never> => {
-    if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'server_not_in_view') {
+function createDaemonOnlyRuntime(daemonClient: import('./daemon/client.js').DaemonClient): Runtime {
+  let definitions: readonly ServerDefinition[] = [];
+  const explainMissingServer = (server: string, error: unknown): never => {
+    const loaded = daemonClient.getLoadedDefinitions();
+    if (!loaded || loaded.some((definition) => definition.name === server)) {
       throw error;
     }
-    definitions = await loadDefinitions();
-    if (definitions.some((definition) => definition.name === server)) {
-      throw error;
-    }
+    definitions = loaded;
     throw new Error(`Unknown MCP server '${server}'.`, { cause: error });
   };
   return {
     listServers: () => [],
-    getDefinitions: () => definitions,
+    getDefinitions: () => [...definitions],
     getDefinition: (server: string) => {
       throw new Error(`Server '${server}' is only available through the keep-alive daemon fast path.`);
     },
