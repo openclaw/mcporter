@@ -50,6 +50,10 @@ describe('analyzeConnectionError', () => {
     expect(issue.statusCode).toBe(status);
   });
 
+  it.each(['timeout', 'unauthorized'])('does not classify an unknown server by its name %s', (name) => {
+    expect(analyzeConnectionError(new Error(`Unknown MCP server '${name}'.`)).kind).toBe('other');
+  });
+
   it('classifies HTTP 405 as transport/http instead of auth', () => {
     const issue = analyzeConnectionError(new Error('SSE error: Non-200 status code (405)'));
     expect(issue.kind).toBe('http');

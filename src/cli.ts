@@ -7,6 +7,7 @@ import { isVersionToken, printHelp, printVersion } from './cli/help-output.js';
 import { logError, logWarn } from './cli/logger-context.js';
 import { DEBUG_HANG, dumpActiveHandles, terminateChildProcesses } from './cli/runtime-debug.js';
 import { beforeSeparator } from './cli/flag-utils.js';
+import type { ServerDefinition } from './config.js';
 import { resolveConfigPath } from './config/path-discovery.js';
 import { configureAutoSelectFamilyAttemptTimeout } from './network-family-autoselection.js';
 import type { Runtime, RuntimeOptions } from './runtime.js';
@@ -454,7 +455,14 @@ async function maybeHandleDaemonFastCall(
     configExplicit: configResolution.explicit,
     rootDir,
   });
-  await importedHandleCall(createDaemonOnlyRuntime(daemonClient), parsed);
+  const loadDefinitions = async () => {
+    const { loadServerDefinitions } = await import('./config.js');
+    return loadServerDefinitions({
+      configPath: configResolution.explicit ? configResolution.path : undefined,
+      rootDir,
+    });
+  };
+  await importedHandleCall(createDaemonOnlyRuntime(daemonClient, loadDefinitions), parsed);
   return true;
 }
 
@@ -472,10 +480,24 @@ function isFastPathKeepAliveDisabled(server: string): boolean {
   return disabled.has('*') || disabled.has(server.toLowerCase());
 }
 
-function createDaemonOnlyRuntime(daemonClient: import('./daemon/client.js').DaemonClient): Runtime {
+function createDaemonOnlyRuntime(
+  daemonClient: import('./daemon/client.js').DaemonClient,
+  loadDefinitions: () => Promise<ServerDefinition[]>
+): Runtime {
+  let definitions: ServerDefinition[] = [];
+  const explainMissingServer = async (server: string, error: unknown): Promise<never> => {
+    if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'server_not_in_view') {
+      throw error;
+    }
+    definitions = await loadDefinitions();
+    if (definitions.some((definition) => definition.name === server)) {
+      throw error;
+    }
+    throw new Error(`Unknown MCP server '${server}'.`, { cause: error });
+  };
   return {
     listServers: () => [],
-    getDefinitions: () => [],
+    getDefinitions: () => definitions,
     getDefinition: (server: string) => {
       throw new Error(`Server '${server}' is only available through the keep-alive daemon fast path.`);
     },
@@ -484,22 +506,26 @@ function createDaemonOnlyRuntime(daemonClient: import('./daemon/client.js').Daem
     },
     getInstructions: async () => undefined,
     listTools: async (server, options) =>
-      (await daemonClient.listTools({
-        server,
-        includeSchema: options?.includeSchema,
-        autoAuthorize: options?.autoAuthorize,
-        allowCachedAuth: options?.allowCachedAuth,
-        disableOAuth: options?.disableOAuth,
-        timeoutMs: options?.timeoutMs,
-      })) as Awaited<ReturnType<Runtime['listTools']>>,
+      (await daemonClient
+        .listTools({
+          server,
+          includeSchema: options?.includeSchema,
+          autoAuthorize: options?.autoAuthorize,
+          allowCachedAuth: options?.allowCachedAuth,
+          disableOAuth: options?.disableOAuth,
+          timeoutMs: options?.timeoutMs,
+        })
+        .catch((error: unknown) => explainMissingServer(server, error))) as Awaited<ReturnType<Runtime['listTools']>>,
     callTool: (server, toolName, options) =>
-      daemonClient.callTool({
-        server,
-        tool: toolName,
-        args: options?.args,
-        timeoutMs: options?.timeoutMs,
-        disableOAuth: options?.disableOAuth,
-      }),
+      daemonClient
+        .callTool({
+          server,
+          tool: toolName,
+          args: options?.args,
+          timeoutMs: options?.timeoutMs,
+          disableOAuth: options?.disableOAuth,
+        })
+        .catch((error: unknown) => explainMissingServer(server, error)),
     listResources: (server, options) => {
       const params: Record<string, unknown> = { ...options };
       delete params.allowCachedAuth;

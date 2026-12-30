@@ -1,4 +1,4 @@
-import { analyzeConnectionError, type ConnectionIssue } from '../error-classifier.js';
+import { analyzeConnectionError, isUnknownServerError, type ConnectionIssue } from '../error-classifier.js';
 import { wrapCallResult } from '../result-utils.js';
 import { UnsupportedNumericPrecisionError } from '../json-precision.js';
 import { DeferredNumericLiteral } from './call-argument-values.js';
@@ -34,7 +34,7 @@ import type { OutputFormat } from './output-utils.js';
 import { printCallOutput, tailLogIfRequested } from './output-utils.js';
 import { dumpActiveHandles } from './runtime-debug.js';
 import { dimText, redText, yellowText } from './terminal.js';
-import { isUnknownServerError, unknownServerError } from './server-lookup.js';
+import { unknownServerError } from './server-lookup.js';
 import { resolveServerCallTimeout, withTimeout } from './timeouts.js';
 import { loadToolMetadata } from './tool-cache.js';
 
@@ -187,18 +187,14 @@ async function invokePreparedCall(
   try {
     return await attemptCall(runtime, prepared);
   } catch (error) {
-    const machineOutput = prepared.parsed.output === 'json' || prepared.parsed.output === 'raw';
-    if (!machineOutput && isUnknownServerError(error)) {
-      throw unknownServerError(runtime, prepared.server, error);
-    }
     const issue = maybeReportConnectionIssue(prepared.server, prepared.tool, error);
-    if (machineOutput) {
+    if (prepared.parsed.output === 'json' || prepared.parsed.output === 'raw') {
       const payload = buildConnectionIssueEnvelope({ server: prepared.server, tool: prepared.tool, error, issue });
       console.log(JSON.stringify(payload, null, 2));
       process.exitCode = 1;
       return undefined;
     }
-    throw error;
+    throw unknownServerError(runtime, prepared.server, error);
   }
 }
 

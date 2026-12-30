@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.MCPORTER_DISABLE_AUTORUN = '1';
@@ -34,6 +37,9 @@ vi.mock('../src/runtime.js', () => ({
 }));
 
 const originalEnv = { ...process.env };
+
+const notInView = () =>
+  Object.assign(new Error('Server is not authorized in this config view.'), { code: 'server_not_in_view' });
 
 describe('daemon call fast path', () => {
   beforeEach(() => {
@@ -143,6 +149,53 @@ describe('daemon call fast path', () => {
     expect(mocks.createRuntime).not.toHaveBeenCalled();
     expect(mocks.daemonCallTool).toHaveBeenCalledOnce();
     expect(process.exitCode).toBe(1);
+  });
+
+  describe('when the server is not in the config view', () => {
+    let tempDir: string;
+
+    beforeEach(async () => {
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcporter-fast-path-'));
+      mocks.daemonListTools.mockRejectedValue(notInView());
+      mocks.daemonCallTool.mockRejectedValue(notInView());
+    });
+
+    afterEach(async () => {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    });
+
+    const call = async (servers: string[], args: string[]) => {
+      const config = path.join(tempDir, 'mcporter.json');
+      const mcpServers = Object.fromEntries(servers.map((name) => [name, { command: 'fixture' }]));
+      await fs.writeFile(config, JSON.stringify({ imports: [], mcpServers }));
+      const { runCli } = await import('../src/cli.js');
+      await runCli(['--config', config, 'call', 'playwright.echo', ...args]);
+    };
+
+    it.each(['text=hi', 'hi', '--text=hi'])('suggests the configured name for %s', async (argument) => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await expect(call(['playwrigh'], [argument])).rejects.toMatchObject({
+        name: 'CliUsageError',
+        message: "Unknown MCP server 'playwright'.",
+      });
+      expect(errorSpy).toHaveBeenCalledOnce();
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Did you mean playwrigh?'));
+    });
+
+    it('prints the error object with --output json', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await call(['playwrigh'], ['--text=hi', '--output', 'json']);
+      expect(process.exitCode).toBe(1);
+      expect(JSON.parse(String(logSpy.mock.calls[0]?.[0]))).toMatchObject({
+        server: 'playwright',
+        error: "Unknown MCP server 'playwright'.",
+        issue: { kind: 'other' },
+      });
+    });
+
+    it('keeps the daemon error for a configured server', async () => {
+      await expect(call(['playwright'], ['text=hi'])).rejects.toThrow('Server is not authorized in this config view.');
+    });
   });
 
   it.each(['list_tools', 'help'])('keeps %s shortcuts on the normal call path', async (tool) => {

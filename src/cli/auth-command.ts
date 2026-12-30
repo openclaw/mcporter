@@ -21,7 +21,8 @@ import {
 import { buildConnectionIssueEnvelope } from './json-output.js';
 import { getActiveLogger, logInfo, logWarn } from './logger-context.js';
 import { consumeTextOrJson } from './output-format.js';
-import { isUnknownServerError, unknownServerError } from './server-lookup.js';
+import { unknownServerError } from './server-lookup.js';
+import { isUnknownServerError } from '../error-classifier.js';
 import { dimText } from './terminal.js';
 
 export interface AuthCommandOptions {

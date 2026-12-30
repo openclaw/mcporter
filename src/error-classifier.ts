@@ -46,8 +46,15 @@ const STATUS_DIRECT_PATTERN = /\b(?:status(?:\s+code)?|http(?:\s+(?:status|code|
 const STDIO_EXIT_PATTERN = /exit(?:ed)?(?:\s+with)?(?:\s+(?:code|status))\s+(-?\d+)/i;
 const STDIO_SIGNAL_PATTERN = /signal\s+([A-Z0-9]+)/i;
 
+export function isUnknownServerError(error: unknown): error is Error {
+  return error instanceof Error && error.message.startsWith("Unknown MCP server '");
+}
+
 export function analyzeConnectionError(error: unknown): ConnectionIssue {
   const rawMessage = extractMessage(error);
+  if (isUnknownServerError(error)) {
+    return { kind: 'other', rawMessage };
+  }
   if (error instanceof UnauthorizedError) {
     return { kind: 'auth', rawMessage };
   }

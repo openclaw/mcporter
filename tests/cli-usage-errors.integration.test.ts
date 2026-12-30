@@ -205,6 +205,23 @@ describe('mcporter usage errors', () => {
   });
 
   it.each([
+    ['json', ['call', 'timeout.search', 'query=x']],
+    ['raw', ['call', 'timeout.search', '--query=x']],
+    ['json', ['resource', 'timeout']],
+  ])('does not report an unknown server as offline with --output %s for %j', async (output, args) => {
+    const config = path.join(tempDir, 'typo-timeout-json.json');
+    await fs.writeFile(config, JSON.stringify({ imports: [], mcpServers: { timeouts: { command: 'fixture' } } }));
+    const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, ...args, '--output', output], {
+      cwd: tempDir,
+      encoding: 'utf8',
+      env: { ...process.env, HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toMatchObject({ server: 'timeout', issue: { kind: 'other' } });
+  });
+
+  it.each([
     ['json', 'query=x'],
     ['raw', 'query=x'],
     ['json', 'x'],
