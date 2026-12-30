@@ -162,6 +162,7 @@ describe('mcporter usage errors', () => {
     ['call', ['call', 'fixtre.search', 'query=x']],
     ['call with a positional argument', ['call', 'fixtre.search', 'x']],
     ['call without a tool', ['call', 'fixtre']],
+    ['resource', ['resource', 'fixtre']],
     ['emit-ts', ['emit-ts', 'fixtre', '--out', 'out.d.ts']],
     ['generate-cli', ['generate-cli', 'fixtre', '--output', 'out.ts']],
     ['vault set', ['vault', 'set', 'fixtre', '--tokens-file', 'tokens.json']],

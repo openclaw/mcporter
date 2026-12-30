@@ -2,7 +2,7 @@
 
 ## [0.20.2] - Unreleased
 
-- Suggest the closest configured server when `call`, `emit-ts`, `generate-cli` or `vault` gets an unknown name, and print the error once without a stack trace. Thanks @KrasimirKralev.
+- Suggest the closest configured server when `call`, `resource`, `emit-ts`, `generate-cli` or `vault` gets an unknown name, and print the error once without a stack trace. Thanks @KrasimirKralev.
 
 ## [0.20.1] - 2026-12-23
 
