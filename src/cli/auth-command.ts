@@ -21,7 +21,9 @@ import {
 import { buildConnectionIssueEnvelope } from './json-output.js';
 import { getActiveLogger, logInfo, logWarn } from './logger-context.js';
 import { consumeTextOrJson } from './output-format.js';
-import { dimText, yellowText } from './terminal.js';
+import { unknownServerError } from './server-lookup.js';
+import { UnknownServerError } from '../unknown-server-error.js';
+import { dimText } from './terminal.js';
 
 export interface AuthCommandOptions {
   readonly oauthTimeoutMs?: number;
@@ -150,32 +152,27 @@ function resolveAuthDefinition(runtime: Runtime, name: string): { definition: Se
   try {
     return { definition: runtime.getDefinition(name), name };
   } catch (error) {
-    if (!(error instanceof Error) || !/Unknown MCP server/i.test(error.message)) {
+    if (!(error instanceof UnknownServerError)) {
       throw error;
     }
     const resolution = chooseClosestIdentifier(
       name,
       runtime.getDefinitions().map((entry) => entry.name)
     );
-    if (resolution) {
-      // Names without ASCII letters or digits normalize to '' and would all match each other;
-      // auth may reset credentials, so those only get a hint.
-      const autoCorrect =
-        resolution.kind === 'auto' && normalizeIdentifier(name) !== '' && normalizeIdentifier(resolution.value) !== '';
-      const messages = renderIdentifierResolutionMessages({
-        entity: 'server',
-        attempted: name,
-        resolution: autoCorrect ? resolution : { kind: 'suggest', value: resolution.value },
-      });
-      if (autoCorrect && messages.auto) {
-        console.error(dimText(messages.auto));
-        return { definition: runtime.getDefinition(resolution.value), name: resolution.value };
+    // Names without ASCII letters or digits normalize to '' and would all match each other;
+    // auth may reset credentials, so those only get a hint.
+    if (
+      resolution?.kind === 'auto' &&
+      normalizeIdentifier(name) !== '' &&
+      normalizeIdentifier(resolution.value) !== ''
+    ) {
+      const { auto } = renderIdentifierResolutionMessages({ entity: 'server', attempted: name, resolution });
+      if (auto) {
+        console.error(dimText(auto));
       }
-      if (messages.suggest) {
-        console.error(yellowText(messages.suggest));
-      }
+      return { definition: runtime.getDefinition(resolution.value), name: resolution.value };
     }
-    throw new CliUsageError(error.message);
+    throw unknownServerError(runtime, name, error);
   }
 }
 

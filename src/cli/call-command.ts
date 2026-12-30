@@ -34,6 +34,8 @@ import type { OutputFormat } from './output-utils.js';
 import { printCallOutput, tailLogIfRequested } from './output-utils.js';
 import { dumpActiveHandles } from './runtime-debug.js';
 import { dimText, redText, yellowText } from './terminal.js';
+import { unknownServerError } from './server-lookup.js';
+import { UnknownServerError } from '../unknown-server-error.js';
 import { resolveServerCallTimeout, withTimeout } from './timeouts.js';
 import { loadToolMetadata } from './tool-cache.js';
 
@@ -86,8 +88,17 @@ async function prepareCallRequest(
     // Invocation owns unknown-server diagnostics; timeout selection is best effort.
   }
   const timeoutMs = resolveServerCallTimeout(parsed.timeoutMs, definition, server);
-  const argsByName = await hydratePositionalArguments(runtime, server, tool, parsed);
-  const hydratedArgs = await enforceSchemaAwareArgumentTypes(runtime, server, tool, argsByName, parsed, timeoutMs);
+  let hydratedArgs: Record<string, unknown>;
+  try {
+    const argsByName = await hydratePositionalArguments(runtime, server, tool, parsed);
+    hydratedArgs = await enforceSchemaAwareArgumentTypes(runtime, server, tool, argsByName, parsed, timeoutMs);
+  } catch (error) {
+    if (!(error instanceof UnknownServerError)) {
+      throw error;
+    }
+    reportCallError(runtime, server, tool, parsed.output, error);
+    return undefined;
+  }
   return { parsed, server, tool, hydratedArgs, timeoutMs, ephemeralTarget };
 }
 
@@ -169,7 +180,9 @@ async function resolveServerAndTool(runtime: Runtime, parsed: CallArgsParseResul
     throw new Error('Missing server name. Provide it via <server>.<tool> or --server.');
   }
   if (!tool) {
-    tool = await inferSingleToolName(runtime, server, parsed.disableOAuth);
+    tool = await inferSingleToolName(runtime, server, parsed.disableOAuth).catch((error: unknown) => {
+      throw unknownServerError(runtime, server, error);
+    });
     if (!tool) {
       throw new Error('Missing tool name. Provide it via <server>.<tool> or --tool.');
     }
@@ -184,15 +197,18 @@ async function invokePreparedCall(
   try {
     return await attemptCall(runtime, prepared);
   } catch (error) {
-    const issue = maybeReportConnectionIssue(prepared.server, prepared.tool, error);
-    if (prepared.parsed.output === 'json' || prepared.parsed.output === 'raw') {
-      const payload = buildConnectionIssueEnvelope({ server: prepared.server, tool: prepared.tool, error, issue });
-      console.log(JSON.stringify(payload, null, 2));
-      process.exitCode = 1;
-      return undefined;
-    }
-    throw error;
+    reportCallError(runtime, prepared.server, prepared.tool, prepared.parsed.output, error);
+    return undefined;
   }
+}
+
+function reportCallError(runtime: Runtime, server: string, tool: string, output: OutputFormat, error: unknown): void {
+  const issue = maybeReportConnectionIssue(server, tool, error);
+  if (output !== 'json' && output !== 'raw') {
+    throw unknownServerError(runtime, server, error);
+  }
+  console.log(JSON.stringify(buildConnectionIssueEnvelope({ server, tool, error, issue }), null, 2));
+  process.exitCode = 1;
 }
 
 function renderCallResult(result: unknown, parsed: CallArgsParseResult): void {
@@ -313,7 +329,10 @@ async function enforceSchemaAwareArgumentTypes(
   let tools: Awaited<ReturnType<typeof loadToolMetadata>> | undefined;
   try {
     tools = await withTimeout(loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }), timeoutMs);
-  } catch {
+  } catch (error) {
+    if (error instanceof UnknownServerError) {
+      throw error;
+    }
     if (requiresFlagValidation) {
       throw new CliUsageError(
         buildUnvalidatedCallFlagMessage(genericLongFlagArguments?.[0]?.token ?? '--', server, tool)
@@ -483,7 +502,14 @@ async function hydratePositionalArguments(
   if (!positionalArgs || positionalArgs.length === 0) {
     return namedArgs;
   }
-  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(() => undefined);
+  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(
+    (error: unknown) => {
+      if (error instanceof UnknownServerError) {
+        throw error;
+      }
+      return undefined;
+    }
+  );
   if (!tools) {
     throw new Error('Unable to load tool metadata; name positional arguments explicitly.');
   }

@@ -65,6 +65,7 @@ interface ViewEpoch {
   readonly definitions?: ServerDefinition[];
   readonly clientInfo?: { name: string; version: string };
   registrationParams?: Promise<{
+    loadedDefinitions: readonly ServerDefinition[];
     definitions: ResolvedServerDefinition[];
     clientInfo?: { name: string; version: string };
     relayIdentityVersion?: number;
@@ -132,6 +133,11 @@ export class DaemonClient {
   private readonly retiring = new Set<Promise<void>>();
   private definitions?: ServerDefinition[];
   private clientInfo?: { name: string; version: string };
+  private loadedDefinitions?: readonly ServerDefinition[];
+
+  getLoadedDefinitions(): readonly ServerDefinition[] | undefined {
+    return this.loadedDefinitions;
+  }
 
   setDefinitions(definitions: readonly ServerDefinition[], clientInfo?: { name: string; version: string }): void {
     this.definitions = definitions.map(({ command, ...definition }) => ({
@@ -202,6 +208,7 @@ export class DaemonClient {
             .map((definition) => effectiveDefinition(definition, process.env, 'view'))
         );
         return {
+          loadedDefinitions: definitions,
           definitions: effective.map(encodeViewDefinition),
           clientInfo: epoch.clientInfo,
           relayIdentityVersion: daemon.relayRuntimeIdentityVersion,
@@ -212,8 +219,13 @@ export class DaemonClient {
         void this.retire(epoch).catch(() => {});
         throw error;
       });
-      const { relayIdentityVersion, supportsBearerTokenEnv, daemonGeneration, ...registrationParams } =
-        await epoch.registrationParams;
+      const {
+        loadedDefinitions,
+        relayIdentityVersion,
+        supportsBearerTokenEnv,
+        daemonGeneration,
+        ...registrationParams
+      } = await epoch.registrationParams;
       const target = registrationParams.definitions.find((definition) => definition.name === params.server);
       const needsBearerTokenEnv = target?.command.kind === 'http' && Boolean(target.bearerTokenEnv);
       if (needsBearerTokenEnv && !supportsBearerTokenEnv) {
@@ -241,6 +253,11 @@ export class DaemonClient {
       if ((needsRelayOwner || needsBearerTokenEnv) && handle.generation !== daemonGeneration)
         throw Object.assign(new Error('Daemon generation changed before registration. The request was not replayed.'), {
           code: 'daemon_generation_changed',
+        });
+      this.loadedDefinitions = loadedDefinitions;
+      if (!loadedDefinitions.some((definition) => definition.name === params.server))
+        throw Object.assign(new Error('Server is not authorized in this config view.'), {
+          code: 'server_not_in_view',
         });
       try {
         return await this.sendRequest<T>(method, params, timeoutMs, handle);

@@ -268,6 +268,25 @@ describe('CLI call execution behavior', () => {
     logSpy.mockRestore();
   });
 
+  it('still calls a configured server whose own error says that an MCP server is unknown', async () => {
+    const { handleCall } = await cliModulePromise;
+    const { runtime, callTool, listTools } = createRuntimeStub({});
+    listTools.mockRejectedValue(new Error("Unknown MCP server 'upstream'."));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await handleCall(runtime, ['gateway.search', 'limit=10']);
+
+    expect(callTool).toHaveBeenCalledWith('gateway', 'search', expect.objectContaining({ args: { limit: 10 } }));
+
+    callTool.mockRejectedValue(new Error("Unknown MCP server 'upstream'."));
+    await expect(handleCall(runtime, ['gateway.search', 'limit=10'])).rejects.not.toHaveProperty(
+      'name',
+      'CliUsageError'
+    );
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
   it('restores numeric-looking key=value args to schema-declared strings', async () => {
     const { handleCall } = await cliModulePromise;
     const { runtime, callTool, listTools } = createRuntimeStub({

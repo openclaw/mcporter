@@ -1,4 +1,5 @@
 import { SdkHttpError, SseError, UnauthorizedError } from '@modelcontextprotocol/client';
+import { UnknownServerError } from './unknown-server-error.js';
 
 export type ConnectionIssueKind = 'auth' | 'offline' | 'http' | 'stdio-exit' | 'other';
 
@@ -48,6 +49,9 @@ const STDIO_SIGNAL_PATTERN = /signal\s+([A-Z0-9]+)/i;
 
 export function analyzeConnectionError(error: unknown): ConnectionIssue {
   const rawMessage = extractMessage(error);
+  if (error instanceof UnknownServerError) {
+    return { kind: 'other', rawMessage };
+  }
   if (error instanceof UnauthorizedError) {
     return { kind: 'auth', rawMessage };
   }

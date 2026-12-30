@@ -9,7 +9,7 @@ const definition: ServerDefinition = {
   name: 'calendar',
   command: { kind: 'http', url: new URL('https://calendar.example/mcp') },
 };
-const runtime = { getDefinition: () => definition };
+const runtime = { getDefinition: () => definition, getDefinitions: () => [definition] };
 const stdin = (value: unknown) => ({ readStdin: async () => JSON.stringify(value) });
 
 describe('vault command input validation', () => {
@@ -30,6 +30,7 @@ describe('vault command input validation', () => {
   it('keeps literal server names separate from payload switches', async () => {
     const names: string[] = [];
     const target = {
+      getDefinitions: () => [definition],
       getDefinition: (name: string) => {
         names.push(name);
         return definition;

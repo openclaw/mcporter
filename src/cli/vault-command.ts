@@ -5,6 +5,7 @@ import type { Runtime } from '../runtime.js';
 import { prepareStoredTokens } from '../oauth-persistence-stores.js';
 import { clearVaultEntry, getOAuthVaultPath, saveVaultEntry } from '../oauth-vault.js';
 import { CliUsageError } from './errors.js';
+import { requireServerDefinition } from './server-lookup.js';
 
 interface VaultPayload {
   readonly tokens: OAuthTokens;
@@ -18,7 +19,7 @@ export interface VaultCommandOptions {
 }
 
 export async function handleVault(
-  runtime: Pick<Runtime, 'getDefinition'>,
+  runtime: Pick<Runtime, 'getDefinition' | 'getDefinitions'>,
   args: string[],
   options: VaultCommandOptions = {}
 ): Promise<void> {
@@ -35,7 +36,7 @@ export async function handleVault(
 }
 
 async function handleVaultSet(
-  runtime: Pick<Runtime, 'getDefinition'>,
+  runtime: Pick<Runtime, 'getDefinition' | 'getDefinitions'>,
   args: string[],
   options: VaultCommandOptions
 ): Promise<void> {
@@ -47,7 +48,7 @@ async function handleVaultSet(
   if (args.length > 0) {
     throw new CliUsageError(`Unknown vault set argument '${args[0]}'.`);
   }
-  const definition = runtime.getDefinition(server);
+  const definition = requireServerDefinition(runtime, server);
   const payload = validateVaultPayload(parseVaultPayload(await readPayload(source, options), source));
   await saveVaultEntry(definition, {
     tokens: prepareStoredTokens(payload.tokens),
@@ -56,7 +57,10 @@ async function handleVaultSet(
   console.log(`Saved OAuth credentials for '${definition.name}' to ${getOAuthVaultPath()}`);
 }
 
-async function handleVaultClear(runtime: Pick<Runtime, 'getDefinition'>, args: string[]): Promise<void> {
+async function handleVaultClear(
+  runtime: Pick<Runtime, 'getDefinition' | 'getDefinitions'>,
+  args: string[]
+): Promise<void> {
   const server = takeTarget(args);
   if (!server) {
     throw new CliUsageError('Usage: mcporter vault clear <server>');
@@ -64,7 +68,7 @@ async function handleVaultClear(runtime: Pick<Runtime, 'getDefinition'>, args: s
   if (args.length > 0) {
     throw new CliUsageError(`Unknown vault clear argument '${args[0]}'.`);
   }
-  const definition = runtime.getDefinition(server);
+  const definition = requireServerDefinition(runtime, server);
   await clearVaultEntry(definition, 'all');
   console.log(`Cleared OAuth vault entry for '${definition.name}'`);
 }

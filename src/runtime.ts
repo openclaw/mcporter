@@ -22,6 +22,7 @@ import type { ClientContext } from './runtime/transport.js';
 import { normalizeTimeout, raceWithTimeout } from './runtime/utils.js';
 import { filterTools, isToolAllowed, validateToolFilters } from './tool-filters.js';
 import { MCPORTER_VERSION } from './version.js';
+import { UnknownServerError } from './unknown-server-error.js';
 
 export { MCPORTER_VERSION } from './version.js';
 
@@ -222,7 +223,7 @@ class McpRuntime implements Runtime {
   getDefinition(server: string): ServerDefinition {
     const definition = this.definitions.get(server);
     if (!definition) {
-      throw new Error(`Unknown MCP server '${server}'.`);
+      throw new UnknownServerError(`Unknown MCP server '${server}'.`);
     }
     return definition;
   }

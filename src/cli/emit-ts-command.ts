@@ -10,7 +10,7 @@ import type { ToolMetadata } from './generate/tools.js';
 import { extractHttpServerTarget } from './http-utils.js';
 import { buildToolDoc } from './list-detail-helpers.js';
 import { consumeTextOrJson } from './output-format.js';
-import { findServerByHttpUrl } from './server-lookup.js';
+import { findServerByHttpUrl, unknownServerError } from './server-lookup.js';
 import { loadToolMetadata } from './tool-cache.js';
 import { CliUsageError } from './errors.js';
 
@@ -161,10 +161,7 @@ function getServerDefinition(runtime: Runtime, selector: string): ServerDefiniti
     if (resolved) {
       return runtime.getDefinition(resolved);
     }
-    if (error instanceof Error) {
-      throw new Error(error.message, { cause: error });
-    }
-    throw error;
+    throw unknownServerError(runtime, selector, error);
   }
 }
 

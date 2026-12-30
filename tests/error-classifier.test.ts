@@ -1,6 +1,7 @@
 import { UnauthorizedError } from '@modelcontextprotocol/client';
 import { describe, expect, it } from 'vitest';
 import { analyzeConnectionError } from '../src/error-classifier.js';
+import { UnknownServerError } from '../src/unknown-server-error.js';
 
 describe('analyzeConnectionError', () => {
   it('detects UnauthorizedError instances', () => {
@@ -48,6 +49,10 @@ describe('analyzeConnectionError', () => {
     const issue = analyzeConnectionError(new Error(`SSE error: Non-200 status code (${status})`));
     expect(issue.kind).toBe('auth');
     expect(issue.statusCode).toBe(status);
+  });
+
+  it.each(['timeout', 'unauthorized'])('does not classify an unknown server by its name %s', (name) => {
+    expect(analyzeConnectionError(new UnknownServerError(`Unknown MCP server '${name}'.`)).kind).toBe('other');
   });
 
   it('classifies HTTP 405 as transport/http instead of auth', () => {

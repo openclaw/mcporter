@@ -182,3 +182,43 @@ it('preserves an operation error when releasing its retired view also fails', as
     await f.close();
   }
 });
+
+it('rejects a name missing from the registered config without sending the request', async () => {
+  const f = await singletonFixture();
+  const spy = vi.spyOn(rpc, 'requestDaemon');
+  const sentCalls = () => spy.mock.calls.filter(([, request]) => request.method === 'callTool').length;
+  try {
+    const client = f.client();
+    client.setDefinitions([f.definition, { ...f.definition, name: 'direct', lifecycle: { mode: 'ephemeral' } }]);
+    await expect(client.callTool({ server: 'fixtre', tool: 'identity' })).rejects.toMatchObject({
+      code: 'server_not_in_view',
+    });
+    expect(sentCalls()).toBe(0);
+    expect(client.getLoadedDefinitions()?.map((definition) => definition.name)).toEqual(['fixture', 'direct']);
+    await expect(client.callTool({ server: 'direct', tool: 'identity' })).rejects.toMatchObject({
+      code: 'server_not_in_view',
+    });
+    expect(sentCalls()).toBe(1);
+    await client.release();
+  } finally {
+    spy.mockRestore();
+    await f.close();
+  }
+});
+
+it('keeps a setup error when the requested name is missing too', async () => {
+  const f = await singletonFixture();
+  try {
+    const client = f.client();
+    client.setDefinitions([
+      {
+        ...f.definition,
+        command: { ...f.definition.command, kind: 'stdio', command: 'no-such-binary', args: [], cwd: f.root },
+      },
+    ]);
+    await expect(client.callTool({ server: 'fixtre', tool: 'identity' })).rejects.toThrow('Unable to resolve');
+    expect(client.getLoadedDefinitions()).toBeUndefined();
+  } finally {
+    await f.close();
+  }
+});

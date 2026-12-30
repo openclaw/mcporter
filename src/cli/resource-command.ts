@@ -7,6 +7,7 @@ import { printCallOutput } from './output-utils.js';
 import { CliUsageError } from './errors.js';
 import { consumeMatchingTokens } from './flag-utils.js';
 import { formatHelpRows } from './help-rows.js';
+import { unknownServerError } from './server-lookup.js';
 
 export async function handleResource(runtime: Runtime, args: string[]): Promise<void> {
   const output = consumeOutputFormat(args, { jsonShortcutFlag: '--json' });
@@ -37,7 +38,7 @@ export async function handleResource(runtime: Runtime, args: string[]): Promise<
     if (output === 'json' || output === 'raw') {
       console.log(JSON.stringify(buildConnectionIssueEnvelope({ server, error, issue }), null, 2));
     } else {
-      console.error(`[mcporter] ${formatErrorMessage(error)}`);
+      console.error(`[mcporter] ${formatErrorMessage(unknownServerError(runtime, server, error))}`);
     }
     process.exitCode = 1;
     return;
