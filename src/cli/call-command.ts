@@ -494,8 +494,13 @@ async function hydratePositionalArguments(
   if (!positionalArgs || positionalArgs.length === 0) {
     return namedArgs;
   }
-  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch((error: unknown) =>
-    isUnknownServerError(error) ? null : undefined
+  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(
+    (error: unknown) => {
+      if (isUnknownServerError(error)) {
+        return null;
+      }
+      return undefined;
+    }
   );
   if (tools === null) {
     return namedArgs;
