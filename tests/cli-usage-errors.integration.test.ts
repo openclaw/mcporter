@@ -157,4 +157,51 @@ describe('mcporter usage errors', () => {
     },
     budget(20_000)
   );
+
+  it.each([
+    ['call', ['call', 'fixtre.search', 'query=x']],
+    ['call with a positional argument', ['call', 'fixtre.search', 'x']],
+    ['call without a tool', ['call', 'fixtre']],
+    ['emit-ts', ['emit-ts', 'fixtre', '--out', 'out.d.ts']],
+    ['generate-cli', ['generate-cli', 'fixtre', '--output', 'out.ts']],
+    ['vault set', ['vault', 'set', 'fixtre', '--tokens-file', 'tokens.json']],
+    ['vault clear', ['vault', 'clear', 'fixtre']],
+  ])('suggests the configured server and prints one line for %s', async (_name, args) => {
+    const config = path.join(tempDir, 'typo.json');
+    await fs.writeFile(
+      config,
+      JSON.stringify({ imports: [], mcpServers: { fixture: { command: process.execPath, args: [fixture] } } })
+    );
+    const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, ...args], {
+      cwd: tempDir,
+      encoding: 'utf8',
+      env: { ...process.env, NO_COLOR: '1', HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    const [hint, message, ...rest] = result.stderr.trim().split('\n');
+    expect(hint).toBe('[mcporter] Did you mean fixture?');
+    expect(message).toMatch(/^\[mcporter\] Unknown MCP server 'fixtre'\./);
+    expect(rest).toEqual([]);
+  });
+
+  it.each(['json', 'raw'])('keeps the error object for an unknown server with --output %s', async (output) => {
+    const config = path.join(tempDir, 'typo-json.json');
+    await fs.writeFile(config, JSON.stringify({ imports: [], mcpServers: { fixture: { command: 'fixture' } } }));
+    const result = spawnSync(
+      process.execPath,
+      [CLI_ENTRY, '--config', config, 'call', 'fixtre.search', 'query=x', '--output', output],
+      {
+        cwd: tempDir,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+      }
+    );
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      server: 'fixtre',
+      tool: 'search',
+      error: "Unknown MCP server 'fixtre'.",
+    });
+  });
 });

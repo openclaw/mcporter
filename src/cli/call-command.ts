@@ -34,6 +34,7 @@ import type { OutputFormat } from './output-utils.js';
 import { printCallOutput, tailLogIfRequested } from './output-utils.js';
 import { dumpActiveHandles } from './runtime-debug.js';
 import { dimText, redText, yellowText } from './terminal.js';
+import { isUnknownServerError, unknownServerError } from './server-lookup.js';
 import { resolveServerCallTimeout, withTimeout } from './timeouts.js';
 import { loadToolMetadata } from './tool-cache.js';
 
@@ -169,7 +170,9 @@ async function resolveServerAndTool(runtime: Runtime, parsed: CallArgsParseResul
     throw new Error('Missing server name. Provide it via <server>.<tool> or --server.');
   }
   if (!tool) {
-    tool = await inferSingleToolName(runtime, server, parsed.disableOAuth);
+    tool = await inferSingleToolName(runtime, server, parsed.disableOAuth).catch((error: unknown) => {
+      throw unknownServerError(runtime, server, error);
+    });
     if (!tool) {
       throw new Error('Missing tool name. Provide it via <server>.<tool> or --tool.');
     }
@@ -191,7 +194,7 @@ async function invokePreparedCall(
       process.exitCode = 1;
       return undefined;
     }
-    throw error;
+    throw unknownServerError(runtime, prepared.server, error);
   }
 }
 
@@ -483,7 +486,14 @@ async function hydratePositionalArguments(
   if (!positionalArgs || positionalArgs.length === 0) {
     return namedArgs;
   }
-  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(() => undefined);
+  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(
+    (error: unknown) => {
+      if (isUnknownServerError(error)) {
+        throw unknownServerError(runtime, server, error);
+      }
+      return undefined;
+    }
+  );
   if (!tools) {
     throw new Error('Unable to load tool metadata; name positional arguments explicitly.');
   }

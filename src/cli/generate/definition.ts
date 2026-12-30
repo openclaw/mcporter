@@ -21,7 +21,7 @@ import { withoutAuthorization } from '../../runtime-header-utils.js';
 import type { Runtime, ServerToolInfo } from '../../runtime.js';
 import { createRuntime } from '../../runtime.js';
 import { extractHttpServerTarget } from '../http-utils.js';
-import { findServerByHttpUrl } from '../server-lookup.js';
+import { findServerByHttpUrl, unknownServerError } from '../server-lookup.js';
 
 export interface ResolvedServer {
   definition: ServerDefinition;
@@ -101,8 +101,12 @@ export async function resolveServerDefinition(
     const definition = definitions.find((entry) => entry.name === name);
     if (definition) return { definition, name: definition.name };
   }
-  throw new Error(
-    `Unknown MCP server '${trimmed}'. Provide a name from config, a JSON file, inline JSON, or an HTTP URL that matches a configured server.`
+  throw unknownServerError(
+    { getDefinitions: () => definitions },
+    trimmed,
+    new Error(
+      `Unknown MCP server '${trimmed}'. Provide a name from config, a JSON file, inline JSON, or an HTTP URL that matches a configured server.`
+    )
   );
 }
 

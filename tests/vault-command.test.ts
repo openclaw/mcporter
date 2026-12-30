@@ -235,6 +235,7 @@ describe('vault command', () => {
 
 function runtimeFor(server: ServerDefinition) {
   return {
+    getDefinitions: () => [server],
     getDefinition: (name: string) => {
       if (name !== server.name) {
         throw new Error(`Unknown MCP server '${name}'.`);
