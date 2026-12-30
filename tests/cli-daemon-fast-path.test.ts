@@ -150,7 +150,9 @@ describe('daemon call fast path', () => {
 
   describe('with a server that is not configured', () => {
     beforeEach(() => {
-      const notInView = new Error('Server is not authorized in this config view.');
+      const notInView = Object.assign(new Error('Server is not authorized in this config view.'), {
+        code: 'server_not_in_view',
+      });
       mocks.daemonListTools.mockRejectedValue(notInView);
       mocks.daemonCallTool.mockRejectedValue(notInView);
       mocks.daemonLoadedDefinitions.mockReturnValue([{ name: 'playwrigh' }]);
@@ -183,6 +185,14 @@ describe('daemon call fast path', () => {
         );
       }
     );
+
+    it('keeps a daemon error that is not about the config view', async () => {
+      mocks.daemonCallTool.mockRejectedValue(new Error('Unable to resolve configured executable.'));
+      const { runCli } = await import('../src/cli.js');
+      await expect(runCli(['call', 'playwright.echo', 'text=hi'])).rejects.toThrow(
+        'Unable to resolve configured executable.'
+      );
+    });
 
     it('prints the error object with --output json', async () => {
       const { runCli } = await import('../src/cli.js');

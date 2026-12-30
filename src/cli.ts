@@ -476,7 +476,10 @@ function isFastPathKeepAliveDisabled(server: string): boolean {
 function createDaemonOnlyRuntime(daemonClient: import('./daemon/client.js').DaemonClient): Runtime {
   let definitions: readonly ServerDefinition[] = [];
   const explainMissingServer = (server: string, error: unknown): never => {
-    const loaded = daemonClient.getLoadedDefinitions();
+    const loaded =
+      error instanceof Error && (error as NodeJS.ErrnoException).code === 'server_not_in_view'
+        ? daemonClient.getLoadedDefinitions()
+        : undefined;
     if (!loaded || loaded.some((definition) => definition.name === server)) {
       throw error;
     }
