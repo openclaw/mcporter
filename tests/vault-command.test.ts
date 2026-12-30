@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UnknownServerError } from '../src/unknown-server-error.js';
 import type { ServerDefinition } from '../src/config.js';
 import { handleVault } from '../src/cli/vault-command.js';
 import { readJsonFile } from '../src/fs-json.js';
@@ -238,7 +239,7 @@ function runtimeFor(server: ServerDefinition) {
     getDefinitions: () => [server],
     getDefinition: (name: string) => {
       if (name !== server.name) {
-        throw new Error(`Unknown MCP server '${name}'.`);
+        throw new UnknownServerError(`Unknown MCP server '${name}'.`);
       }
       return server;
     },

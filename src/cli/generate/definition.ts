@@ -22,6 +22,7 @@ import type { Runtime, ServerToolInfo } from '../../runtime.js';
 import { createRuntime } from '../../runtime.js';
 import { extractHttpServerTarget } from '../http-utils.js';
 import { findServerByHttpUrl, unknownServerError } from '../server-lookup.js';
+import { UnknownServerError } from '../../unknown-server-error.js';
 
 export interface ResolvedServer {
   definition: ServerDefinition;
@@ -104,7 +105,7 @@ export async function resolveServerDefinition(
   throw unknownServerError(
     { getDefinitions: () => definitions },
     trimmed,
-    new Error(
+    new UnknownServerError(
       `Unknown MCP server '${trimmed}'. Provide a name from config, a JSON file, inline JSON, or an HTTP URL that matches a configured server.`
     )
   );

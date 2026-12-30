@@ -1,5 +1,5 @@
 import type { ServerDefinition } from '../config.js';
-import { isUnknownServerError } from '../error-classifier.js';
+import { UnknownServerError } from '../unknown-server-error.js';
 import type { Runtime } from '../runtime.js';
 import { CliUsageError } from './errors.js';
 import { normalizeHttpUrl } from './http-utils.js';
@@ -7,7 +7,7 @@ import { chooseClosestIdentifier, renderIdentifierResolutionMessages } from './i
 import { yellowText } from './terminal.js';
 
 export function unknownServerError(runtime: Pick<Runtime, 'getDefinitions'>, name: string, error: unknown): unknown {
-  if (!isUnknownServerError(error)) {
+  if (!(error instanceof UnknownServerError)) {
     return error;
   }
   const closest = chooseClosestIdentifier(

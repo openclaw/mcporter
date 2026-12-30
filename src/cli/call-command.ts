@@ -1,4 +1,4 @@
-import { analyzeConnectionError, isUnknownServerError, type ConnectionIssue } from '../error-classifier.js';
+import { analyzeConnectionError, type ConnectionIssue } from '../error-classifier.js';
 import { wrapCallResult } from '../result-utils.js';
 import { UnsupportedNumericPrecisionError } from '../json-precision.js';
 import { DeferredNumericLiteral } from './call-argument-values.js';
@@ -35,6 +35,7 @@ import { printCallOutput, tailLogIfRequested } from './output-utils.js';
 import { dumpActiveHandles } from './runtime-debug.js';
 import { dimText, redText, yellowText } from './terminal.js';
 import { unknownServerError } from './server-lookup.js';
+import { UnknownServerError } from '../unknown-server-error.js';
 import { resolveServerCallTimeout, withTimeout } from './timeouts.js';
 import { loadToolMetadata } from './tool-cache.js';
 
@@ -92,7 +93,7 @@ async function prepareCallRequest(
     const argsByName = await hydratePositionalArguments(runtime, server, tool, parsed);
     hydratedArgs = await enforceSchemaAwareArgumentTypes(runtime, server, tool, argsByName, parsed, timeoutMs);
   } catch (error) {
-    if (!isUnknownServerError(error)) {
+    if (!(error instanceof UnknownServerError)) {
       throw error;
     }
     reportCallError(runtime, server, tool, parsed.output, error);
@@ -329,7 +330,7 @@ async function enforceSchemaAwareArgumentTypes(
   try {
     tools = await withTimeout(loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }), timeoutMs);
   } catch (error) {
-    if (isUnknownServerError(error)) {
+    if (error instanceof UnknownServerError) {
       throw error;
     }
     if (requiresFlagValidation) {
@@ -503,7 +504,7 @@ async function hydratePositionalArguments(
   }
   const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(
     (error: unknown) => {
-      if (isUnknownServerError(error)) {
+      if (error instanceof UnknownServerError) {
         throw error;
       }
       return undefined;

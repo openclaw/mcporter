@@ -6,6 +6,7 @@ import { shouldResetConnection } from './errors.js';
 import type { ElicitationHandler } from './elicitation.js';
 import { ReplayTransport } from './replay-transport.js';
 import { type ClientContext, createClientContext } from './transport.js';
+import { UnknownServerError } from '../unknown-server-error.js';
 
 type CachedClientEntry = {
   readonly server: string;
@@ -180,7 +181,7 @@ export class RuntimeConnectionCache {
     const normalized = server.trim();
     let definition = this.definitions.get(normalized);
     if (!definition) {
-      throw new Error(`Unknown MCP server '${normalized}'.`);
+      throw new UnknownServerError(`Unknown MCP server '${normalized}'.`);
     }
     const generation = this.serverGeneration(normalized);
 
@@ -228,7 +229,7 @@ export class RuntimeConnectionCache {
         }
         const refreshedDefinition = this.definitions.get(normalized);
         if (!refreshedDefinition) {
-          throw new Error(`Unknown MCP server '${normalized}'.`);
+          throw new UnknownServerError(`Unknown MCP server '${normalized}'.`);
         }
         definition = refreshedDefinition;
         ignoresAuthCachePolicy = this.ignoresAuthCachePolicy(definition);
@@ -255,7 +256,7 @@ export class RuntimeConnectionCache {
         }
         const latestDefinition = this.definitions.get(normalized);
         if (!latestDefinition) {
-          throw new Error(`Unknown MCP server '${normalized}'.`);
+          throw new UnknownServerError(`Unknown MCP server '${normalized}'.`);
         }
         definition = latestDefinition;
       } catch (error) {

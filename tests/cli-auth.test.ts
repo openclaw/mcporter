@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { UnknownServerError } from '../src/unknown-server-error.js';
 import type { Runtime } from '../src/runtime.js';
 import type { ServerDefinition } from '../src/config.js';
 import { markOAuthFlowError } from '../src/runtime/oauth.js';
@@ -31,7 +32,7 @@ function createRuntimeDouble(initial?: ServerDefinition) {
   });
   const getDefinition = vi.fn((name: string) => {
     const definition = definitions.get(name);
-    if (!definition) throw new Error(`Unknown MCP server '${name}'.`);
+    if (!definition) throw new UnknownServerError(`Unknown MCP server '${name}'.`);
     return definition;
   });
   const listTools = vi.fn<Runtime['listTools']>().mockResolvedValue([{ name: 'ok' }]);

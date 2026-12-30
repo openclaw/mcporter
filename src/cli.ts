@@ -15,6 +15,7 @@ import { createInteractiveElicitationResponder } from './runtime/elicitation.js'
 
 import { type CallArgsParseResult, parseCallArguments } from './cli/call-arguments.js';
 import { looksLikeHttpUrl } from './cli/http-utils.js';
+import { UnknownServerError } from './unknown-server-error.js';
 
 export { parseCallArguments };
 export { extractListFlags } from './cli/list-flags.js';
@@ -484,7 +485,7 @@ function createDaemonOnlyRuntime(daemonClient: import('./daemon/client.js').Daem
       throw error;
     }
     definitions = loaded;
-    throw new Error(`Unknown MCP server '${server}'.`, { cause: error });
+    throw new UnknownServerError(`Unknown MCP server '${server}'.`, { cause: error });
   };
   return {
     listServers: () => [],
