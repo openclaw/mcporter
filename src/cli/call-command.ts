@@ -187,14 +187,18 @@ async function invokePreparedCall(
   try {
     return await attemptCall(runtime, prepared);
   } catch (error) {
+    const machineOutput = prepared.parsed.output === 'json' || prepared.parsed.output === 'raw';
+    if (!machineOutput && isUnknownServerError(error)) {
+      throw unknownServerError(runtime, prepared.server, error);
+    }
     const issue = maybeReportConnectionIssue(prepared.server, prepared.tool, error);
-    if (prepared.parsed.output === 'json' || prepared.parsed.output === 'raw') {
+    if (machineOutput) {
       const payload = buildConnectionIssueEnvelope({ server: prepared.server, tool: prepared.tool, error, issue });
       console.log(JSON.stringify(payload, null, 2));
       process.exitCode = 1;
       return undefined;
     }
-    throw unknownServerError(runtime, prepared.server, error);
+    throw error;
   }
 }
 
@@ -314,17 +318,21 @@ async function enforceSchemaAwareArgumentTypes(
   }
 
   let tools: Awaited<ReturnType<typeof loadToolMetadata>> | undefined;
+  let unknownServer = false;
   try {
     tools = await withTimeout(loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }), timeoutMs);
-  } catch {
-    if (requiresFlagValidation) {
+  } catch (error) {
+    unknownServer = isUnknownServerError(error);
+    if (requiresFlagValidation && !unknownServer) {
       throw new CliUsageError(
         buildUnvalidatedCallFlagMessage(genericLongFlagArguments?.[0]?.token ?? '--', server, tool)
       );
     }
   }
   if (!tools) {
-    if (precisionEntries.some(([, literal]) => !literal.wasLiteralString)) throw new UnsupportedNumericPrecisionError();
+    if (!unknownServer && precisionEntries.some(([, literal]) => !literal.wasLiteralString)) {
+      throw new UnsupportedNumericPrecisionError();
+    }
     return Object.fromEntries(
       Object.entries(args).map(([key, value]) => [key, value instanceof DeferredNumericLiteral ? value.raw : value])
     );
@@ -486,14 +494,12 @@ async function hydratePositionalArguments(
   if (!positionalArgs || positionalArgs.length === 0) {
     return namedArgs;
   }
-  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(
-    (error: unknown) => {
-      if (isUnknownServerError(error)) {
-        throw unknownServerError(runtime, server, error);
-      }
-      return undefined;
-    }
+  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch((error: unknown) =>
+    isUnknownServerError(error) ? null : undefined
   );
+  if (tools === null) {
+    return namedArgs;
+  }
   if (!tools) {
     throw new Error('Unable to load tool metadata; name positional arguments explicitly.');
   }

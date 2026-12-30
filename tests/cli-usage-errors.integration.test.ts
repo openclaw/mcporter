@@ -162,6 +162,8 @@ describe('mcporter usage errors', () => {
     ['call', ['call', 'fixtre.search', 'query=x']],
     ['call with a positional argument', ['call', 'fixtre.search', 'x']],
     ['call without a tool', ['call', 'fixtre']],
+    ['call with a long tool flag', ['call', 'fixtre.search', '--query=x']],
+    ['call with a number that needs the schema', ['call', 'fixtre.search', 'query=9007199254740993']],
     ['resource', ['resource', 'fixtre']],
     ['emit-ts', ['emit-ts', 'fixtre', '--out', 'out.d.ts']],
     ['generate-cli', ['generate-cli', 'fixtre', '--output', 'out.ts']],
@@ -186,12 +188,34 @@ describe('mcporter usage errors', () => {
     expect(rest).toEqual([]);
   });
 
-  it.each(['json', 'raw'])('keeps the error object for an unknown server with --output %s', async (output) => {
+  it('does not report a mistyped server as offline when its name contains timeout', async () => {
+    const config = path.join(tempDir, 'typo-timeout.json');
+    await fs.writeFile(config, JSON.stringify({ imports: [], mcpServers: { timeouts: { command: 'fixture' } } }));
+    const result = spawnSync(process.execPath, [CLI_ENTRY, '--config', config, 'call', 'timeout.search', 'query=x'], {
+      cwd: tempDir,
+      encoding: 'utf8',
+      env: { ...process.env, NO_COLOR: '1', HOME: tempDir, USERPROFILE: tempDir, MCPORTER_DAEMON_DIR: tempDir },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr.trim().split('\n')).toEqual([
+      '[mcporter] Did you mean timeouts?',
+      "[mcporter] Unknown MCP server 'timeout'.",
+    ]);
+  });
+
+  it.each([
+    ['json', 'query=x'],
+    ['raw', 'query=x'],
+    ['json', 'x'],
+    ['json', '--query=x'],
+    ['json', 'query=9007199254740993'],
+  ])('prints the error object for an unknown server with --output %s and %s', async (output, argument) => {
     const config = path.join(tempDir, 'typo-json.json');
     await fs.writeFile(config, JSON.stringify({ imports: [], mcpServers: { fixture: { command: 'fixture' } } }));
     const result = spawnSync(
       process.execPath,
-      [CLI_ENTRY, '--config', config, 'call', 'fixtre.search', 'query=x', '--output', output],
+      [CLI_ENTRY, '--config', config, 'call', 'fixtre.search', argument, '--output', output],
       {
         cwd: tempDir,
         encoding: 'utf8',
