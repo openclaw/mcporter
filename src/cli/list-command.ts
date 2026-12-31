@@ -13,7 +13,6 @@ import { classifyListError, formatSourceSuffix, renderServerListRow } from './li
 import { CliUsageError } from './errors.js';
 import { takeTarget } from './flag-utils.js';
 import { extractListFlags } from './list-flags.js';
-import type { ToolMetadata } from './generate/tools.js';
 import {
   buildAuthCommandHint,
   buildJsonListEntry,
@@ -113,17 +112,15 @@ export async function handleList(runtime: Runtime, args: string[]): Promise<void
       return;
     }
     try {
-      const metadataEntries = filterToolMetadata(
-        await withTimeout(
-          loadToolMetadata(runtime, target, {
-            includeSchema: true,
-            autoAuthorize: false,
-            allowCachedAuth: true,
-            disableOAuth: flags.disableOAuth,
-          }),
-          timeoutMs
-        ),
-        requestedTool
+      const metadataEntries = await withTimeout(
+        loadToolMetadata(runtime, target, {
+          includeSchema: true,
+          autoAuthorize: false,
+          allowCachedAuth: true,
+          disableOAuth: flags.disableOAuth,
+          toolName: requestedTool,
+        }),
+        timeoutMs
       );
       await persistPreparedEphemeralServer(runtime, prepared);
       const durationMs = Date.now() - startedAt;
@@ -282,10 +279,11 @@ async function listAllServers(runtime: Runtime, flags: ReturnType<typeof extract
     );
   }
   const spinner = showText && supportsSpinner ? ora(`Discovering ${servers.length} server(s)…`).start() : undefined;
+  const includeSchema = flags.format === 'json' && !flags.quiet && flags.schema;
   let completed = 0;
   const results = await Promise.all(
     checks.map(async ({ server, timeoutMs }) => {
-      const result = await checkListServer(runtime, server, timeoutMs, flags.disableOAuth);
+      const result = await checkListServer(runtime, server, timeoutMs, flags.disableOAuth, includeSchema);
       if (showText) {
         const line = renderServerListRow(result, flags.verbose);
         spinner?.stop();
@@ -321,12 +319,14 @@ async function checkListServer(
   runtime: Runtime,
   server: ServerDefinition,
   timeoutMs: number,
-  disableOAuth: boolean
+  disableOAuth: boolean,
+  includeSchema = false
 ): Promise<ListSummaryResult> {
   const startedAt = Date.now();
   try {
     const tools = await withTimeout(
       runtime.listTools(server.name, {
+        ...(includeSchema ? { includeSchema } : {}),
         autoAuthorize: false,
         allowCachedAuth: true,
         disableOAuth,
@@ -493,13 +493,6 @@ function resolveConfiguredToolSelector(
     return undefined;
   }
   return { server: match, tool };
-}
-
-function filterToolMetadata(entries: ToolMetadata[], requestedTool: string | undefined): ToolMetadata[] {
-  if (!requestedTool) {
-    return entries;
-  }
-  return entries.filter((entry) => entry.tool.name === requestedTool);
 }
 
 function printMissingToolText(

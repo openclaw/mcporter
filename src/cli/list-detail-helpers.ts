@@ -71,6 +71,34 @@ function plainDescription(value?: string): string | undefined {
   return value?.split(/\r?\n/).map(plainTerminalText).join('\n');
 }
 
+function plainSignatureOption(option: GeneratedOption): GeneratedOption {
+  return {
+    ...option,
+    property: plainTerminalText(option.property),
+    description: plainDescription(option.description),
+    formatHint: option.formatHint && plainTerminalText(option.formatHint),
+  };
+}
+
+export function buildTerminalToolSignature({
+  toolName,
+  options,
+  outputSchema,
+  requiredOnly,
+}: Pick<ToolDocInput, 'toolName' | 'options' | 'outputSchema' | 'requiredOnly'>) {
+  const { displayOptions, hiddenOptions } = selectDisplayOptions(options, requiredOnly);
+  return {
+    signature: formatFunctionSignature(
+      plainTerminalText(toolName),
+      displayOptions.map(plainSignatureOption),
+      outputSchema
+    ),
+    optionalSummary: formatOptionalSummary(
+      hiddenOptions.map(({ property }) => ({ property: plainTerminalText(property) }))
+    ),
+  };
+}
+
 export function buildTerminalToolDoc(input: ToolDocInput): ToolDocModel {
   const display = {
     ...input,
@@ -78,13 +106,10 @@ export function buildTerminalToolDoc(input: ToolDocInput): ToolDocModel {
     toolName: plainTerminalText(input.toolName),
     description: plainDescription(input.description),
     options: input.options.map((option) => ({
-      ...option,
-      property: plainTerminalText(option.property),
-      description: plainDescription(option.description),
+      ...plainSignatureOption(option),
       placeholder: option.enumValues?.length
         ? buildPlaceholder(option.cliName, option.type, option.enumValues.map(terminalChoice))
         : plainTerminalText(option.placeholder),
-      formatHint: option.formatHint && plainTerminalText(option.formatHint),
     })),
   };
   const doc = buildToolDoc(display);

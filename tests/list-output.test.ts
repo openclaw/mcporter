@@ -65,6 +65,21 @@ describe('list output helpers', () => {
     expect(detail.optionalOmitted).toBe(true);
   });
 
+  it('does not render argument defaults when printing brief signatures', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const toJSON = vi.fn(() => ({ marker: 'only needed by full documentation' }));
+    const metadata = buildToolMetadata({
+      name: 'search',
+      inputSchema: { type: 'object', properties: { filters: { type: 'object', default: { toJSON } } } },
+    });
+    toJSON.mockClear();
+
+    printToolDetail(definition, metadata, { brief: true, schema: false, requiredOnly: true });
+
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('function search(filters?: Record<string, unknown>)'));
+    expect(toJSON).not.toHaveBeenCalled();
+  });
+
   it('prints URL-based examples for ad-hoc HTTP servers', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const adhocDefinition: ServerDefinition = {

@@ -1,4 +1,4 @@
-import type { ListToolsOptions, Runtime } from '../runtime.js';
+import type { ListToolsOptions, Runtime, ServerToolInfo } from '../runtime.js';
 import { buildToolMetadataList, type ToolMetadata } from './generate/tools.js';
 
 interface LoadToolMetadataOptions {
@@ -8,7 +8,12 @@ interface LoadToolMetadataOptions {
   disableOAuth?: boolean;
 }
 
-const runtimeCache = new WeakMap<Runtime, Map<string, Promise<ToolMetadata[]>>>();
+interface CachedToolList {
+  tools: Promise<ServerToolInfo[]>;
+  metadata: Map<string | undefined, Promise<ToolMetadata[]>>;
+}
+
+const runtimeCache = new WeakMap<Runtime, Map<string, CachedToolList>>();
 
 function cacheKey(serverName: string, options: LoadToolMetadataOptions): string {
   const includeSchema = options.includeSchema !== false;
@@ -18,11 +23,7 @@ function cacheKey(serverName: string, options: LoadToolMetadataOptions): string 
   return `${serverName}::schema:${includeSchema ? '1' : '0'}::auth:${autoAuthorize ? '1' : '0'}::cached-auth:${allowCachedAuth ? '1' : '0'}::disable-oauth:${disableOAuth ? '1' : '0'}`;
 }
 
-export async function loadToolMetadata(
-  runtime: Runtime,
-  serverName: string,
-  options: LoadToolMetadataOptions = {}
-): Promise<ToolMetadata[]> {
+function getToolList(runtime: Runtime, serverName: string, options: LoadToolMetadataOptions): CachedToolList {
   const key = cacheKey(serverName, options);
   let cache = runtimeCache.get(runtime);
   if (!cache) {
@@ -41,15 +42,40 @@ export async function loadToolMetadata(
     allowCachedAuth: options.allowCachedAuth ?? true,
     disableOAuth: options.disableOAuth,
   };
-  const promise = runtime
-    .listTools(serverName, listOptions)
-    // Listing and calling must survive a server whose tool names collide; only
-    // codegen needs to reject the ambiguity outright.
-    .then((tools) => buildToolMetadataList(tools, { sort: false, onCollision: 'skip' }))
+  const tools = runtime.listTools(serverName, listOptions).catch((error) => {
+    cache.delete(key);
+    throw error;
+  });
+  const entry = { tools, metadata: new Map() };
+  cache.set(key, entry);
+  return entry;
+}
+
+export async function loadListedTools(
+  runtime: Runtime,
+  serverName: string,
+  options: LoadToolMetadataOptions = {}
+): Promise<ServerToolInfo[]> {
+  return getToolList(runtime, serverName, options).tools;
+}
+
+export async function loadToolMetadata(
+  runtime: Runtime,
+  serverName: string,
+  { toolName, ...options }: LoadToolMetadataOptions & { toolName?: string } = {}
+): Promise<ToolMetadata[]> {
+  const { tools, metadata } = getToolList(runtime, serverName, options);
+  const existing = metadata.get(toolName);
+  if (existing) return existing;
+  const promise = tools
+    .then((entries) => {
+      const selected = toolName === undefined ? entries : entries.filter((entry) => entry.name === toolName);
+      return buildToolMetadataList(selected, { sort: false, onCollision: 'skip' });
+    })
     .catch((error) => {
-      cache?.delete(key);
+      metadata.delete(toolName);
       throw error;
     });
-  cache.set(key, promise);
+  metadata.set(toolName, promise);
   return promise;
 }

@@ -35,7 +35,7 @@ import { printCallOutput, tailLogIfRequested } from './output-utils.js';
 import { dumpActiveHandles } from './runtime-debug.js';
 import { dimText, redText, yellowText } from './terminal.js';
 import { resolveServerCallTimeout, withTimeout } from './timeouts.js';
-import { loadToolMetadata } from './tool-cache.js';
+import { loadListedTools, loadToolMetadata } from './tool-cache.js';
 
 interface ResolvedCallTarget {
   server: string;
@@ -169,7 +169,7 @@ async function resolveServerAndTool(runtime: Runtime, parsed: CallArgsParseResul
     throw new Error('Missing server name. Provide it via <server>.<tool> or --server.');
   }
   if (!tool) {
-    tool = await inferSingleToolName(runtime, server, parsed.disableOAuth);
+    tool = await inferSingleToolName(runtime, server, parsed);
     if (!tool) {
       throw new Error('Missing tool name. Provide it via <server>.<tool> or --tool.');
     }
@@ -249,9 +249,11 @@ async function maybeDescribeServer(
   if (tool === 'list_tools') {
     console.log(dimText(`[mcporter] ${server}.list_tools is a shortcut for 'mcporter list ${server}'.`));
   } else if (tool === 'help') {
-    const tools = await runtime
-      .listTools(server, { includeSchema: false, autoAuthorize: false, disableOAuth })
-      .catch(() => undefined);
+    const tools = await loadListedTools(runtime, server, {
+      includeSchema: true,
+      autoAuthorize: false,
+      disableOAuth: disableOAuth ?? false,
+    }).catch(() => undefined);
     if (!tools || tools.some((entry) => entry.name === 'help')) {
       return false;
     }
@@ -283,6 +285,18 @@ function splitServerToolSelector(selector: string): { server: string; tool: stri
   };
 }
 
+function needsArgumentSchema(
+  parsed: CallArgsParseResult,
+  hasDeferredArgs = Object.values(parsed.args).some((value) => value instanceof DeferredNumericLiteral)
+): boolean {
+  return (
+    hasDeferredArgs ||
+    (parsed.genericLongFlagArguments?.length ?? 0) > 0 ||
+    Object.keys(parsed.schemaStringCoercionCandidates ?? {}).length > 0 ||
+    Object.keys(parsed.schemaArrayCoercionCandidates ?? {}).length > 0
+  );
+}
+
 async function enforceSchemaAwareArgumentTypes(
   runtime: Runtime,
   server: string,
@@ -301,18 +315,16 @@ async function enforceSchemaAwareArgumentTypes(
   const precisionEntries = Object.entries(args).filter(
     (entry): entry is [string, DeferredNumericLiteral] => entry[1] instanceof DeferredNumericLiteral
   );
-  if (
-    !requiresFlagValidation &&
-    precisionEntries.length === 0 &&
-    (!stringCandidates || Object.keys(stringCandidates).length === 0) &&
-    (!arrayCandidates || Object.keys(arrayCandidates).length === 0)
-  ) {
+  if (!needsArgumentSchema(parsed, precisionEntries.length > 0)) {
     return args;
   }
 
   let tools: Awaited<ReturnType<typeof loadToolMetadata>> | undefined;
   try {
-    tools = await withTimeout(loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }), timeoutMs);
+    tools = await withTimeout(
+      loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth, toolName: tool }),
+      timeoutMs
+    );
   } catch {
     if (requiresFlagValidation) {
       throw new CliUsageError(
@@ -326,7 +338,7 @@ async function enforceSchemaAwareArgumentTypes(
       Object.entries(args).map(([key, value]) => [key, value instanceof DeferredNumericLiteral ? value.raw : value])
     );
   }
-  const toolInfo = tools.find((entry) => entry.tool.name === tool);
+  const [toolInfo] = tools;
   const schema = toolInfo?.tool.inputSchema;
   const schemaProperties = readSchemaProperties(schema);
   const declaredOptions = new Set(toolInfo?.options.map((option) => option.property) ?? []);
@@ -483,11 +495,13 @@ async function hydratePositionalArguments(
   if (!positionalArgs || positionalArgs.length === 0) {
     return namedArgs;
   }
-  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth }).catch(() => undefined);
+  const tools = await loadToolMetadata(runtime, server, { includeSchema: true, disableOAuth, toolName: tool }).catch(
+    () => undefined
+  );
   if (!tools) {
     throw new Error('Unable to load tool metadata; name positional arguments explicitly.');
   }
-  const toolInfo = tools.find((entry) => entry.tool.name === tool);
+  const [toolInfo] = tools;
   if (!toolInfo) {
     throw new Error(
       `Unknown tool '${tool}' on server '${server}'. Double-check the name or run mcporter list ${server}.`
@@ -515,13 +529,15 @@ async function hydratePositionalArguments(
 async function inferSingleToolName(
   runtime: Runtime,
   server: string,
-  disableOAuth: boolean | undefined
+  parsed: CallArgsParseResult
 ): Promise<string | undefined> {
-  const tools = await loadToolMetadata(runtime, server, { includeSchema: false, disableOAuth });
-  if (tools.length !== 1) {
+  const { disableOAuth, positionalArgs } = parsed;
+  const includeSchema = (positionalArgs?.length ?? 0) > 0 || needsArgumentSchema(parsed);
+  const tools = await loadListedTools(runtime, server, { includeSchema, disableOAuth });
+  if (new Set(tools.map(({ name }) => name)).size !== 1) {
     return undefined;
   }
-  const name = tools[0]?.tool.name;
+  const name = tools[0]?.name;
   if (!name) {
     return undefined;
   }

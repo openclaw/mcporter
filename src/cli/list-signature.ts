@@ -29,7 +29,10 @@ export function formatFunctionSignature(
   return returnType ? `${signature}: ${returnType};` : `${signature};`;
 }
 
-export function formatOptionalSummary(hiddenOptions: GeneratedOption[], options?: { colorize?: boolean }): string {
+export function formatOptionalSummary(
+  hiddenOptions: Pick<GeneratedOption, 'property'>[],
+  options?: { colorize?: boolean }
+): string {
   const colorize = options?.colorize !== false;
   const maxNames = 5;
   const names = hiddenOptions.map((option) => option.property);
