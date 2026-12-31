@@ -123,6 +123,34 @@ describe('CLI list output modes', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('only derives option metadata for the exact tool selected by name', async () => {
+    const readUnrelatedSchema = vi.fn(() => issueTool.inputSchema);
+    const runtime = runtimeWith({
+      listTools: async () => [
+        {
+          name: 'search-issues',
+          get inputSchema() {
+            return readUnrelatedSchema();
+          },
+        },
+        issueTool,
+      ],
+    });
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handleList(runtime, ['linear.search_issues', '--json']);
+
+    const payload = JSON.parse(String(logSpy.mock.calls.at(-1)?.[0]));
+    expect(payload.tools).toEqual([expect.objectContaining(issueTool)]);
+    expect(payload.tools[0].options).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ property: 'query', required: true }),
+        expect.objectContaining({ property: 'state', required: false }),
+      ])
+    );
+    expect(readUnrelatedSchema).not.toHaveBeenCalled();
+  });
+
   it('renders empty, brief, and verbose tool views from runtime metadata', async () => {
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const emptyRuntime = runtimeWith({ listTools: async () => [] });

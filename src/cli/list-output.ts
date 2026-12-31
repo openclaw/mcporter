@@ -3,7 +3,7 @@ import { plainTerminalText, terminalJson } from '../terminal-text.js';
 import type { ToolMetadata } from './generate/tools.js';
 import type { SerializedConnectionIssue } from './json-output.js';
 import { formatErrorMessage, serializeConnectionIssue } from './json-output.js';
-import { buildTerminalToolDoc } from './list-detail-helpers.js';
+import { buildTerminalToolDoc, buildTerminalToolSignature } from './list-detail-helpers.js';
 import type { ListSummaryResult, StatusCategory } from './list-format.js';
 import { classifyListError } from './list-format.js';
 import { boldText, extraDimText } from './terminal.js';
@@ -76,6 +76,18 @@ export function printToolDetail(
   metadata: ToolMetadata,
   { brief, schema, requiredOnly }: { brief: boolean; schema: boolean; requiredOnly: boolean }
 ) {
+  if (brief) {
+    const { signature, optionalSummary } = buildTerminalToolSignature({
+      toolName: metadata.tool.name,
+      outputSchema: metadata.tool.outputSchema,
+      options: metadata.options,
+      requiredOnly,
+    });
+    console.log(`  ${signature}`);
+    if (optionalSummary) console.log(`  ${optionalSummary}`);
+    console.log('');
+    return { examples: [], optionalOmitted: Boolean(optionalSummary) };
+  }
   const doc = buildTerminalToolDoc({
     serverName: definition.name,
     toolName: metadata.tool.name,
@@ -86,7 +98,7 @@ export function printToolDetail(
     colorize: true,
     callSelector: exampleSelector(definition),
   });
-  if (!brief && doc.docLines) {
+  if (doc.docLines) {
     for (const line of doc.docLines) {
       console.log(`  ${line}`);
     }
@@ -95,12 +107,12 @@ export function printToolDetail(
   if (doc.optionalSummary && requiredOnly) {
     console.log(`  ${doc.optionalSummary}`);
   }
-  if (!brief && schema && metadata.tool.inputSchema) {
+  if (schema && metadata.tool.inputSchema) {
     console.log(indent(terminalJson(metadata.tool.inputSchema), '      '));
   }
   console.log('');
   return {
-    examples: brief ? [] : doc.examples,
+    examples: doc.examples,
     optionalOmitted: doc.hiddenOptions.length > 0,
   };
 }

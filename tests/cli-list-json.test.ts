@@ -101,6 +101,29 @@ describe('handleList JSON output', () => {
     }
   });
 
+  it.each([false, true])(
+    'includes exact schemas only when requested in aggregate JSON (schema: %s)',
+    async (schema) => {
+      const runtime = createRuntime();
+      const inputSchema = { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] };
+      const outputSchema = { type: 'object', properties: { ok: { const: true } } };
+      runtime.listTools = vi.fn<Runtime['listTools']>(async (_name, options) => [
+        options?.includeSchema ? { name: 'read', inputSchema, outputSchema } : { name: 'read' },
+      ]);
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      try {
+        await runHandleList(runtime, schema ? ['--json', '--schema'] : ['--json']);
+        const payload = JSON.parse(logSpy.mock.calls.at(-1)?.[0] ?? '{}');
+        expect(payload.servers[0].tools).toEqual([
+          schema ? { name: 'read', inputSchema, outputSchema } : { name: 'read' },
+        ]);
+      } finally {
+        logSpy.mockRestore();
+      }
+    }
+  );
+
   it('sets a non-zero exit code for unhealthy multi-server checks when requested', async () => {
     const runtime = createRuntime();
     const previousExitCode = process.exitCode;

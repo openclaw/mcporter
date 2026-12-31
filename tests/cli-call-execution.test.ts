@@ -566,6 +566,26 @@ describe('CLI call execution behavior', () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { args: [], expected: {}, includeSchema: false },
+    { args: ['--query', '042'], expected: { query: '042' }, includeSchema: true },
+    { args: ['--', '042'], expected: { query: '042' }, includeSchema: true },
+  ])('lists tools once when inferring a single tool with $args', async ({ args, expected, includeSchema }) => {
+    const { handleCall } = await cliModulePromise;
+    const { runtime, callTool, listTools } = createRuntimeStub({
+      demo: [{ name: 'search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } }],
+    });
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    try {
+      await handleCall(runtime, ['--server', 'demo', ...args]);
+      expect(callTool).toHaveBeenCalledWith('demo', 'search', expect.objectContaining({ args: expected }));
+      expect(listTools).toHaveBeenCalledExactlyOnceWith('demo', expect.objectContaining({ includeSchema }));
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   it.each(['--args', '--params'] as const)('forwards JSON arguments supplied via %s', async (flag) => {
     const { handleCall } = await cliModulePromise;
     const { runtime, callTool, listTools } = createRuntimeStub({
@@ -968,6 +988,31 @@ describe('CLI call execution behavior', () => {
       expect(callTool).not.toHaveBeenCalled();
     } finally {
       listSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+  });
+
+  it('reuses discovery when a missing help tool falls back to a listing', async () => {
+    const { handleCall } = await cliModulePromise;
+    const { runtime, listTools, callTool } = createRuntimeStub(
+      { demo: [{ name: 'search' }] },
+      {
+        definitions: [{ name: 'demo', command: { kind: 'http', url: new URL('https://example.test/mcp') } }],
+      }
+    );
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    try {
+      await handleCall(runtime, ['demo.help', '--no-oauth']);
+      expect(listTools).toHaveBeenCalledExactlyOnceWith('demo', {
+        includeSchema: true,
+        autoAuthorize: false,
+        allowCachedAuth: true,
+        disableOAuth: true,
+      });
+      expect(callTool).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('function search('));
+    } finally {
       logSpy.mockRestore();
     }
   });
