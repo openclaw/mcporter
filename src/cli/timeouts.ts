@@ -16,7 +16,7 @@ export function parsePositiveInteger(raw: string | undefined): number | undefine
     return undefined;
   }
   const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : undefined;
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
 export function resolveListTimeout(override?: number, definition?: ServerDefinition): number {
