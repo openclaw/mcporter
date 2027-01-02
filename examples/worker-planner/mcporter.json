@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "worker_planner": {
+      "command": "npx",
+      "args": [
+        "--offline",
+        "--no",
+        "--workspaces=false",
+        "--ignore-scripts",
+        "@primitivesystemsdev/first-worker@0.100.0",
+        "--mcp"
+      ],
+      "allowedTools": ["compare_worker_counts"]
+    }
+  },
+  "imports": []
+}
