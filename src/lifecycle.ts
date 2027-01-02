@@ -23,7 +23,7 @@ const KEEP_ALIVE_COMMANDS: CommandSignature[] = [
   { label: 'cloudbase', fragments: ['@cloudbase/cloudbase-mcp', 'cloudbase-mcp'] },
 ];
 
-const CHROME_DEVTOOLS_URL_PLACEHOLDERS = [String.raw`\${CHROME_DEVTOOLS_URL}`, '$env:CHROME_DEVTOOLS_URL'];
+const CHROME_DEVTOOLS_URL_PLACEHOLDER_PATTERN = /\$\{CHROME_DEVTOOLS_URL(?::-[^}]*)?\}|\$env:CHROME_DEVTOOLS_URL\b/;
 
 export function resolveLifecycle(
   name: string,
@@ -72,7 +72,7 @@ function commandRequiresDynamicChromePort(command: CommandSpec): boolean {
     return false;
   }
   const tokens = [command.command, ...command.args];
-  return tokens.some((token) => CHROME_DEVTOOLS_URL_PLACEHOLDERS.some((placeholder) => token.includes(placeholder)));
+  return tokens.some((token) => CHROME_DEVTOOLS_URL_PLACEHOLDER_PATTERN.test(token));
 }
 
 function parseList(value: string | undefined): Set<string> {

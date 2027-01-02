@@ -5,7 +5,21 @@ import { canonicalKeepAliveName, isKeepAliveServer, resolveLifecycle } from '../
 const CHROME_COMMAND: CommandSpec = {
   kind: 'stdio',
   command: 'npx',
+  args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl', '${CHROME_DEVTOOLS_URL}'],
+  cwd: process.cwd(),
+};
+
+const CHROME_COMMAND_ESCAPED: CommandSpec = {
+  kind: 'stdio',
+  command: 'npx',
   args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl', String.raw`\${CHROME_DEVTOOLS_URL}`],
+  cwd: process.cwd(),
+};
+
+const CHROME_COMMAND_FALLBACK: CommandSpec = {
+  kind: 'stdio',
+  command: 'npx',
+  args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl=${CHROME_DEVTOOLS_URL:-http://127.0.0.1:9222}'],
   cwd: process.cwd(),
 };
 
@@ -13,6 +27,13 @@ const CHROME_COMMAND_ENV: CommandSpec = {
   kind: 'stdio',
   command: 'npx',
   args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl', '$env:CHROME_DEVTOOLS_URL'],
+  cwd: process.cwd(),
+};
+
+const CHROME_COMMAND_OTHER_VAR: CommandSpec = {
+  kind: 'stdio',
+  command: 'npx',
+  args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl', '$env:CHROME_DEVTOOLS_URL_OVERRIDE'],
   cwd: process.cwd(),
 };
 
@@ -38,13 +59,18 @@ const acceptsTimeout = (idleTimeoutMs: unknown) =>
 
 describe('resolveLifecycle', () => {
   it('forces chrome-devtools placeholder runs to be ephemeral', () => {
-    const lifecycle = resolveLifecycle('chrome-devtools', undefined, CHROME_COMMAND);
-    expect(lifecycle?.mode).toBe('ephemeral');
+    expect(resolveLifecycle('chrome-devtools', undefined, CHROME_COMMAND)?.mode).toBe('ephemeral');
+    expect(resolveLifecycle('chrome-devtools', undefined, CHROME_COMMAND_ESCAPED)?.mode).toBe('ephemeral');
+    expect(resolveLifecycle('chrome-devtools', undefined, CHROME_COMMAND_FALLBACK)?.mode).toBe('ephemeral');
   });
 
   it('forces chrome-devtools $env placeholder runs to be ephemeral', () => {
     const lifecycle = resolveLifecycle('chrome-devtools', undefined, CHROME_COMMAND_ENV);
     expect(lifecycle?.mode).toBe('ephemeral');
+  });
+
+  it('keeps chrome-devtools keep-alive when a different env var prefix is used', () => {
+    expect(resolveLifecycle('chrome-devtools', undefined, CHROME_COMMAND_OTHER_VAR)?.mode).toBe('keep-alive');
   });
 
   it('auto-enables keep-alive for CloudBase MCP package commands', () => {
