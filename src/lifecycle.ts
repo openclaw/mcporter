@@ -23,12 +23,13 @@ const KEEP_ALIVE_COMMANDS: CommandSignature[] = [
   { label: 'cloudbase', fragments: ['@cloudbase/cloudbase-mcp', 'cloudbase-mcp'] },
 ];
 
-const CHROME_DEVTOOLS_URL_PLACEHOLDERS = [String.raw`\${CHROME_DEVTOOLS_URL}`, '$env:CHROME_DEVTOOLS_URL'];
+const CHROME_DEVTOOLS_URL_PLACEHOLDER_PATTERN = /\$\{CHROME_DEVTOOLS_URL(?::-[^}]*)?\}|\$env:CHROME_DEVTOOLS_URL\b/;
 
 export function resolveLifecycle(
   name: string,
   rawLifecycle: RawLifecycle | undefined,
-  command: CommandSpec
+  command: CommandSpec,
+  options?: { dynamicChromePort?: boolean }
 ): ServerLifecycle | undefined {
   const canonicalName = canonicalKeepAliveName(command);
   const matches = (names: Set<string>) =>
@@ -45,7 +46,7 @@ export function resolveLifecycle(
   if (lifecycle) {
     return lifecycle;
   }
-  if (commandRequiresDynamicChromePort(command)) {
+  if (command.kind === 'stdio' && (options?.dynamicChromePort || commandRequiresDynamicChromePort(command))) {
     // Each Chrome DevTools MCP instance is tied to a specific Chrome port. Opt out of keep-alive so
     // the runtime (and daemon) relaunches the bridge whenever CHROME_DEVTOOLS_URL changes.
     return { mode: 'ephemeral' };
@@ -67,12 +68,15 @@ export function canonicalKeepAliveName(command: CommandSpec): string | undefined
   return match?.label;
 }
 
+export function hasDynamicChromePortPlaceholder(tokens: readonly string[]): boolean {
+  return tokens.some((token) => CHROME_DEVTOOLS_URL_PLACEHOLDER_PATTERN.test(token));
+}
+
 function commandRequiresDynamicChromePort(command: CommandSpec): boolean {
   if (command.kind !== 'stdio') {
     return false;
   }
-  const tokens = [command.command, ...command.args];
-  return tokens.some((token) => CHROME_DEVTOOLS_URL_PLACEHOLDERS.some((placeholder) => token.includes(placeholder)));
+  return hasDynamicChromePortPlaceholder([command.command, ...command.args]);
 }
 
 function parseList(value: string | undefined): Set<string> {

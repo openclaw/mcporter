@@ -10,7 +10,7 @@ import type {
   ServerSource,
 } from './config-schema.js';
 import { expandHome, resolveEnvPlaceholders } from './env.js';
-import { resolveLifecycle } from './lifecycle.js';
+import { hasDynamicChromePortPlaceholder, resolveLifecycle } from './lifecycle.js';
 import { withoutAuthorization } from './runtime-header-utils.js';
 
 export function normalizeServerEntry(
@@ -21,6 +21,7 @@ export function normalizeServerEntry(
   sources: readonly ServerSource[],
   context: { env?: NodeJS.ProcessEnv; home?: string } = {}
 ): ServerDefinition {
+  const dynamicChromePort = hasDynamicChromePortPlaceholder(collectRawCommandTokens(raw));
   raw = resolveConfigEnvPlaceholders(name, raw, context.env);
   const description = raw.description;
   const env = raw.env ? { ...raw.env } : undefined;
@@ -67,7 +68,7 @@ export function normalizeServerEntry(
     throw new Error(`Server '${name}' is missing a baseUrl/url or command definition in mcporter.json`);
   }
 
-  const lifecycle = resolveLifecycle(name, raw.lifecycle, command);
+  const lifecycle = resolveLifecycle(name, raw.lifecycle, command, { dynamicChromePort });
   const logging = normalizeLogging(raw.logging);
   const allowedTools = raw.allowedTools ?? raw.allowed_tools;
   const blockedTools = raw.blockedTools ?? raw.blocked_tools;
@@ -204,6 +205,17 @@ function resolveCwd(input: string | undefined, baseDir: string, home?: string): 
 
 function getUrl(raw: RawEntry): string | undefined {
   return raw.baseUrl ?? raw.base_url ?? raw.url ?? raw.serverUrl ?? raw.server_url ?? undefined;
+}
+
+function collectRawCommandTokens(raw: RawEntry): string[] {
+  const commandValue = raw.command ?? raw.executable;
+  if (Array.isArray(commandValue)) {
+    return commandValue.filter((token): token is string => typeof token === 'string');
+  }
+  if (typeof commandValue === 'string' && commandValue.length > 0) {
+    return Array.isArray(raw.args) ? [commandValue, ...raw.args] : [commandValue];
+  }
+  return [];
 }
 
 function getCommand(raw: RawEntry, baseDir: string, home?: string): { command: string; args: string[] } | undefined {
