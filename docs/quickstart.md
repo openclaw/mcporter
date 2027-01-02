@@ -76,6 +76,7 @@ You get a `.d.ts` interface and a `createServerProxy()`-backed factory. Calls re
 
 - [Parallel web search](parallel-search.md) — search and fetch pages without an API key.
 - [Local code navigation](sem.md) — inspect a Git repository with Sem over stdio MCP.
+- [Worker deadlines](worker-planner.md) — check structured results from repeated stdio calls in TypeScript.
 - [FXMacroData macro data](fxmacrodata.md) — USD indicators and release calendars without an API key.
 - [Keenable web search](keenable-search.md) — search and fetch pages without an API key.
 - [deed.page publishing](deed-page.md) — publish generated HTML to a public URL without an API key.

@@ -34,6 +34,7 @@ const sections = [
       'parallel-search.md',
       'sofya-search.md',
       'sem.md',
+      'worker-planner.md',
       'mobilebox.md',
       'deed-page.md',
       'floo.md',
