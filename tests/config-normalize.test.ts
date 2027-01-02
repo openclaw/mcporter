@@ -512,4 +512,103 @@ describe('config normalization', () => {
       process.env = originalEnv;
     }
   });
+
+  it('keeps chrome-devtools ephemeral when CHROME_DEVTOOLS_URL placeholders expand during config loading', async () => {
+    const originalEnv = { ...process.env };
+    delete process.env.CHROME_DEVTOOLS_URL;
+    process.env.CHROME_DEVTOOLS_URL_OVERRIDE = 'http://127.0.0.1:9444';
+
+    try {
+      await fs.mkdir(TEMP_DIR, { recursive: true });
+      const configPath = path.join(TEMP_DIR, 'mcporter-chrome-devtools-lifecycle.json');
+      await fs.writeFile(
+        configPath,
+        JSON.stringify(
+          {
+            imports: [],
+            mcpServers: {
+              'chrome-fallback': {
+                command: 'npx',
+                args: [
+                  '-y',
+                  'chrome-devtools-mcp@latest',
+                  '--browserUrl=${CHROME_DEVTOOLS_URL:-http://127.0.0.1:9222}',
+                ],
+              },
+              'chrome-command-string': {
+                command: 'npx -y chrome-devtools-mcp@latest --browserUrl=${CHROME_DEVTOOLS_URL:-http://127.0.0.1:9222}',
+              },
+              'chrome-explicit-keep-alive': {
+                command: 'npx',
+                args: [
+                  '-y',
+                  'chrome-devtools-mcp@latest',
+                  '--browserUrl=${CHROME_DEVTOOLS_URL:-http://127.0.0.1:9222}',
+                ],
+                lifecycle: 'keep-alive',
+              },
+              'chrome-other-var': {
+                command: 'npx',
+                args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl', '$env:CHROME_DEVTOOLS_URL_OVERRIDE'],
+              },
+            },
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+
+      const fallbackServers = await loadServerDefinitions({ configPath });
+      const byName = new Map(fallbackServers.map((entry) => [entry.name, entry]));
+      const fallbackEntry = byName.get('chrome-fallback');
+      expect(fallbackEntry?.lifecycle).toEqual({ mode: 'ephemeral' });
+      expect(fallbackEntry?.command.kind === 'stdio' ? fallbackEntry.command.args : undefined).toEqual([
+        '-y',
+        'chrome-devtools-mcp@latest',
+        '--browserUrl=http://127.0.0.1:9222',
+      ]);
+      expect(byName.get('chrome-command-string')?.lifecycle).toEqual({ mode: 'ephemeral' });
+      expect(byName.get('chrome-explicit-keep-alive')?.lifecycle?.mode).toBe('keep-alive');
+      expect(byName.get('chrome-other-var')?.lifecycle?.mode).toBe('keep-alive');
+
+      process.env.CHROME_DEVTOOLS_URL = 'http://127.0.0.1:9333';
+      const envConfigPath = path.join(TEMP_DIR, 'mcporter-chrome-devtools-env.json');
+      await fs.writeFile(
+        envConfigPath,
+        JSON.stringify(
+          {
+            imports: [],
+            mcpServers: {
+              'chrome-direct-env': {
+                command: 'npx',
+                args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl', '$env:CHROME_DEVTOOLS_URL'],
+              },
+              'chrome-braced-env': {
+                command: 'npx',
+                args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl=${CHROME_DEVTOOLS_URL}'],
+              },
+            },
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+
+      const envServers = await loadServerDefinitions({ configPath: envConfigPath });
+      const envByName = new Map(envServers.map((entry) => [entry.name, entry]));
+      const directEnvEntry = envByName.get('chrome-direct-env');
+      expect(directEnvEntry?.lifecycle).toEqual({ mode: 'ephemeral' });
+      expect(directEnvEntry?.command.kind === 'stdio' ? directEnvEntry.command.args : undefined).toEqual([
+        '-y',
+        'chrome-devtools-mcp@latest',
+        '--browserUrl',
+        'http://127.0.0.1:9333',
+      ]);
+      expect(envByName.get('chrome-braced-env')?.lifecycle).toEqual({ mode: 'ephemeral' });
+    } finally {
+      process.env = originalEnv;
+    }
+  });
 });
